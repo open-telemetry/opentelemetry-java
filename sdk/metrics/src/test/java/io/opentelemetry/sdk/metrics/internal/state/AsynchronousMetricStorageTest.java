@@ -71,7 +71,11 @@ class AsynchronousMetricStorageTest {
           View.builder().build(),
           AttributesFilters.ALLOW_ALL,
           CARDINALITY_LIMIT,
-          SourceInfo.noSourceInfo());
+          SourceInfo.noSourceInfo(),
+          null,
+          null,
+          null,
+          null);
 
   @Mock private MetricReader reader;
   private RegisteredReader registeredReader;
@@ -177,7 +181,11 @@ class AsynchronousMetricStorageTest {
                 View.builder().setAttributeFilter(key -> key.equals("key1")).build(),
                 AttributesFilters.byKeyName(key -> key.equals("key1")),
                 CARDINALITY_LIMIT,
-                SourceInfo.noSourceInfo()),
+                SourceInfo.noSourceInfo(),
+                null,
+                null,
+                key -> key.equals("key1"),
+                null),
             testClock,
             InstrumentDescriptor.create(
                 "name",
