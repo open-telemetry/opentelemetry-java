@@ -67,7 +67,6 @@ class ViewTest {
         .hasSameHashCodeAs(explicitDefaultCardinality)
         .isEqualTo(explicitDefaultFilter)
         .hasSameHashCodeAs(explicitDefaultFilter);
-
     View enabledTrue =
         SdkMeterProviderUtil.setEnabled(View.builder(), /* enabled= */ true).build();
     View enabledFalse =
