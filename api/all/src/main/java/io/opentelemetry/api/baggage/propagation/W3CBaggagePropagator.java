@@ -157,6 +157,7 @@ public final class W3CBaggagePropagator implements TextMapPropagator {
     }
 
     boolean extracted = false;
+    boolean loggedInvalidMembers = false;
     BaggageBuilder baggageBuilder = Baggage.builder();
     int totalBytes = 0;
     int totalEntries = 0;
@@ -169,25 +170,27 @@ public final class W3CBaggagePropagator implements TextMapPropagator {
 
       totalBytes += header.length();
       if (totalBytes > MAX_BAGGAGE_BYTES || totalEntries >= MAX_BAGGAGE_ENTRIES) {
-        LOGGER.fine("Baggage header exceeded W3C limits, dropping remaining entries");
+        if (!loggedInvalidMembers) {
+          LOGGER.fine("Baggage header exceeded W3C limits, dropping remaining entries");
+        }
         break;
       }
 
+      Parser parser = new Parser(header, MAX_BAGGAGE_ENTRIES - totalEntries);
       try {
-        int added = extractEntries(header, baggageBuilder, MAX_BAGGAGE_ENTRIES - totalEntries);
+        int added = parser.parseInto(baggageBuilder);
         extracted = true;
         totalEntries += added;
       } catch (RuntimeException expected) {
         // invalid baggage header, continue
       }
+      if (!loggedInvalidMembers && parser.hasInvalidMembers()) {
+        LOGGER.fine("Skipping invalid baggage members");
+        loggedInvalidMembers = true;
+      }
     }
 
     return extracted ? context.with(baggageBuilder.build()) : context;
-  }
-
-  private static int extractEntries(
-      String baggageHeader, BaggageBuilder baggageBuilder, int maxEntries) {
-    return new Parser(baggageHeader, maxEntries).parseInto(baggageBuilder);
   }
 
   /**
