@@ -44,10 +44,17 @@ public final class SdkMeterProviderBuilder {
   private static final ExemplarFilterInternal DEFAULT_EXEMPLAR_FILTER =
       ExemplarFilterInternal.asExemplarFilterInternal(ExemplarFilter.traceBased());
 
+  private enum ResourceSource {
+    UNSET,
+    DEFAULT_PROVIDER,
+    EXPLICIT_RESOURCE,
+    EXPLICIT_PROVIDER
+  }
+
   private Clock clock = Clock.getDefault();
   private Resource resource = Resource.getDefault();
-  private boolean resourceExplicitlySet = false;
   @Nullable private SdkResourceProvider resourceProvider;
+  private ResourceSource resourceSource = ResourceSource.UNSET;
   private final IdentityHashMap<MetricReader, CardinalityLimitSelector> metricReaders =
       new IdentityHashMap<>();
   private final List<MetricProducer> metricProducers = new ArrayList<>();
@@ -80,12 +87,13 @@ public final class SdkMeterProviderBuilder {
    */
   public SdkMeterProviderBuilder setResource(Resource resource) {
     Objects.requireNonNull(resource, "resource");
-    if (resourceProvider != null) {
+    if (resourceSource == ResourceSource.EXPLICIT_PROVIDER) {
       throw new IllegalStateException(
           "Cannot call setResource after setSdkResourceProvider has been called.");
     }
     this.resource = resource;
-    this.resourceExplicitlySet = true;
+    this.resourceProvider = null;
+    this.resourceSource = ResourceSource.EXPLICIT_RESOURCE;
     return this;
   }
 
@@ -99,12 +107,14 @@ public final class SdkMeterProviderBuilder {
    */
   public SdkMeterProviderBuilder addResource(Resource resource) {
     Objects.requireNonNull(resource, "resource");
-    if (resourceProvider != null) {
+    if (resourceSource == ResourceSource.EXPLICIT_PROVIDER) {
       throw new IllegalStateException(
           "Cannot call addResource after setSdkResourceProvider has been called.");
     }
-    this.resource = this.resource.merge(resource);
-    this.resourceExplicitlySet = true;
+    Resource current = resourceProvider != null ? resourceProvider.getResource() : this.resource;
+    this.resource = current.merge(resource);
+    this.resourceProvider = null;
+    this.resourceSource = ResourceSource.EXPLICIT_RESOURCE;
     return this;
   }
 
@@ -120,11 +130,35 @@ public final class SdkMeterProviderBuilder {
    */
   SdkMeterProviderBuilder setSdkResourceProvider(SdkResourceProvider resourceProvider) {
     Objects.requireNonNull(resourceProvider, "resourceProvider");
-    if (resourceExplicitlySet) {
+    if (resourceSource == ResourceSource.EXPLICIT_RESOURCE) {
       throw new IllegalStateException(
           "Cannot call setSdkResourceProvider after setResource or addResource has been called.");
     }
     this.resourceProvider = resourceProvider;
+    this.resourceSource = ResourceSource.EXPLICIT_PROVIDER;
+    return this;
+  }
+
+  /**
+   * Sets the default {@link SdkResourceProvider} used if neither a {@link Resource} nor an {@link
+   * SdkResourceProvider} was explicitly configured.
+   *
+   * <p>Unlike {@link #setSdkResourceProvider(SdkResourceProvider)}, this does not prevent
+   * subsequent calls to {@link #setResource(Resource)} or {@link #addResource(Resource)} from
+   * overriding or merging with this provider's resource, and is a no-op if a resource or provider
+   * has already been explicitly set.
+   *
+   * <p>This method is experimental so not public. You may reflectively call it using {@link
+   * SdkMeterProviderUtil#setDefaultSdkResourceProvider(SdkMeterProviderBuilder,
+   * SdkResourceProvider)}.
+   */
+  SdkMeterProviderBuilder setDefaultSdkResourceProvider(SdkResourceProvider resourceProvider) {
+    Objects.requireNonNull(resourceProvider, "resourceProvider");
+    if (resourceSource == ResourceSource.UNSET
+        || resourceSource == ResourceSource.DEFAULT_PROVIDER) {
+      this.resourceProvider = resourceProvider;
+      this.resourceSource = ResourceSource.DEFAULT_PROVIDER;
+    }
     return this;
   }
 

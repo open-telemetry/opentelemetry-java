@@ -59,14 +59,18 @@ import io.opentelemetry.sdk.internal.SdkConfigProvider;
 import io.opentelemetry.sdk.logs.LogLimits;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
 import io.opentelemetry.sdk.logs.export.BatchLogRecordProcessor;
+import io.opentelemetry.sdk.logs.internal.SdkLoggerProviderUtil;
 import io.opentelemetry.sdk.metrics.InstrumentSelector;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.metrics.View;
 import io.opentelemetry.sdk.metrics.export.PeriodicMetricReader;
+import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
 import io.opentelemetry.sdk.resources.Resource;
+import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.SpanLimits;
 import io.opentelemetry.sdk.trace.export.BatchSpanProcessor;
+import io.opentelemetry.sdk.trace.internal.SdkTracerProviderUtil;
 import java.io.Closeable;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -185,6 +189,7 @@ class OpenTelemetryConfigurationFactoryTest {
     cleanup.addCloseables(closeables);
 
     assertThat(sdk).hasToString(expectedSdk.toString());
+    assertSharedSdkResourceProvider(sdk, Resource.getDefault());
   }
 
   @Test
@@ -218,6 +223,7 @@ class OpenTelemetryConfigurationFactoryTest {
     cleanup.addCloseables(closeables);
 
     assertThat(sdk).hasToString(expectedSdk.toString());
+    assertThat(sdk.getSdkResourceProvider().getResource()).isEqualTo(Resource.getDefault());
   }
 
   @Test
@@ -378,6 +384,7 @@ class OpenTelemetryConfigurationFactoryTest {
     cleanup.addCloseables(closeables);
 
     assertThat(sdk).hasToString(expectedSdk.toString());
+    assertSharedSdkResourceProvider(sdk, expectedResource);
 
     // test that the meter provider is wired through to the tracer and logger providers
     Field field = SdkMeterProvider.class.getDeclaredField("sharedState");
@@ -404,5 +411,20 @@ class OpenTelemetryConfigurationFactoryTest {
         .extracting("spanProcessorInstrumentation")
         .extracting("processedSpans")
         .isNull();
+  }
+
+  private static void assertSharedSdkResourceProvider(
+      ExtendedOpenTelemetrySdk sdk, Resource expectedResource) {
+    SdkResourceProvider tracerRp =
+        SdkTracerProviderUtil.getSdkResourceProvider(sdk.getSdkTracerProvider());
+    SdkResourceProvider meterRp =
+        SdkMeterProviderUtil.getSdkResourceProvider(sdk.getSdkMeterProvider());
+    SdkResourceProvider loggerRp =
+        SdkLoggerProviderUtil.getSdkResourceProvider(sdk.getSdkLoggerProvider());
+
+    assertThat(sdk.getSdkResourceProvider()).isSameAs(tracerRp);
+    assertThat(tracerRp).isSameAs(meterRp);
+    assertThat(tracerRp).isSameAs(loggerRp);
+    assertThat(tracerRp.getResource()).isEqualTo(expectedResource);
   }
 }
