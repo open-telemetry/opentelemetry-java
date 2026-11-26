@@ -13,7 +13,6 @@ import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.PeriodicMetric
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.PullMetricExporterModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.PullMetricReaderModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.PushMetricExporterModel;
-import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.PeriodicMetricReaderModelAccessor;
 import io.opentelemetry.sdk.metrics.export.CardinalityLimitSelector;
 import io.opentelemetry.sdk.metrics.export.MetricExporter;
 import io.opentelemetry.sdk.metrics.export.MetricReader;
@@ -77,7 +76,7 @@ final class MetricReaderFactory
         cardinalityLimitSelector =
             CardinalityLimitsFactory.getInstance().create(model.getCardinalityLimits(), context);
       }
-      Integer maxExportBatchSize = PeriodicMetricReaderModelAccessor.getMaxExportBatchSize(model);
+      Integer maxExportBatchSize = model.getMaxExportBatchSize();
       if (maxExportBatchSize != null) {
         builder.setMaxExportBatchSize(maxExportBatchSize);
       }
