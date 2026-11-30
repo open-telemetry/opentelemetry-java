@@ -97,6 +97,13 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
 
   @Override
   public CompletableResultCode forceFlush() {
+    // Once shutdown has flipped the worker's isShutdown the worker thread is on its way out
+    // (or already exited). A fresh forceFlush would install a flushRequested that nothing is
+    // left to complete, and callers blocking on the returned result would wait forever.
+    // Mirror the no-op success behavior already used by the shutdown re-entry guard.
+    if (worker.isShutdown()) {
+      return CompletableResultCode.ofSuccess();
+    }
     return worker.forceFlush();
   }
 
@@ -283,6 +290,10 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
       // get what's in the atomic. In that case, just return success, since we know it succeeded in
       // the interim.
       return possibleResult == null ? CompletableResultCode.ofSuccess() : possibleResult;
+    }
+
+    private boolean isShutdown() {
+      return isShutdown.get();
     }
 
     private void exportCurrentBatch() {
