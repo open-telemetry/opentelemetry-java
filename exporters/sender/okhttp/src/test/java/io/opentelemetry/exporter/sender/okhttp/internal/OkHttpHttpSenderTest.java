@@ -14,10 +14,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.linecorp.armeria.testing.junit5.server.SelfSignedCertificateExtension;
 import io.opentelemetry.exporter.internal.TlsUtil;
 import io.opentelemetry.sdk.common.CompletableResultCode;
+import io.opentelemetry.sdk.common.export.Compressor;
 import io.opentelemetry.sdk.common.export.HttpResponse;
 import io.opentelemetry.sdk.common.export.MessageWriter;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.reflect.Constructor;
+import okhttp3.MediaType;
+import okhttp3.RequestBody;
+import okio.Buffer;
 import java.net.ServerSocket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -32,6 +38,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.annotation.Nullable;
 import javax.net.ssl.KeyManagerFactory;
@@ -361,6 +368,69 @@ class OkHttpHttpSenderTest {
                 Long.MAX_VALUE,
                 null))
         .doesNotThrowAnyException();
+  }
+
+  @Test
+  void requestBody_compressedWriterThrows_closesCompressedSink() throws Exception {
+    // A throw from writeMessage used to skip the compressedSink.close() line below it, leaking
+    // the compressor's native Deflater.
+    AtomicInteger streamCloseCount = new AtomicInteger();
+    Compressor trackingCompressor =
+        new Compressor() {
+          @Override
+          public String getEncoding() {
+            return "fake";
+          }
+
+          @Override
+          public OutputStream compress(OutputStream outputStream) {
+            return new OutputStream() {
+              @Override
+              public void write(int b) throws IOException {
+                outputStream.write(b);
+              }
+
+              @Override
+              public void close() throws IOException {
+                streamCloseCount.incrementAndGet();
+                outputStream.close();
+              }
+            };
+          }
+        };
+
+    MessageWriter throwingWriter =
+        new MessageWriter() {
+          @Override
+          public void writeMessage(OutputStream output) throws IOException {
+            throw new IOException("boom");
+          }
+
+          @Override
+          public int getContentLength() {
+            return 0;
+          }
+        };
+
+    // RequestBodyImpl is a private inner class; construct it via reflection.
+    Class<?> cls =
+        Class.forName(
+            "io.opentelemetry.exporter.sender.okhttp.internal.OkHttpHttpSender$RequestBodyImpl");
+    Constructor<?> ctor =
+        cls.getDeclaredConstructor(MessageWriter.class, Compressor.class, MediaType.class);
+    ctor.setAccessible(true);
+    RequestBody body =
+        (RequestBody)
+            ctor.newInstance(throwingWriter, trackingCompressor, MediaType.parse("text/plain"));
+
+    Buffer buffer = new Buffer();
+    assertThatThrownBy(() -> body.writeTo(buffer))
+        .isInstanceOf(IOException.class)
+        .hasMessage("boom");
+    assertThat(streamCloseCount.get())
+        .withFailMessage(
+            "compressed sink was not closed after writeMessage threw; native Deflater leaked")
+        .isEqualTo(1);
   }
 
   @Test
