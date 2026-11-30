@@ -71,8 +71,8 @@ your change, file an issue or submit a PR there first. Exceptions to strict spec
 
 * The [API incubator](./api/incubator) and [SDK incubator](./sdk-extensions/incubator) contain
   prototypes discussed in the specification or
-  [OTEPs](https://github.com/open-telemetry/opentelemetry-specification/tree/main/oteps) with
-  a reasonable chance of becoming part of the specification, subject to maintainers' discretion.
+  [OTEPs](https://github.com/open-telemetry/opentelemetry-specification/tree/main/oteps) with a
+  reasonable chance of becoming part of the specification, subject to maintainers' discretion.
 * Components like the [Kotlin Extension](./extensions/kotlin) are included when required for the API
   / SDK to function in key areas of the Java ecosystem, subject to maintainers' discretion.
 * As a general rule, components which implement semantic conventions belong elsewhere.
