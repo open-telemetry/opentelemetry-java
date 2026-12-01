@@ -13,15 +13,17 @@ import java.util.logging.Logger;
 
 /** Invokes log record processor callbacks and logs nonfatal failures. */
 final class LogRecordProcessorUtil {
-  private static final ThrottlingLogger logger =
-      new ThrottlingLogger(Logger.getLogger(LogRecordProcessorUtil.class.getName()));
+  private static final Logger logger = Logger.getLogger(LogRecordProcessorUtil.class.getName());
+  private static final ThrottlingLogger throttlingLogger = new ThrottlingLogger(logger);
 
   static void onEmit(LogRecordProcessor processor, Context context, ReadWriteLogRecord logRecord) {
     try {
       processor.onEmit(context, logRecord);
     } catch (Throwable t) {
       ThrowableUtil.propagateIfFatal(t);
-      logger.log(Level.WARNING, "LogRecordProcessor.onEmit failed", t);
+      throttlingLogger.log(
+          Level.WARNING, "LogRecordProcessor.onEmit failed. Enable FINE logging for details.");
+      logger.log(Level.FINE, "LogRecordProcessor.onEmit failed", t);
     }
   }
 
