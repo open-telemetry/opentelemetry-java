@@ -37,8 +37,6 @@ class ComposableProbabilitySamplerTest {
         .isEqualTo("ComposableProbabilitySampler{threshold=8, ratio=0.5}");
     assertThat(ComposableSampler.probability(0.25).getDescription())
         .isEqualTo("ComposableProbabilitySampler{threshold=c, ratio=0.25}");
-    assertThat(ComposableSampler.probability(1e-300).getDescription())
-        .isEqualTo("ComposableProbabilitySampler{threshold=max, ratio=1.0E-300}");
     assertThat(ComposableSampler.probability(0).getDescription())
         .isEqualTo("ComposableProbabilitySampler{threshold=max, ratio=0.0}");
   }
@@ -83,18 +81,48 @@ class ComposableProbabilitySamplerTest {
   }
 
   @ParameterizedTest
+  @MethodSource("validBoundaryRatios")
+  void validBoundaryRatio(double ratio, long threshold, boolean adjustedCountReliable) {
+    SamplingIntent intent =
+        ComposableSampler.probability(ratio)
+            .getSamplingIntent(
+                Context.root(),
+                "span",
+                SpanKind.SERVER,
+                Attributes.empty(),
+                Collections.emptyList());
+
+    assertThat(intent.getThreshold()).isEqualTo(threshold);
+    assertThat(intent.isAdjustedCountReliable()).isEqualTo(adjustedCountReliable);
+  }
+
+  static Stream<Arguments> validBoundaryRatios() {
+    return Stream.of(
+        Arguments.argumentSet("zero", 0.0, ImmutableSamplingIntent.INVALID_THRESHOLD, false),
+        Arguments.argumentSet(
+            "negative zero", -0.0, ImmutableSamplingIntent.INVALID_THRESHOLD, false),
+        Arguments.argumentSet("minimum", Math.scalb(1.0, -56), (1L << 56) - 1, true),
+        Arguments.argumentSet("maximum", 1.0, 0L, true));
+  }
+
+  @ParameterizedTest
   @MethodSource("invalidRatios")
   void invalidRatioThrows(double ratio) {
     assertThatThrownBy(() -> ComposableSampler.probability(ratio))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessage("ratio must be in range [0.0, 1.0]");
+        .hasMessage("ratio must be 0.0 or in range [2^-56, 1.0]");
   }
 
   @SuppressWarnings("unused")
   static Stream<Arguments> invalidRatios() {
     return Stream.of(
         Arguments.argumentSet("less than 0.0", -0.5),
+        Arguments.argumentSet("tiny positive", 1e-300),
+        Arguments.argumentSet("just below minimum", Math.nextDown(Math.scalb(1.0, -56))),
         Arguments.argumentSet("greater than 1.0", 2.0),
+        Arguments.argumentSet("just above maximum", Math.nextUp(1.0)),
+        Arguments.argumentSet("negative infinity", Double.NEGATIVE_INFINITY),
+        Arguments.argumentSet("positive infinity", Double.POSITIVE_INFINITY),
         Arguments.argumentSet("NaN", Double.NaN));
   }
 }

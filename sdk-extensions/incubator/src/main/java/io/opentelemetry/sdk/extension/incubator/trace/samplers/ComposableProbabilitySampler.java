@@ -12,9 +12,11 @@ import io.opentelemetry.sdk.trace.data.LinkData;
 import java.util.List;
 
 final class ComposableProbabilitySampler implements ComposableSampler {
+  private static final double MIN_RATIO = 1.0 / ImmutableSamplingIntent.MAX_THRESHOLD;
+
   private static void validateRatio(double ratio) {
-    if (Double.isNaN(ratio) || ratio < 0.0 || ratio > 1.0) {
-      throw new IllegalArgumentException("ratio must be in range [0.0, 1.0]");
+    if (Double.isNaN(ratio) || (ratio != 0.0 && ratio < MIN_RATIO) || ratio > 1.0) {
+      throw new IllegalArgumentException("ratio must be 0.0 or in range [2^-56, 1.0]");
     }
   }
 
