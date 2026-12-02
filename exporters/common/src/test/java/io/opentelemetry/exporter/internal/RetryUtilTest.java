@@ -23,6 +23,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 class RetryUtilTest {
 
   private static final Instant NOW = Instant.parse("2026-07-17T00:00:00Z");
+  private static final Instant BEFORE_LEAP_SECOND = Instant.parse("2016-12-31T23:59:58Z");
 
   @ParameterizedTest
   @MethodSource("retryAfterArgs")
@@ -83,6 +84,33 @@ class RetryUtilTest {
             "Tue Jul  7 00:00:45 2026",
             NOW.minusSeconds(TimeUnit.DAYS.toSeconds(10)),
             TimeUnit.SECONDS.toNanos(45)),
+        argumentSet(
+            "IMF-fixdate leap second",
+            "Sat, 31 Dec 2016 23:59:60 GMT",
+            BEFORE_LEAP_SECOND,
+            TimeUnit.SECONDS.toNanos(2)),
+        argumentSet(
+            "RFC 850 leap second",
+            "Saturday, 31-Dec-16 23:59:60 GMT",
+            BEFORE_LEAP_SECOND,
+            TimeUnit.SECONDS.toNanos(2)),
+        argumentSet(
+            "RFC 850 leap second beyond the 50-year limit resolves to the past",
+            "Saturday, 31-Dec-16 23:59:60 GMT",
+            Instant.parse("2066-12-31T23:59:59Z"),
+            0L),
+        argumentSet(
+            "asctime leap second",
+            "Sat Dec 31 23:59:60 2016",
+            BEFORE_LEAP_SECOND,
+            TimeUnit.SECONDS.toNanos(2)),
+        argumentSet(
+            "second 60 outside the end of the day",
+            "Sat, 31 Dec 2016 23:58:60 GMT",
+            BEFORE_LEAP_SECOND,
+            null),
+        argumentSet(
+            "second 61 is invalid", "Sat, 31 Dec 2016 23:59:61 GMT", BEFORE_LEAP_SECOND, null),
         argumentSet("invalid RFC 850 date", "Friday, 31-Feb-26 00:00:45 GMT", NOW, null),
         argumentSet("invalid asctime date", "Fri Jul 17 24:00:00 2026", NOW, null));
   }

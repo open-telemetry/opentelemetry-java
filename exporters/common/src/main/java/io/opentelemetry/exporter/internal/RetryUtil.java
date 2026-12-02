@@ -40,6 +40,7 @@ public final class RetryUtil {
   private static final Set<String> RETRYABLE_GRPC_STATUS_CODES;
   private static final Set<Integer> RETRYABLE_HTTP_STATUS_CODES =
       Collections.unmodifiableSet(new HashSet<>(Arrays.asList(429, 502, 503, 504)));
+  private static final String LEAP_SECOND = " 23:59:60 ";
   private static final DateTimeFormatter RFC_850_DATE =
       new DateTimeFormatterBuilder()
           .appendPattern("EEEE, dd-MMM-")
@@ -106,7 +107,12 @@ public final class RetryUtil {
     }
 
     try {
-      Instant retryAfterInstant = parseHttpDate(retryAfter, now);
+      // java.time cannot represent a leap second. Use the first representable instant after it.
+      int leapSecondOffset = retryAfter.contains(LEAP_SECOND) ? 1 : 0;
+      String date =
+          leapSecondOffset == 0 ? retryAfter : retryAfter.replace(LEAP_SECOND, " 23:59:59 ");
+      Instant retryAfterInstant =
+          parseHttpDate(date, now, leapSecondOffset).plusSeconds(leapSecondOffset);
       long delayNanos = Duration.between(now, retryAfterInstant).toNanos();
       return OptionalLong.of(Math.max(0, delayNanos));
     } catch (DateTimeException | ArithmeticException ignored) {
@@ -114,7 +120,7 @@ public final class RetryUtil {
     }
   }
 
-  private static Instant parseHttpDate(String value, Instant now) {
+  private static Instant parseHttpDate(String value, Instant now, int leapSecondOffset) {
     try {
       return ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
     } catch (DateTimeParseException ignored) {
@@ -128,7 +134,8 @@ public final class RetryUtil {
     MonthDay monthDay = MonthDay.from(parsed);
     LocalTime time = LocalTime.from(parsed);
     int twoDigitYear = parsed.get(ChronoField.YEAR_OF_ERA) % 100;
-    LocalDateTime futureLimit = LocalDateTime.ofInstant(now, ZoneOffset.UTC).plusYears(50);
+    LocalDateTime futureLimit =
+        LocalDateTime.ofInstant(now, ZoneOffset.UTC).plusYears(50).minusSeconds(leapSecondOffset);
     // Pick the latest matching year, then check the full timestamp at the boundary.
     int year = futureLimit.getYear() - Math.floorMod(futureLimit.getYear() - twoDigitYear, 100);
     MonthDay limitDay = MonthDay.from(futureLimit);
