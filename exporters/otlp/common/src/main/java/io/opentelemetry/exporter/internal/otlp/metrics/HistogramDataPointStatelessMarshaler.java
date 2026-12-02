@@ -35,7 +35,9 @@ final class HistogramDataPointStatelessMarshaler implements StatelessMarshaler<H
     if (point.hasMax()) {
       output.serializeDoubleOptional(HistogramDataPoint.MAX, point.getMax());
     }
-    output.serializeRepeatedFixed64(HistogramDataPoint.BUCKET_COUNTS, point.getCounts());
+    if (!point.getBoundaries().isEmpty()) {
+      output.serializeRepeatedFixed64(HistogramDataPoint.BUCKET_COUNTS, point.getCounts());
+    }
     output.serializeRepeatedDouble(HistogramDataPoint.EXPLICIT_BOUNDS, point.getBoundaries());
     output.serializeRepeatedMessageWithContext(
         HistogramDataPoint.EXEMPLARS,
@@ -64,7 +66,10 @@ final class HistogramDataPointStatelessMarshaler implements StatelessMarshaler<H
     if (point.hasMax()) {
       size += MarshalerUtil.sizeDoubleOptional(HistogramDataPoint.MAX, point.getMax());
     }
-    size += MarshalerUtil.sizeRepeatedFixed64(HistogramDataPoint.BUCKET_COUNTS, point.getCounts());
+    if (!point.getBoundaries().isEmpty()) {
+      size +=
+          MarshalerUtil.sizeRepeatedFixed64(HistogramDataPoint.BUCKET_COUNTS, point.getCounts());
+    }
     size +=
         MarshalerUtil.sizeRepeatedDouble(HistogramDataPoint.EXPLICIT_BOUNDS, point.getBoundaries());
     size +=

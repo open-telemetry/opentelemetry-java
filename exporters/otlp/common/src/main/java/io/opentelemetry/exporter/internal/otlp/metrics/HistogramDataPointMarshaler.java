@@ -112,8 +112,11 @@ final class HistogramDataPointMarshaler extends MarshalerWithSize {
     if (hasMax) {
       output.serializeDoubleOptional(HistogramDataPoint.MAX, max);
     }
-    output.serializeRepeatedFixed64(
-        HistogramDataPoint.BUCKET_COUNTS, PrimitiveLongList.toArray(bucketCounts));
+    // The HistogramDataPoint proto docs require both explicit_bounds and bucket_counts or neither.
+    if (!explicitBounds.isEmpty()) {
+      output.serializeRepeatedFixed64(
+          HistogramDataPoint.BUCKET_COUNTS, PrimitiveLongList.toArray(bucketCounts));
+    }
     output.serializeRepeatedDouble(HistogramDataPoint.EXPLICIT_BOUNDS, explicitBounds);
     output.serializeRepeatedMessage(HistogramDataPoint.EXEMPLARS, exemplars);
     output.serializeRepeatedMessage(HistogramDataPoint.ATTRIBUTES, attributes);
@@ -143,7 +146,9 @@ final class HistogramDataPointMarshaler extends MarshalerWithSize {
     if (hasMax) {
       size += MarshalerUtil.sizeDoubleOptional(HistogramDataPoint.MAX, max);
     }
-    size += MarshalerUtil.sizeRepeatedFixed64(HistogramDataPoint.BUCKET_COUNTS, bucketCounts);
+    if (!explicitBounds.isEmpty()) {
+      size += MarshalerUtil.sizeRepeatedFixed64(HistogramDataPoint.BUCKET_COUNTS, bucketCounts);
+    }
     size += MarshalerUtil.sizeRepeatedDouble(HistogramDataPoint.EXPLICIT_BOUNDS, explicitBounds);
     size += MarshalerUtil.sizeRepeatedMessage(HistogramDataPoint.EXEMPLARS, exemplars);
     size += MarshalerUtil.sizeRepeatedMessage(HistogramDataPoint.ATTRIBUTES, attributes);
