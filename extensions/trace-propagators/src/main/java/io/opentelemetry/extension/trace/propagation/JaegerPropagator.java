@@ -386,8 +386,6 @@ public final class JaegerPropagator implements TextMapPropagator {
   }
 
   private static SpanContext buildSpanContext(String traceId, String spanId, String flags) {
-    // Q: can you explain the code changes in this file besides avoiding logging the exception in
-    // this method, which was the original ask?
     String otelTraceId = StringUtils.padLeft(traceId, MAX_TRACE_ID_LENGTH);
     String otelSpanId = StringUtils.padLeft(spanId, MAX_SPAN_ID_LENGTH);
     int flagsInt = Integer.parseInt(flags, 16);
