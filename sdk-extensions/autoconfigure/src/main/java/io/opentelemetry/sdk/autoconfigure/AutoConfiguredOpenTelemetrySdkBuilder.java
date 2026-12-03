@@ -140,7 +140,7 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
   }
 
   /**
-   * Adds a {@link BiFunction} to invoke the with the {@link SdkTracerProviderBuilder} to allow
+   * Adds a {@link BiFunction} to invoke with the {@link SdkTracerProviderBuilder} to allow
    * customization. The return value of the {@link BiFunction} will replace the passed-in argument.
    *
    * <p>Multiple calls will execute the customizers in order.
@@ -253,9 +253,9 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
   }
 
   /**
-   * Adds a {@link Function} to invoke the with the {@link ConfigProperties} to allow customization.
-   * The return value of the {@link Function} will be merged into the {@link ConfigProperties}
-   * before it is used for auto-configuration, overwriting the properties that are already there.
+   * Adds a {@link Function} to invoke with the {@link ConfigProperties} to allow customization. The
+   * return value of the {@link Function} will be merged into the {@link ConfigProperties} before it
+   * is used for auto-configuration, overwriting the properties that are already there.
    *
    * <p>Multiple calls will cause properties to be merged in order, with later ones overwriting
    * duplicate keys in earlier ones.
@@ -269,7 +269,7 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
   }
 
   /**
-   * Adds a {@link Function} to invoke the with the {@link ConfigProperties} to allow customization.
+   * Adds a {@link Function} to invoke with the {@link ConfigProperties} to allow customization.
    *
    * <p>The argument to the function is the {@link ConfigProperties}, with the {@link
    * #addPropertiesCustomizer(Function)} already applied.
@@ -284,7 +284,7 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
   }
 
   /**
-   * Adds a {@link BiFunction} to invoke the with the {@link SdkMeterProviderBuilder} to allow
+   * Adds a {@link BiFunction} to invoke with the {@link SdkMeterProviderBuilder} to allow
    * customization. The return value of the {@link BiFunction} will replace the passed-in argument.
    *
    * <p>Multiple calls will execute the customizers in order.
@@ -331,7 +331,7 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
   }
 
   /**
-   * Adds a {@link BiFunction} to invoke the with the {@link SdkLoggerProviderBuilder} to allow
+   * Adds a {@link BiFunction} to invoke with the {@link SdkLoggerProviderBuilder} to allow
    * customization. The return value of the {@link BiFunction} will replace the passed-in argument.
    *
    * <p>Multiple calls will execute the customizers in order.
@@ -431,12 +431,11 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
       return buildImpl();
     }
     AtomicReference<AutoConfiguredOpenTelemetrySdk> autoConfiguredRef = new AtomicReference<>();
-    GlobalOpenTelemetry.set(
-        () -> {
-          AutoConfiguredOpenTelemetrySdk sdk = buildImpl();
-          autoConfiguredRef.set(sdk);
-          return sdk.getOpenTelemetrySdk();
-        });
+    GlobalOpenTelemetry.set(() -> {
+      AutoConfiguredOpenTelemetrySdk sdk = buildImpl();
+      autoConfiguredRef.set(sdk);
+      return sdk.getOpenTelemetrySdk();
+    });
     AutoConfiguredOpenTelemetrySdk sdk = Objects.requireNonNull(autoConfiguredRef.get());
     logger.log(
         Level.FINE,
@@ -613,11 +612,10 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
   void mergeSdkTracerProviderConfigurer() {
     for (SdkTracerProviderConfigurer configurer :
         componentLoader.load(SdkTracerProviderConfigurer.class)) {
-      addTracerProviderCustomizer(
-          (builder, config) -> {
-            configurer.configure(builder, config);
-            return builder;
-          });
+      addTracerProviderCustomizer((builder, config) -> {
+        configurer.configure(builder, config);
+        return builder;
+      });
     }
   }
 
@@ -642,16 +640,15 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
   // Visible for testing
   @SuppressWarnings("SystemOut")
   Thread shutdownHook(OpenTelemetrySdk sdk) {
-    return new Thread(
-        () -> {
-          try {
-            sdk.close();
-          } catch (Throwable e) {
-            // https://github.com/open-telemetry/opentelemetry-java/issues/6827
-            // logging deps might not be on the classpath at this point
-            System.out.printf("%s Flush failed during shutdown: %s%n", Level.WARNING, e);
-          }
-        });
+    return new Thread(() -> {
+      try {
+        sdk.close();
+      } catch (Throwable e) {
+        // https://github.com/open-telemetry/opentelemetry-java/issues/6827
+        // logging deps might not be on the classpath at this point
+        System.out.printf("%s Flush failed during shutdown: %s%n", Level.WARNING, e);
+      }
+    });
   }
 
   private static <I, O1, O2> BiFunction<I, ConfigProperties, O2> mergeCustomizer(

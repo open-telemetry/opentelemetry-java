@@ -5,17 +5,18 @@
 
 package io.opentelemetry.sdk.metrics.internal;
 
+import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.sdk.common.InstrumentationScopeInfo;
 import io.opentelemetry.sdk.common.internal.ScopeConfigurator;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.metrics.SdkMeterProviderBuilder;
 import io.opentelemetry.sdk.metrics.ViewBuilder;
-import io.opentelemetry.sdk.metrics.export.PeriodicMetricReaderBuilder;
-import io.opentelemetry.sdk.metrics.internal.view.AttributesProcessor;
-import io.opentelemetry.sdk.metrics.internal.view.StringPredicates;
+import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.function.BiPredicate;
 import java.util.function.Predicate;
+import javax.annotation.Nullable;
 
 /**
  * A collection of methods that allow use of experimental features prior to availability in public
@@ -28,6 +29,33 @@ import java.util.function.Predicate;
 public final class SdkMeterProviderUtil {
 
   private SdkMeterProviderUtil() {}
+
+  /** Reflectively set the {@link SdkResourceProvider} on the {@link SdkMeterProviderBuilder}. */
+  public static void setSdkResourceProvider(
+      SdkMeterProviderBuilder sdkMeterProviderBuilder, SdkResourceProvider resourceProvider) {
+    try {
+      Method method =
+          SdkMeterProviderBuilder.class.getDeclaredMethod(
+              "setSdkResourceProvider", SdkResourceProvider.class);
+      method.setAccessible(true);
+      method.invoke(sdkMeterProviderBuilder, resourceProvider);
+    } catch (NoSuchMethodException | IllegalAccessException | InvocationTargetException e) {
+      throw new IllegalStateException(
+          "Error calling setSdkResourceProvider on SdkMeterProviderBuilder", e);
+    }
+  }
+
+  /** Reflectively get the {@link SdkResourceProvider} from the {@link SdkMeterProvider}. */
+  public static SdkResourceProvider getSdkResourceProvider(SdkMeterProvider sdkMeterProvider) {
+    try {
+      Method method = SdkMeterProvider.class.getDeclaredMethod("getSdkResourceProvider");
+      method.setAccessible(true);
+      return (SdkResourceProvider) method.invoke(sdkMeterProvider);
+    } catch (NoSuchMethodException | IllegalAccessException | InvocationTargetException e) {
+      throw new IllegalStateException(
+          "Error calling getSdkResourceProvider on SdkMeterProvider", e);
+    }
+  }
 
   /** Reflectively set the {@link ScopeConfigurator} to the {@link SdkMeterProvider}. */
   public static void setMeterConfigurator(
@@ -77,58 +105,16 @@ public final class SdkMeterProviderUtil {
     return sdkMeterProviderBuilder;
   }
 
-  /** Reflectively set the max export batch size for the {@link SdkMeterProviderBuilder}. */
-  public static PeriodicMetricReaderBuilder setMaxExportBatchSize(
-      PeriodicMetricReaderBuilder periodicMetricReaderBuilder, int maxExportBatchSize) {
+  /** Reflectively set {@code enabled} on the {@link ViewBuilder}. */
+  public static ViewBuilder setEnabled(ViewBuilder viewBuilder, boolean enabled) {
     try {
-      Method method =
-          PeriodicMetricReaderBuilder.class.getDeclaredMethod("setMaxExportBatchSize", int.class);
+      Method method = ViewBuilder.class.getDeclaredMethod("setEnabled", boolean.class);
       method.setAccessible(true);
-      method.invoke(periodicMetricReaderBuilder, maxExportBatchSize);
+      method.invoke(viewBuilder, enabled);
     } catch (NoSuchMethodException | IllegalAccessException | InvocationTargetException e) {
-      throw new IllegalStateException(
-          "Error calling setMaxExportBatchSize on PeriodicMetricReaderBuilder", e);
+      throw new IllegalStateException("Error calling setEnabled on ViewBuilder", e);
     }
-    return periodicMetricReaderBuilder;
-  }
-
-  /**
-   * Reflectively add an {@link AttributesProcessor} to the {@link ViewBuilder} which appends
-   * key-values from baggage to all measurements.
-   *
-   * <p>Note: This runs after all other attribute processing added so far.
-   *
-   * @param viewBuilder the builder
-   * @param keyFilter Only baggage key values pairs where the key matches this predicate will be
-   *     appended.
-   */
-  public static void appendFilteredBaggageAttributes(
-      ViewBuilder viewBuilder, Predicate<String> keyFilter) {
-    addAttributesProcessor(viewBuilder, AttributesProcessor.appendBaggageByKeyName(keyFilter));
-  }
-
-  /**
-   * Reflectively add an {@link AttributesProcessor} to the {@link ViewBuilder} which appends all
-   * key-values from baggage to all measurements.
-   *
-   * <p>Note: This runs after all other attribute processing added so far.
-   *
-   * @param viewBuilder the builder
-   */
-  public static void appendAllBaggageAttributes(ViewBuilder viewBuilder) {
-    appendFilteredBaggageAttributes(viewBuilder, StringPredicates.ALL);
-  }
-
-  private static void addAttributesProcessor(
-      ViewBuilder viewBuilder, AttributesProcessor attributesProcessor) {
-    try {
-      Method method =
-          ViewBuilder.class.getDeclaredMethod("addAttributesProcessor", AttributesProcessor.class);
-      method.setAccessible(true);
-      method.invoke(viewBuilder, attributesProcessor);
-    } catch (NoSuchMethodException | InvocationTargetException | IllegalAccessException e) {
-      throw new IllegalStateException("Error adding AttributesProcessor to ViewBuilder", e);
-    }
+    return viewBuilder;
   }
 
   /** Reflectively reset the {@link SdkMeterProvider}, clearing all registered instruments. */
@@ -140,5 +126,24 @@ public final class SdkMeterProviderUtil {
     } catch (NoSuchMethodException | InvocationTargetException | IllegalAccessException e) {
       throw new IllegalStateException("Error calling resetForTest on SdkMeterProvider", e);
     }
+  }
+
+  /**
+   * Reflectively set the context-scoped attributes filter on the {@link SdkMeterProviderBuilder}.
+   */
+  public static SdkMeterProviderBuilder setContextScopedAttributesFilter(
+      SdkMeterProviderBuilder sdkMeterProviderBuilder,
+      @Nullable BiPredicate<InstrumentationScopeInfo, AttributeKey<?>> filter) {
+    try {
+      Method method =
+          SdkMeterProviderBuilder.class.getDeclaredMethod(
+              "setContextScopedAttributesFilter", BiPredicate.class);
+      method.setAccessible(true);
+      method.invoke(sdkMeterProviderBuilder, filter);
+    } catch (NoSuchMethodException | IllegalAccessException | InvocationTargetException e) {
+      throw new IllegalStateException(
+          "Error calling setContextScopedAttributesFilter on SdkMeterProviderBuilder", e);
+    }
+    return sdkMeterProviderBuilder;
   }
 }

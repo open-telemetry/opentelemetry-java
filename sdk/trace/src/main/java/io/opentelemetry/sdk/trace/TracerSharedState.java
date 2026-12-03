@@ -5,13 +5,17 @@
 
 package io.opentelemetry.sdk.trace;
 
+import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.sdk.common.Clock;
 import io.opentelemetry.sdk.common.CompletableResultCode;
+import io.opentelemetry.sdk.common.InstrumentationScopeInfo;
 import io.opentelemetry.sdk.common.internal.ExceptionAttributeResolver;
 import io.opentelemetry.sdk.resources.Resource;
+import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import io.opentelemetry.sdk.trace.samplers.Sampler;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.BiPredicate;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
 
@@ -23,7 +27,7 @@ final class TracerSharedState {
   private final IdGenerator idGenerator;
   // tracks whether it is safe to skip id validation on ids from the above generator
   private final boolean idGeneratorSafeToSkipIdValidation;
-  private final Resource resource;
+  private final SdkResourceProvider resourceProvider;
 
   private final Supplier<SpanLimits> spanLimitsSupplier;
   private final Sampler sampler;
@@ -31,26 +35,36 @@ final class TracerSharedState {
   private final ExceptionAttributeResolver exceptionAttributeResolver;
   private final SdkTracerInstrumentation tracerInstrumentation;
 
+  @Nullable
+  private final BiPredicate<InstrumentationScopeInfo, AttributeKey<?>>
+      contextScopedAttributesFilter;
+
+  private final boolean noSpanProcessor;
+
   @Nullable private volatile CompletableResultCode shutdownResult = null;
 
   TracerSharedState(
       Clock clock,
       IdGenerator idGenerator,
-      Resource resource,
+      SdkResourceProvider resourceProvider,
       Supplier<SpanLimits> spanLimitsSupplier,
       Sampler sampler,
       List<SpanProcessor> spanProcessors,
       ExceptionAttributeResolver exceptionAttributeResolver,
-      SdkTracerInstrumentation tracerInstrumentation) {
+      SdkTracerInstrumentation tracerInstrumentation,
+      @Nullable
+          BiPredicate<InstrumentationScopeInfo, AttributeKey<?>> contextScopedAttributesFilter) {
     this.clock = clock;
     this.idGenerator = idGenerator;
     this.idGeneratorSafeToSkipIdValidation = idGenerator instanceof RandomIdGenerator;
-    this.resource = resource;
+    this.resourceProvider = resourceProvider;
     this.spanLimitsSupplier = spanLimitsSupplier;
     this.sampler = sampler;
     this.activeSpanProcessor = SpanProcessor.composite(spanProcessors);
     this.exceptionAttributeResolver = exceptionAttributeResolver;
     this.tracerInstrumentation = tracerInstrumentation;
+    this.contextScopedAttributesFilter = contextScopedAttributesFilter;
+    this.noSpanProcessor = spanProcessors.isEmpty();
   }
 
   Clock getClock() {
@@ -66,7 +80,7 @@ final class TracerSharedState {
   }
 
   Resource getResource() {
-    return resource;
+    return resourceProvider.getResource();
   }
 
   /** Returns the current {@link SpanLimits}. */
@@ -97,6 +111,10 @@ final class TracerSharedState {
     return shutdownResult != null;
   }
 
+  boolean hasNoSpanProcessor() {
+    return noSpanProcessor;
+  }
+
   /** Return the {@link ExceptionAttributeResolver}. */
   ExceptionAttributeResolver getExceptionAttributesResolver() {
     return exceptionAttributeResolver;
@@ -104,6 +122,11 @@ final class TracerSharedState {
 
   SdkTracerInstrumentation getTracerInstrumentation() {
     return tracerInstrumentation;
+  }
+
+  @Nullable
+  BiPredicate<InstrumentationScopeInfo, AttributeKey<?>> getContextScopedAttributesFilter() {
+    return contextScopedAttributesFilter;
   }
 
   /**

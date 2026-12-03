@@ -232,7 +232,7 @@ final class SdkSpan implements ReadWriteSpan {
     // Call onStart here instead of calling in the constructor to make sure the span is completely
     // initialized.
     if (spanProcessor.isStartRequired()) {
-      spanProcessor.onStart(parentContext, span);
+      SpanProcessorUtil.onStart(spanProcessor, parentContext, span);
     }
     return span;
   }
@@ -515,11 +515,14 @@ final class SdkSpan implements ReadWriteSpan {
 
   @Override
   public Span addLink(SpanContext spanContext, Attributes attributes) {
-    if (spanContext == null || !spanContext.isValid()) {
+    if (spanContext == null) {
       return this;
     }
     if (attributes == null) {
       attributes = Attributes.empty();
+    }
+    if (!spanContext.isValid() && attributes.isEmpty() && spanContext.getTraceState().isEmpty()) {
+      return this;
     }
     LinkData link =
         LinkData.create(
@@ -527,7 +530,8 @@ final class SdkSpan implements ReadWriteSpan {
             AttributeUtil.applyAttributesLimit(
                 attributes,
                 spanLimits.getMaxNumberOfAttributesPerLink(),
-                spanLimits.getMaxAttributeValueLength()));
+                spanLimits.getMaxAttributeValueLength()),
+            attributes.size());
     synchronized (lock) {
       if (!isModifiableByCurrentThread()) {
         logger.log(Level.FINE, "Calling addLink() on an ended Span.");
@@ -567,19 +571,22 @@ final class SdkSpan implements ReadWriteSpan {
       spanEndingThread = Thread.currentThread();
       hasEnded = EndState.ENDING;
     }
-    recordEndMetrics.run();
-    if (spanProcessor instanceof ExtendedSpanProcessor) {
-      ExtendedSpanProcessor extendedSpanProcessor = (ExtendedSpanProcessor) spanProcessor;
-      if (extendedSpanProcessor.isOnEndingRequired()) {
-        extendedSpanProcessor.onEnding(this);
+    try {
+      recordEndMetrics.run();
+      if (spanProcessor instanceof ExtendedSpanProcessor) {
+        ExtendedSpanProcessor extendedSpanProcessor = (ExtendedSpanProcessor) spanProcessor;
+        if (extendedSpanProcessor.isOnEndingRequired()) {
+          SpanProcessorUtil.onEnding(extendedSpanProcessor, this);
+        }
+      }
+    } finally {
+      synchronized (lock) {
+        hasEnded = EndState.ENDED;
+        spanEndingThread = null;
       }
     }
-    synchronized (lock) {
-      hasEnded = EndState.ENDED;
-      spanEndingThread = null;
-    }
     if (spanProcessor.isEndRequired()) {
-      spanProcessor.onEnd(this);
+      SpanProcessorUtil.onEnd(spanProcessor, this);
     }
   }
 

@@ -64,7 +64,7 @@ public final class OtlpGrpcSpanExporterBuilder {
   }
 
   /**
-   * Sets the managed chanel to use when communicating with the backend. Takes precedence over
+   * Sets the managed channel to use when communicating with the backend. Takes precedence over
    * {@link #setEndpoint(String)} if both are called.
    *
    * <p>Note: calling this overrides the spec compliant {@code User-Agent} header. To ensure spec
@@ -127,6 +127,19 @@ public final class OtlpGrpcSpanExporterBuilder {
   }
 
   /**
+   * Sets the maximum OTLP gRPC request message size in bytes. If unset, defaults to 64 MiB. A value
+   * of 0 means no limit.
+   *
+   * @since 1.67.0
+   */
+  public OtlpGrpcSpanExporterBuilder setMaxRequestMessageSize(long maxRequestMessageSizeBytes) {
+    checkArgument(
+        maxRequestMessageSizeBytes >= 0, "maxRequestMessageSizeBytes must be non-negative");
+    delegate.setMaxRequestMessageSize(maxRequestMessageSizeBytes);
+    return this;
+  }
+
+  /**
    * Sets the OTLP endpoint to connect to. If unset, defaults to {@value DEFAULT_ENDPOINT_URL}. The
    * endpoint must start with either http:// or https://.
    */
@@ -158,7 +171,7 @@ public final class OtlpGrpcSpanExporterBuilder {
   }
 
   /**
-   * Sets ths client key and the certificate chain to use for verifying client when TLS is enabled.
+   * Sets the client key and the certificate chain to use for verifying client when TLS is enabled.
    * The key must be PKCS8, and both must be in PEM format.
    */
   public OtlpGrpcSpanExporterBuilder setClientTls(byte[] privateKeyPem, byte[] certificatePem) {

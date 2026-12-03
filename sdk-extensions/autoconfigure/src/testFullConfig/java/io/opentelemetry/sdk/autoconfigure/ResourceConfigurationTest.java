@@ -13,6 +13,9 @@ import io.opentelemetry.common.ComponentLoader;
 import io.opentelemetry.internal.testing.slf4j.SuppressLogger;
 import io.opentelemetry.sdk.autoconfigure.internal.SpiHelper;
 import io.opentelemetry.sdk.autoconfigure.spi.internal.DefaultConfigProperties;
+import io.opentelemetry.sdk.resources.Resource;
+import io.opentelemetry.sdk.resources.internal.Entity;
+import io.opentelemetry.sdk.resources.internal.EntityUtil;
 import io.opentelemetry.sdk.testing.assertj.AttributesAssert;
 import java.net.URL;
 import java.net.URLClassLoader;
@@ -50,6 +53,28 @@ class ResourceConfigurationTest {
     assertThat(attributes.get(AttributeKey.stringKey("color"))).isNull();
   }
 
+  @Test
+  void configureResource_ServiceNameFromEnvironment() {
+    Resource resource =
+        ResourceConfiguration.configureResource(
+            DefaultConfigProperties.create(Collections.emptyMap(), componentLoader),
+            spiHelper,
+            (r, c) -> r);
+
+    assertThat(EntityUtil.getEntities(resource))
+        .containsExactlyInAnyOrder(
+            EntityUtil.getEntities(Resource.getDefault()).stream()
+                .filter(entity -> entity.getType().equals("telemetry.sdk"))
+                .findFirst()
+                .get(),
+            Entity.builder("service", Attributes.of(AttributeKey.stringKey("service.name"), "test"))
+                .setSchemaUrl("https://opentelemetry.io/schemas/1.40.0")
+                .build());
+    assertThat(EntityUtil.getUnassociatedAttributes(resource))
+        .containsEntry("cat", "meow")
+        .containsEntry("service.instance.id", "override-id");
+  }
+
   @ParameterizedTest
   @MethodSource("configureResourceArgs")
   void configureResource(
@@ -80,68 +105,65 @@ class ResourceConfigurationTest {
             "default",
             null,
             null,
-            attributeConsumer(
-                attr -> attr.containsEntry("service.name", "test").containsEntry("cat", "meow"))),
+            attributeConsumer(attr ->
+                attr.containsEntry("service.name", "test")
+                    .containsEntry("cat", "meow")
+                    .containsEntry("service.instance.id", "override-id"))),
         Arguments.argumentSet(
             "only enabled animal provider",
             "io.opentelemetry.sdk.autoconfigure.provider.TestAnimalResourceProvider",
             null,
-            attributeConsumer(
-                attr ->
-                    attr.containsEntry("service.name", "unknown_service:java")
-                        .doesNotContainKey("cat")
-                        .containsEntry("animal", "cat")
-                        .doesNotContainKey("color"))),
+            attributeConsumer(attr ->
+                attr.containsEntry("service.name", "unknown_service:java")
+                    .doesNotContainKey("cat")
+                    .containsEntry("animal", "cat")
+                    .doesNotContainKey("color"))),
         Arguments.argumentSet(
             "only disabled color provider",
             null,
             "io.opentelemetry.sdk.autoconfigure.provider.TestColorResourceProvider",
-            attributeConsumer(
-                attr ->
-                    attr.containsEntry("service.name", "test")
-                        .containsEntry("cat", "meow")
-                        .containsEntry("animal", "cat")
-                        .doesNotContainKey("color"))),
+            attributeConsumer(attr ->
+                attr.containsEntry("service.name", "test")
+                    .containsEntry("cat", "meow")
+                    .containsEntry("animal", "cat")
+                    .doesNotContainKey("color"))),
         Arguments.argumentSet(
             "enabled animal disabled color",
             "io.opentelemetry.sdk.autoconfigure.provider.TestAnimalResourceProvider",
             "io.opentelemetry.sdk.autoconfigure.provider.TestColorResourceProvider",
-            attributeConsumer(
-                attr ->
-                    attr.containsEntry("service.name", "unknown_service:java")
-                        .doesNotContainKey("cat")
-                        .containsEntry("animal", "cat")
-                        .doesNotContainKey("color"))),
+            attributeConsumer(attr ->
+                attr.containsEntry("service.name", "unknown_service:java")
+                    .doesNotContainKey("cat")
+                    .containsEntry("animal", "cat")
+                    .doesNotContainKey("color"))),
         Arguments.argumentSet(
             "enabled animal disabled color and animal",
             "io.opentelemetry.sdk.autoconfigure.provider.TestAnimalResourceProvider",
             "io.opentelemetry.sdk.autoconfigure.provider.TestColorResourceProvider,io.opentelemetry.sdk.autoconfigure.provider.TestAnimalResourceProvider",
-            attributeConsumer(
-                attr ->
-                    attr.containsEntry("service.name", "unknown_service:java")
-                        .doesNotContainKey("cat")
-                        .doesNotContainKey("animal")
-                        .doesNotContainKey("color"))),
+            attributeConsumer(attr ->
+                attr.containsEntry("service.name", "unknown_service:java")
+                    .doesNotContainKey("cat")
+                    .doesNotContainKey("animal")
+                    .doesNotContainKey("color"))),
         Arguments.argumentSet(
             "only environment provider enabled",
             "io.opentelemetry.sdk.autoconfigure.EnvironmentResourceProvider",
             null,
-            attributeConsumer(
-                attr ->
-                    attr.containsEntry("service.name", "test")
-                        .containsEntry("cat", "meow")
-                        .doesNotContainKey("animal")
-                        .doesNotContainKey("color"))),
+            attributeConsumer(attr ->
+                attr.containsEntry("service.name", "test")
+                    .containsEntry("cat", "meow")
+                    .doesNotContainKey("service.instance.id")
+                    .doesNotContainKey("animal")
+                    .doesNotContainKey("color"))),
         Arguments.argumentSet(
             "environment provider disabled",
             null,
             "io.opentelemetry.sdk.autoconfigure.EnvironmentResourceProvider",
-            attributeConsumer(
-                attr ->
-                    attr.containsEntry("service.name", "unknown_service:java")
-                        .doesNotContainKey("cat")
-                        .containsEntry("animal", "cat")
-                        .containsEntry("color", "blue"))));
+            attributeConsumer(attr ->
+                attr.containsEntry("service.name", "unknown_service:java")
+                    .doesNotContainKey("cat")
+                    .containsEntry("animal", "cat")
+                    .containsEntry("color", "blue"))));
   }
 
   private static Consumer<AttributesAssert> attributeConsumer(

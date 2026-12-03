@@ -101,6 +101,18 @@ public final class OtlpHttpSpanExporterBuilder {
   }
 
   /**
+   * Sets the maximum OTLP HTTP request body size in bytes. If unset, defaults to 64 MiB. A value of
+   * 0 means no limit.
+   *
+   * @since 1.67.0
+   */
+  public OtlpHttpSpanExporterBuilder setMaxRequestBodySize(long maxRequestBodySizeBytes) {
+    checkArgument(maxRequestBodySizeBytes >= 0, "maxRequestBodySizeBytes must be non-negative");
+    delegate.setMaxRequestBodySize(maxRequestBodySizeBytes);
+    return this;
+  }
+
+  /**
    * Sets the OTLP endpoint to connect to. If unset, defaults to {@value DEFAULT_ENDPOINT}. The
    * endpoint must start with either http:// or https://, and include the full HTTP path.
    */
@@ -152,7 +164,7 @@ public final class OtlpHttpSpanExporterBuilder {
   }
 
   /**
-   * Sets ths client key and the certificate chain to use for verifying client when TLS is enabled.
+   * Sets the client key and the certificate chain to use for verifying client when TLS is enabled.
    * The key must be PKCS8, and both must be in PEM format.
    */
   public OtlpHttpSpanExporterBuilder setClientTls(byte[] privateKeyPem, byte[] certificatePem) {

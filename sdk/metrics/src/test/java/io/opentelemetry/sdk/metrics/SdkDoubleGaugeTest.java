@@ -8,6 +8,7 @@ package io.opentelemetry.sdk.metrics;
 import static io.opentelemetry.api.common.AttributeKey.stringKey;
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.assertThat;
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.attributeEntry;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.opentelemetry.api.common.Attributes;
@@ -25,6 +26,8 @@ import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import io.opentelemetry.sdk.testing.time.TestClock;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
+import io.opentelemetry.sdk.trace.export.SpanExporter;
 import java.time.Duration;
 import java.util.Collections;
 import org.junit.jupiter.api.Test;
@@ -69,12 +72,11 @@ class SdkDoubleGaugeTest {
         sdkMeter.gaugeBuilder("testGauge").buildWithCallback(measurement -> measurement.record(10));
 
     assertThat(cumulativeReader.collectAllMetrics())
-        .satisfiesExactly(
-            metric ->
-                assertThat(metric)
-                    .hasName("testGauge")
-                    .hasDoubleGaugeSatisfying(
-                        doubleGauge -> doubleGauge.hasPointsSatisfying(point -> {})));
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasName("testGauge")
+                .hasDoubleGaugeSatisfying(
+                    doubleGauge -> doubleGauge.hasPointsSatisfying(point -> {})));
 
     gauge.close();
 
@@ -105,23 +107,20 @@ class SdkDoubleGaugeTest {
     doubleGauge.set(13d);
     testClock.advance(Duration.ofNanos(SECOND_NANOS));
     assertThat(cumulativeReader.collectAllMetrics())
-        .satisfiesExactly(
-            metric ->
-                assertThat(metric)
-                    .hasResource(RESOURCE)
-                    .hasInstrumentationScope(INSTRUMENTATION_SCOPE_INFO)
-                    .hasName("testGauge")
-                    .hasDescription("description")
-                    .hasUnit("K")
-                    .hasDoubleGaugeSatisfying(
-                        gauge ->
-                            gauge.hasPointsSatisfying(
-                                point ->
-                                    point
-                                        .hasStartEpochNanos(testClock.now() - SECOND_NANOS)
-                                        .hasEpochNanos(testClock.now())
-                                        .hasAttributes(Attributes.empty())
-                                        .hasValue(13d))));
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasResource(RESOURCE)
+                .hasInstrumentationScope(INSTRUMENTATION_SCOPE_INFO)
+                .hasName("testGauge")
+                .hasDescription("description")
+                .hasUnit("K")
+                .hasDoubleGaugeSatisfying(gauge ->
+                    gauge.hasPointsSatisfying(point ->
+                        point
+                            .hasStartEpochNanos(testClock.now() - SECOND_NANOS)
+                            .hasEpochNanos(testClock.now())
+                            .hasAttributes(Attributes.empty())
+                            .hasValue(13d))));
   }
 
   @Test
@@ -140,7 +139,10 @@ class SdkDoubleGaugeTest {
     DoubleGauge doubleGauge =
         sdkMeter.gaugeBuilder("testGauge").setDescription("description").setUnit("K").build();
 
-    SdkTracerProvider tracerProvider = SdkTracerProvider.builder().build();
+    SdkTracerProvider tracerProvider =
+        SdkTracerProvider.builder()
+            .addSpanProcessor(SimpleSpanProcessor.create(SpanExporter.noop()))
+            .build();
     Tracer tracer = tracerProvider.get("foo");
 
     Span span = tracer.spanBuilder("span").startSpan();
@@ -149,28 +151,22 @@ class SdkDoubleGaugeTest {
     }
 
     assertThat(reader.collectAllMetrics())
-        .satisfiesExactly(
-            metric ->
-                assertThat(metric)
-                    .hasResource(RESOURCE)
-                    .hasInstrumentationScope(INSTRUMENTATION_SCOPE_INFO)
-                    .hasName("testGauge")
-                    .hasDescription("description")
-                    .hasUnit("K")
-                    .hasDoubleGaugeSatisfying(
-                        gauge ->
-                            gauge.hasPointsSatisfying(
-                                point ->
-                                    point
-                                        .hasValue(12d)
-                                        .hasExemplarsSatisfying(
-                                            exemplar ->
-                                                exemplar
-                                                    .hasValue(12d)
-                                                    .hasFilteredAttributes(
-                                                        Attributes.builder()
-                                                            .put("key", "value")
-                                                            .build())))));
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasResource(RESOURCE)
+                .hasInstrumentationScope(INSTRUMENTATION_SCOPE_INFO)
+                .hasName("testGauge")
+                .hasDescription("description")
+                .hasUnit("K")
+                .hasDoubleGaugeSatisfying(gauge ->
+                    gauge.hasPointsSatisfying(point ->
+                        point
+                            .hasValue(12d)
+                            .hasExemplarsSatisfying(exemplar ->
+                                exemplar
+                                    .hasValue(12d)
+                                    .hasFilteredAttributes(
+                                        Attributes.builder().put("key", "value").build())))));
   }
 
   @Test
@@ -190,14 +186,11 @@ class SdkDoubleGaugeTest {
 
     testClock.advance(Duration.ofNanos(SECOND_NANOS));
     assertThat(reader.collectAllMetrics())
-        .satisfiesExactly(
-            metric ->
-                assertThat(metric)
-                    .hasName("testGauge")
-                    .hasDoubleGaugeSatisfying(
-                        gauge ->
-                            gauge.hasPointsSatisfying(
-                                point -> point.hasValue(12d).hasExemplars())));
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasName("testGauge")
+                .hasDoubleGaugeSatisfying(gauge ->
+                    gauge.hasPointsSatisfying(point -> point.hasValue(12d).hasExemplars())));
   }
 
   @Test
@@ -218,18 +211,14 @@ class SdkDoubleGaugeTest {
 
     testClock.advance(Duration.ofNanos(SECOND_NANOS));
     assertThat(reader.collectAllMetrics())
-        .satisfiesExactly(
-            metric ->
-                assertThat(metric)
-                    .hasName("testGauge")
-                    .hasDoubleGaugeSatisfying(
-                        gauge ->
-                            gauge.hasPointsSatisfying(
-                                point ->
-                                    point
-                                        .hasValue(12d)
-                                        .hasExemplarsSatisfying(
-                                            exemplar -> exemplar.hasValue(12d)))));
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasName("testGauge")
+                .hasDoubleGaugeSatisfying(gauge ->
+                    gauge.hasPointsSatisfying(point ->
+                        point
+                            .hasValue(12d)
+                            .hasExemplarsSatisfying(exemplar -> exemplar.hasValue(12d)))));
   }
 
   @Test
@@ -244,90 +233,81 @@ class SdkDoubleGaugeTest {
     doubleGauge.set(321.5d, Attributes.builder().put("K", "V").build());
     doubleGauge.set(111.1d, Attributes.builder().put("K", "V").build());
     assertThat(cumulativeReader.collectAllMetrics())
-        .satisfiesExactly(
-            metric ->
-                assertThat(metric)
-                    .hasResource(RESOURCE)
-                    .hasInstrumentationScope(INSTRUMENTATION_SCOPE_INFO)
-                    .hasName("testGauge")
-                    .hasDescription("")
-                    .hasUnit("")
-                    .hasDoubleGaugeSatisfying(
-                        gauge ->
-                            gauge.hasPointsSatisfying(
-                                point ->
-                                    point
-                                        .hasStartEpochNanos(startTime)
-                                        .hasEpochNanos(testClock.now())
-                                        .hasAttributes(Attributes.empty())
-                                        .hasValue(21.4d),
-                                point ->
-                                    point
-                                        .hasStartEpochNanos(startTime)
-                                        .hasEpochNanos(testClock.now())
-                                        .hasValue(111.1d)
-                                        .hasAttributes(attributeEntry("K", "V")))));
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasResource(RESOURCE)
+                .hasInstrumentationScope(INSTRUMENTATION_SCOPE_INFO)
+                .hasName("testGauge")
+                .hasDescription("")
+                .hasUnit("")
+                .hasDoubleGaugeSatisfying(gauge ->
+                    gauge.hasPointsSatisfying(
+                        point ->
+                            point
+                                .hasStartEpochNanos(startTime)
+                                .hasEpochNanos(testClock.now())
+                                .hasAttributes(Attributes.empty())
+                                .hasValue(21.4d),
+                        point ->
+                            point
+                                .hasStartEpochNanos(startTime)
+                                .hasEpochNanos(testClock.now())
+                                .hasValue(111.1d)
+                                .hasAttributes(attributeEntry("K", "V")))));
     assertThat(deltaReader.collectAllMetrics())
-        .satisfiesExactly(
-            metric ->
-                assertThat(metric)
-                    .hasResource(RESOURCE)
-                    .hasInstrumentationScope(INSTRUMENTATION_SCOPE_INFO)
-                    .hasName("testGauge")
-                    .hasDescription("")
-                    .hasUnit("")
-                    .hasDoubleGaugeSatisfying(
-                        gauge ->
-                            gauge.hasPointsSatisfying(
-                                point ->
-                                    point
-                                        .hasStartEpochNanos(startTime)
-                                        .hasEpochNanos(testClock.now())
-                                        .hasAttributes(Attributes.empty())
-                                        .hasValue(21.4d),
-                                point ->
-                                    point
-                                        .hasStartEpochNanos(startTime)
-                                        .hasEpochNanos(testClock.now())
-                                        .hasValue(111.1d)
-                                        .hasAttributes(attributeEntry("K", "V")))));
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasResource(RESOURCE)
+                .hasInstrumentationScope(INSTRUMENTATION_SCOPE_INFO)
+                .hasName("testGauge")
+                .hasDescription("")
+                .hasUnit("")
+                .hasDoubleGaugeSatisfying(gauge ->
+                    gauge.hasPointsSatisfying(
+                        point ->
+                            point
+                                .hasStartEpochNanos(startTime)
+                                .hasEpochNanos(testClock.now())
+                                .hasAttributes(Attributes.empty())
+                                .hasValue(21.4d),
+                        point ->
+                            point
+                                .hasStartEpochNanos(startTime)
+                                .hasEpochNanos(testClock.now())
+                                .hasValue(111.1d)
+                                .hasAttributes(attributeEntry("K", "V")))));
 
     // Repeat to prove we keep previous values.
     testClock.advance(Duration.ofNanos(SECOND_NANOS));
     doubleGauge.set(222d, Attributes.builder().put("K", "V").build());
     assertThat(cumulativeReader.collectAllMetrics())
-        .satisfiesExactly(
-            metric ->
-                assertThat(metric)
-                    .hasDoubleGaugeSatisfying(
-                        gauge ->
-                            gauge.hasPointsSatisfying(
-                                point ->
-                                    point
-                                        .hasStartEpochNanos(startTime)
-                                        .hasEpochNanos(testClock.now())
-                                        .hasAttributes(Attributes.empty())
-                                        .hasValue(21.4d),
-                                point ->
-                                    point
-                                        .hasStartEpochNanos(startTime)
-                                        .hasEpochNanos(testClock.now())
-                                        .hasValue(222d)
-                                        .hasAttributes(attributeEntry("K", "V")))));
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasDoubleGaugeSatisfying(gauge ->
+                    gauge.hasPointsSatisfying(
+                        point ->
+                            point
+                                .hasStartEpochNanos(startTime)
+                                .hasEpochNanos(testClock.now())
+                                .hasAttributes(Attributes.empty())
+                                .hasValue(21.4d),
+                        point ->
+                            point
+                                .hasStartEpochNanos(startTime)
+                                .hasEpochNanos(testClock.now())
+                                .hasValue(222d)
+                                .hasAttributes(attributeEntry("K", "V")))));
     // Delta reader should only have point for {K=V} series, since the {} did not have any
     // measurements
     assertThat(deltaReader.collectAllMetrics())
-        .satisfiesExactly(
-            metric ->
-                assertThat(metric)
-                    .hasDoubleGaugeSatisfying(
-                        gauge ->
-                            gauge.hasPointsSatisfying(
-                                point ->
-                                    point
-                                        .hasStartEpochNanos(startTime + SECOND_NANOS)
-                                        .hasEpochNanos(testClock.now())
-                                        .hasValue(222d)
-                                        .hasAttributes(attributeEntry("K", "V")))));
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasDoubleGaugeSatisfying(gauge ->
+                    gauge.hasPointsSatisfying(point ->
+                        point
+                            .hasStartEpochNanos(startTime + SECOND_NANOS)
+                            .hasEpochNanos(testClock.now())
+                            .hasValue(222d)
+                            .hasAttributes(attributeEntry("K", "V")))));
   }
 }

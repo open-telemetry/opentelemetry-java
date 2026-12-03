@@ -12,6 +12,7 @@ import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.InternalTelemetryVersion;
 import io.opentelemetry.sdk.common.internal.ComponentId;
+import io.opentelemetry.sdk.common.internal.ThrowableUtil;
 import io.opentelemetry.sdk.logs.LogRecordProcessor;
 import io.opentelemetry.sdk.logs.ReadWriteLogRecord;
 import io.opentelemetry.sdk.logs.data.LogRecordData;
@@ -37,8 +38,6 @@ import java.util.logging.Logger;
  * @since 1.27.0
  */
 public final class SimpleLogRecordProcessor implements LogRecordProcessor {
-
-  private static final ComponentId COMPONENT_ID = ComponentId.generateLazy("simple_log_processor");
 
   private static final Logger logger = Logger.getLogger(SimpleLogRecordProcessor.class.getName());
 
@@ -80,7 +79,9 @@ public final class SimpleLogRecordProcessor implements LogRecordProcessor {
     this.logRecordExporter = requireNonNull(logRecordExporter, "logRecordExporter");
     logProcessorInstrumentation =
         LogRecordProcessorInstrumentation.get(
-            InternalTelemetryVersion.LATEST, COMPONENT_ID, meterProvider);
+            InternalTelemetryVersion.LATEST,
+            ComponentId.generateLazy("simple_log_processor"),
+            meterProvider);
   }
 
   @Override
@@ -102,15 +103,15 @@ public final class SimpleLogRecordProcessor implements LogRecordProcessor {
       }
 
       pendingExports.add(result);
-      result.whenComplete(
-          () -> {
-            pendingExports.remove(result);
-            if (!result.isSuccess()) {
-              logger.log(Level.FINE, "Exporter failed");
-            }
-          });
-    } catch (RuntimeException e) {
-      logger.log(Level.WARNING, "Exporter threw an Exception", e);
+      result.whenComplete(() -> {
+        pendingExports.remove(result);
+        if (!result.isSuccess()) {
+          logger.log(Level.FINE, "Exporter failed");
+        }
+      });
+    } catch (Throwable t) {
+      ThrowableUtil.propagateIfFatal(t);
+      logger.log(Level.WARNING, "Exporter threw an Exception", t);
     }
   }
 
@@ -122,18 +123,16 @@ public final class SimpleLogRecordProcessor implements LogRecordProcessor {
     CompletableResultCode result = new CompletableResultCode();
 
     CompletableResultCode flushResult = forceFlush();
-    flushResult.whenComplete(
-        () -> {
-          CompletableResultCode shutdownResult = logRecordExporter.shutdown();
-          shutdownResult.whenComplete(
-              () -> {
-                if (!flushResult.isSuccess() || !shutdownResult.isSuccess()) {
-                  result.fail();
-                } else {
-                  result.succeed();
-                }
-              });
-        });
+    flushResult.whenComplete(() -> {
+      CompletableResultCode shutdownResult = logRecordExporter.shutdown();
+      shutdownResult.whenComplete(() -> {
+        if (!flushResult.isSuccess() || !shutdownResult.isSuccess()) {
+          result.fail();
+        } else {
+          result.succeed();
+        }
+      });
+    });
 
     return result;
   }

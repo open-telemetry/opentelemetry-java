@@ -10,7 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.linecorp.armeria.testing.junit5.server.SelfSignedCertificateExtension;
-import io.opentelemetry.api.incubator.config.DeclarativeConfigException;
+import io.opentelemetry.api.config.DeclarativeConfigException;
 import io.opentelemetry.common.ComponentLoader;
 import io.opentelemetry.exporter.logging.LoggingMetricExporter;
 import io.opentelemetry.exporter.logging.otlp.internal.metrics.OtlpStdoutMetricExporter;
@@ -115,6 +115,7 @@ class MetricExporterFactoryTest {
                                 new NameStringValuePairModel().setName("key2").setValue("value2")))
                         .setCompression("gzip")
                         .setTimeout(15_000)
+                        .setMaxRequestSize(1234)
                         .setTls(
                             new HttpTlsModel()
                                 .setCaFile(certificatePath)
@@ -130,12 +131,21 @@ class MetricExporterFactoryTest {
                 .addHeader("key2", "value2")
                 .setTimeout(Duration.ofSeconds(15))
                 .setCompression("gzip")
+                .setMaxRequestBodySize(1234)
                 .setAggregationTemporalitySelector(AggregationTemporalitySelector.deltaPreferred())
                 .setDefaultAggregationSelector(
                     DefaultAggregationSelector.getDefault()
                         .with(
                             InstrumentType.HISTOGRAM,
                             Aggregation.base2ExponentialBucketHistogram()))
+                .setComponentLoader(context)
+                .build()),
+        Arguments.argumentSet(
+            "otlp_http max_request_size 0",
+            new PushMetricExporterModel()
+                .setOtlpHttp(new OtlpHttpMetricExporterModel().setMaxRequestSize(0)),
+            OtlpHttpMetricExporter.getDefault().toBuilder()
+                .setMaxRequestBodySize(Long.MAX_VALUE)
                 .setComponentLoader(context)
                 .build()),
         Arguments.argumentSet(
@@ -154,6 +164,7 @@ class MetricExporterFactoryTest {
                                 new NameStringValuePairModel().setName("key2").setValue("value2")))
                         .setCompression("gzip")
                         .setTimeout(15_000)
+                        .setMaxRequestSize(1234)
                         .setTls(
                             new GrpcTlsModel()
                                 .setCaFile(certificatePath)
@@ -169,12 +180,21 @@ class MetricExporterFactoryTest {
                 .addHeader("key2", "value2")
                 .setTimeout(Duration.ofSeconds(15))
                 .setCompression("gzip")
+                .setMaxRequestMessageSize(1234)
                 .setAggregationTemporalitySelector(AggregationTemporalitySelector.deltaPreferred())
                 .setDefaultAggregationSelector(
                     DefaultAggregationSelector.getDefault()
                         .with(
                             InstrumentType.HISTOGRAM,
                             Aggregation.base2ExponentialBucketHistogram()))
+                .setComponentLoader(context)
+                .build()),
+        Arguments.argumentSet(
+            "otlp_grpc max_request_size 0",
+            new PushMetricExporterModel()
+                .setOtlpGrpc(new OtlpGrpcMetricExporterModel().setMaxRequestSize(0)),
+            OtlpGrpcMetricExporter.getDefault().toBuilder()
+                .setMaxRequestMessageSize(Long.MAX_VALUE)
                 .setComponentLoader(context)
                 .build()),
         Arguments.argumentSet(
@@ -202,7 +222,17 @@ class MetricExporterFactoryTest {
             "unknown component provider",
             new PushMetricExporterModel()
                 .setExtensionProperty("unknown_key", Collections.singletonMap("key1", "value1")),
-            "No component provider detected for io.opentelemetry.sdk.metrics.export.MetricExporter with name \"unknown_key\"."));
+            "No component provider detected for io.opentelemetry.sdk.metrics.export.MetricExporter with name \"unknown_key\"."),
+        Arguments.argumentSet(
+            "otlp_http negative max_request_size",
+            new PushMetricExporterModel()
+                .setOtlpHttp(new OtlpHttpMetricExporterModel().setMaxRequestSize(-1)),
+            "Error configuring io.opentelemetry.sdk.metrics.export.MetricExporter with name \"otlp_http\""),
+        Arguments.argumentSet(
+            "otlp_grpc negative max_request_size",
+            new PushMetricExporterModel()
+                .setOtlpGrpc(new OtlpGrpcMetricExporterModel().setMaxRequestSize(-1)),
+            "Error configuring io.opentelemetry.sdk.metrics.export.MetricExporter with name \"otlp_grpc\""));
   }
 
   @Test
@@ -290,12 +320,11 @@ class MetricExporterFactoryTest {
         .getBuilder()
         .addMetricExporterCustomizer(MetricExporter.class, (exporter, properties) -> null);
 
-    assertThatThrownBy(
-            () ->
-                MetricExporterFactory.getInstance()
-                    .create(
-                        new PushMetricExporterModel().setConsole(new ConsoleMetricExporterModel()),
-                        context))
+    assertThatThrownBy(() ->
+            MetricExporterFactory.getInstance()
+                .create(
+                    new PushMetricExporterModel().setConsole(new ConsoleMetricExporterModel()),
+                    context))
         .isInstanceOf(DeclarativeConfigException.class)
         .hasMessageContaining("Customizer returned null for MetricExporter: console");
   }

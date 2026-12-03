@@ -102,10 +102,14 @@ fun registerOsgiSuite(
 
   val runee = "JavaSE-${java.toolchain.languageVersion.get()}"
   val inputBndrun = layout.buildDirectory.file("bndrun/$suiteName.bndrun")
+  // Suppresses noisy INFO logs from Apache Aries SPI Fly's BaseActivator (one line per SPI
+  // provider registration per bundle). Passed to the forked test JVM via bndrun's -runvm.
+  val loggingConfig = layout.projectDirectory.file("logging.properties").asFile
   val generateBndrunTask = tasks.register("${suiteName}GenerateBndrun") {
     inputs.property("bsn", bsn)
     inputs.property("runee", runee)
     inputs.property("extraRunrequires", extraRunrequires)
+    inputs.file(loggingConfig)
     outputs.file(inputBndrun)
     doLast {
       val extraEntries = extraRunrequires.joinToString("") { ",\\\n|  bnd.identity;id='$it'" }
@@ -114,6 +118,7 @@ fun registerOsgiSuite(
         |-tester: biz.aQute.tester.junit-platform
         |-runfw: org.apache.felix.framework
         |-runee: $runee
+        |-runvm: --sun-misc-unsafe-memory-access=allow, -Djava.util.logging.config.file="${loggingConfig.absolutePath}"
         |
         |-runrequires: \
         |  bnd.identity;id='$bsn',\
@@ -280,7 +285,7 @@ val autoconfigureSuiteTask = registerOsgiSuite(
 }
 
 // Suite: autoconfigure + declarative-config. Same as above but with declarative-config on the
-// classpath, additionally exercising declarative-config bundle OSGi metadata.
+// classpath, additionally exercising its SnakeYAML parser and Jackson mapper OSGi metadata.
 val autoconfigureDeclarativeConfigSuiteTask = registerOsgiSuite(
   "autoconfigureDeclarativeConfig",
   extraRunrequires = listOf(
@@ -288,6 +293,8 @@ val autoconfigureDeclarativeConfigSuiteTask = registerOsgiSuite(
     "opentelemetry-exporter-otlp",
     "opentelemetry-extension-trace-propagators",
     "opentelemetry-sdk-extension-declarative-config",
+    "opentelemetry-sdk-extension-declarative-config-jackson2",
+    "opentelemetry-sdk-extension-declarative-config-snakeyaml-engine2",
   ),
   serviceLoaderProvides = listOf(
     "io.opentelemetry.sdk.autoconfigure.declarativeconfig.DeclarativeConfigurationCustomizerProvider",

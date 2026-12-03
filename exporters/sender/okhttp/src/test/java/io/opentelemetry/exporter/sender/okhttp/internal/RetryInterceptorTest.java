@@ -21,6 +21,7 @@ import static org.mockito.internal.verification.VerificationModeFactory.times;
 
 import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.HttpStatus;
+import com.linecorp.armeria.common.ResponseHeaders;
 import com.linecorp.armeria.testing.junit5.server.mock.MockWebServerExtension;
 import io.opentelemetry.sdk.common.export.RetryPolicy;
 import java.io.IOException;
@@ -105,9 +106,10 @@ class RetryInterceptorTest {
   @Test
   void noRetryOnNullResponse() throws IOException {
     Interceptor.Chain chain = mock(Interceptor.Chain.class);
+    Request request = new Request.Builder().url(server.httpUri().toString()).build();
     when(chain.proceed(any())).thenReturn(null);
-    when(chain.request())
-        .thenReturn(new Request.Builder().url(server.httpUri().toString()).build());
+    when(chain.request()).thenReturn(request);
+    when(chain.call()).thenReturn(client.newCall(request));
     assertThatThrownBy(
             () -> {
               retrier.intercept(chain);
@@ -130,6 +132,25 @@ class RetryInterceptorTest {
 
     verifyNoInteractions(random);
     verifyNoInteractions(sleeper);
+  }
+
+  @Test
+  void backoffResetsForEachCall() throws Exception {
+    server.enqueue(HttpResponse.of(HttpStatus.INTERNAL_SERVER_ERROR));
+    server.enqueue(HttpResponse.of(HttpStatus.OK));
+    server.enqueue(HttpResponse.of(HttpStatus.INTERNAL_SERVER_ERROR));
+    server.enqueue(HttpResponse.of(HttpStatus.OK));
+    when(random.get()).thenReturn(1.0d);
+    doNothing().when(sleeper).sleep(anyLong());
+
+    try (Response first = sendRequest();
+        Response second = sendRequest()) {
+      assertThat(first.isSuccessful()).isTrue();
+      assertThat(second.isSuccessful()).isTrue();
+    }
+
+    verify(sleeper, times(2)).sleep(TimeUnit.SECONDS.toNanos(1));
+    verify(sleeper, never()).sleep(TimeUnit.MILLISECONDS.toNanos(1600));
   }
 
   @ParameterizedTest
@@ -184,33 +205,42 @@ class RetryInterceptorTest {
     }
   }
 
-  @Test
-  void retryDelayOverride() throws Exception {
-    succeedOnAttempt(2);
-    doNothing().when(sleeper).sleep(anyLong());
+  @ParameterizedTest
+  @MethodSource("retryAfterArgs")
+  void retryAfter(String retryAfter, long expectedDelayNanos) throws Exception {
+    server.enqueue(
+        HttpResponse.of(
+            ResponseHeaders.builder(HttpStatus.BAD_GATEWAY)
+                .add("Retry-After", retryAfter)
+                .build()));
+    server.enqueue(HttpResponse.of(HttpStatus.OK));
 
     RetryInterceptor retryInterceptor =
         new RetryInterceptor(
             RetryPolicy.builder()
-                .setBackoffMultiplier(1.6)
                 .setInitialBackoff(Duration.ofSeconds(1))
-                .setMaxBackoff(Duration.ofSeconds(2))
-                .setMaxAttempts(5)
-                .setRetryExceptionPredicate(retryExceptionPredicate)
+                .setMaxBackoff(Duration.ofSeconds(1))
+                .setMaxAttempts(2)
                 .build(),
-            r -> !r.isSuccessful(),
-            response -> OptionalLong.of(123L),
+            OkHttpHttpSender::isRetryable,
+            OkHttpHttpSender::retryDelayNanos,
             retryExceptionPredicate,
             sleeper,
-            random);
+            () -> 1.0d);
     client = new OkHttpClient.Builder().addInterceptor(retryInterceptor).build();
 
     try (Response response = sendRequest()) {
       assertThat(response.isSuccessful()).isTrue();
     }
 
-    verify(sleeper).sleep(123L);
-    verifyNoInteractions(random);
+    verify(sleeper).sleep(expectedDelayNanos);
+  }
+
+  private static Stream<Arguments> retryAfterArgs() {
+    return Stream.of(
+        Arguments.argumentSet("zero delay", "0", 0L),
+        Arguments.argumentSet("nonzero delay", "2", 2_000_000_000L),
+        Arguments.argumentSet("malformed header", "not-a-retry-after", 1_000_000_000L));
   }
 
   @Test
@@ -220,9 +250,8 @@ class RetryInterceptorTest {
     doNothing().when(sleeper).sleep(anyLong());
 
     // Connecting to a non-routable IP address to trigger connection error
-    assertThatThrownBy(
-            () ->
-                client.newCall(new Request.Builder().url("http://10.255.255.1").build()).execute())
+    assertThatThrownBy(() ->
+            client.newCall(new Request.Builder().url("http://10.255.255.1").build()).execute())
         .isInstanceOfAny(SocketTimeoutException.class, SocketException.class);
 
     verify(retryExceptionPredicate, times(5)).test(any());
@@ -238,11 +267,10 @@ class RetryInterceptorTest {
 
     // Connecting to localhost on an unused port address to trigger java.net.ConnectException
     int openPort = freePort();
-    assertThatThrownBy(
-            () ->
-                client
-                    .newCall(new Request.Builder().url("http://localhost:" + openPort).build())
-                    .execute())
+    assertThatThrownBy(() ->
+            client
+                .newCall(new Request.Builder().url("http://localhost:" + openPort).build())
+                .execute())
         .isInstanceOfAny(ConnectException.class, SocketTimeoutException.class);
 
     verify(retryExceptionPredicate, times(5)).test(any());
@@ -265,9 +293,8 @@ class RetryInterceptorTest {
     when(retryExceptionPredicate.test(any())).thenReturn(false);
 
     // Connecting to a non-routable IP address to trigger connection timeout
-    assertThatThrownBy(
-            () ->
-                client.newCall(new Request.Builder().url("http://10.255.255.1").build()).execute())
+    assertThatThrownBy(() ->
+            client.newCall(new Request.Builder().url("http://10.255.255.1").build()).execute())
         .isInstanceOfAny(SocketTimeoutException.class, SocketException.class);
 
     verify(retryExceptionPredicate, times(1)).test(any());

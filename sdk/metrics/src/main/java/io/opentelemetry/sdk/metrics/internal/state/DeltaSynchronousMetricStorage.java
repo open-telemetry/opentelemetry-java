@@ -9,6 +9,7 @@ import static io.opentelemetry.sdk.common.export.MemoryMode.IMMUTABLE_DATA;
 import static io.opentelemetry.sdk.common.export.MemoryMode.REUSABLE_DATA;
 import static io.opentelemetry.sdk.metrics.data.AggregationTemporality.DELTA;
 
+import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.Clock;
@@ -21,7 +22,6 @@ import io.opentelemetry.sdk.metrics.internal.aggregator.AggregatorHandle;
 import io.opentelemetry.sdk.metrics.internal.aggregator.EmptyMetricData;
 import io.opentelemetry.sdk.metrics.internal.descriptor.MetricDescriptor;
 import io.opentelemetry.sdk.metrics.internal.export.RegisteredReader;
-import io.opentelemetry.sdk.metrics.internal.view.AttributesProcessor;
 import io.opentelemetry.sdk.resources.Resource;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,6 +29,8 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 import java.util.logging.Level;
 import javax.annotation.Nullable;
 
@@ -51,11 +53,19 @@ class DeltaSynchronousMetricStorage<T extends PointData>
       RegisteredReader registeredReader,
       MetricDescriptor metricDescriptor,
       Aggregator<T> aggregator,
-      AttributesProcessor attributesProcessor,
+      UnaryOperator<Attributes> attributesFilter,
       Clock clock,
       int maxCardinality,
-      boolean enabled) {
-    super(metricDescriptor, aggregator, attributesProcessor, clock, maxCardinality, enabled);
+      boolean enabled,
+      @Nullable Predicate<AttributeKey<?>> contextScopedAttributesFilter) {
+    super(
+        metricDescriptor,
+        aggregator,
+        attributesFilter,
+        clock,
+        maxCardinality,
+        enabled,
+        contextScopedAttributesFilter);
     this.instrumentCreationEpochNanos = clock.now();
     this.registeredReader = registeredReader;
     this.memoryMode = registeredReader.getReader().getMemoryMode();
@@ -63,7 +73,7 @@ class DeltaSynchronousMetricStorage<T extends PointData>
 
   @Override
   void doRecordLong(long value, Attributes attributes, Context context) {
-    DeltaAggregatorHandle<T> handle = acquireHandleForRecord(attributes, context);
+    DeltaAggregatorHandle<T> handle = acquireHandleForRecord(attributes);
     try {
       handle.handle.recordLong(value, attributes, context);
     } finally {
@@ -73,7 +83,7 @@ class DeltaSynchronousMetricStorage<T extends PointData>
 
   @Override
   void doRecordDouble(double value, Attributes attributes, Context context) {
-    DeltaAggregatorHandle<T> handle = acquireHandleForRecord(attributes, context);
+    DeltaAggregatorHandle<T> handle = acquireHandleForRecord(attributes);
     try {
       handle.handle.recordDouble(value, attributes, context);
     } finally {
@@ -82,10 +92,10 @@ class DeltaSynchronousMetricStorage<T extends PointData>
   }
 
   @SuppressWarnings("ThreadPriorityCheck")
-  private DeltaAggregatorHandle<T> acquireHandleForRecord(Attributes attributes, Context context) {
+  private DeltaAggregatorHandle<T> acquireHandleForRecord(Attributes attributes) {
     while (true) {
       DeltaAggregatorHandle<T> handle =
-          tryAcquireHandleForRecord(this.aggregatorHolder, attributes, context);
+          tryAcquireHandleForRecord(this.aggregatorHolder, attributes);
       if (handle != null) {
         return handle;
       }
@@ -96,9 +106,9 @@ class DeltaSynchronousMetricStorage<T extends PointData>
 
   @Nullable
   private DeltaAggregatorHandle<T> tryAcquireHandleForRecord(
-      AggregatorHolder<T> holder, Attributes attributes, Context context) {
+      AggregatorHolder<T> holder, Attributes attributes) {
     Objects.requireNonNull(attributes, "attributes");
-    attributes = attributesProcessor.process(attributes, context);
+    attributes = attributesFilter.apply(attributes);
     ConcurrentHashMap<Attributes, DeltaAggregatorHandle<T>> aggregatorHandles =
         holder.aggregatorHandles;
     DeltaAggregatorHandle<T> handle = aggregatorHandles.get(attributes);
@@ -163,7 +173,7 @@ class DeltaSynchronousMetricStorage<T extends PointData>
 
   @Override
   public BoundStorageHandle bind(Attributes attributes) {
-    Attributes processed = attributesProcessor.process(attributes, Context.current());
+    Attributes processed = attributesFilter.apply(attributes);
     return new DeltaBoundHandle<>(bindHandle(processed), attributes);
   }
 
@@ -235,12 +245,11 @@ class DeltaSynchronousMetricStorage<T extends PointData>
         (memoryMode == REUSABLE_DATA)
             ? previousCollectionAggregatorHandles
             : new ConcurrentHashMap<>();
-    holder.aggregatorHandles.forEach(
-        (attributes, handle) -> {
-          if (handle.bound) {
-            newHolderHandles.put(attributes, handle);
-          }
-        });
+    holder.aggregatorHandles.forEach((attributes, handle) -> {
+      if (handle.bound) {
+        newHolderHandles.put(attributes, handle);
+      }
+    });
     this.aggregatorHolder = new AggregatorHolder<>(newHolderHandles);
 
     ConcurrentHashMap<Attributes, DeltaAggregatorHandle<T>> aggregatorHandles =
@@ -249,18 +258,16 @@ class DeltaSynchronousMetricStorage<T extends PointData>
     // Lock and drain unbound handles (unchanged from the unbound-only path). Bound handles are
     // handled separately below with a tight per-handle lock window so that recording to a bound
     // series never blocks for the duration of the whole collection.
-    aggregatorHandles.forEach(
-        (attributes, handle) -> {
-          if (!handle.bound) {
-            handle.lockForCollect();
-          }
-        });
-    aggregatorHandles.forEach(
-        (attributes, handle) -> {
-          if (!handle.bound) {
-            handle.awaitRecordersAndUnlock();
-          }
-        });
+    aggregatorHandles.forEach((attributes, handle) -> {
+      if (!handle.bound) {
+        handle.lockForCollect();
+      }
+    });
+    aggregatorHandles.forEach((attributes, handle) -> {
+      if (!handle.bound) {
+        handle.awaitRecordersAndUnlock();
+      }
+    });
 
     List<T> points;
     if (memoryMode == REUSABLE_DATA) {
@@ -286,45 +293,45 @@ class DeltaSynchronousMetricStorage<T extends PointData>
     // Bound handles are kept unconditionally since their bound instruments hold direct references.
     if (memoryMode == REUSABLE_DATA) {
       if (aggregatorHandles.size() >= maxCardinality) {
-        aggregatorHandles.forEach(
-            (attribute, handle) -> {
-              if (!handle.bound && !handle.handle.hasRecordedValues()) {
-                aggregatorHandles.remove(attribute);
-              }
-            });
+        aggregatorHandles.forEach((attribute, handle) -> {
+          if (!handle.bound && !handle.handle.hasRecordedValues()) {
+            aggregatorHandles.remove(attribute);
+          }
+        });
       }
     }
 
-    // Start time for synchronous delta instruments is the time of the last collection, or if no
-    // collection has yet taken place, the time the instrument was created.
+    // Start time for synchronous delta instruments is the later of the previous collection
+    // and instrument creation, so newly created instruments never predate their creation.
     long startEpochNanos =
-        registeredReader.getLastCollectEpochNanosOrDefault(instrumentCreationEpochNanos);
+        Math.max(
+            registeredReader.getLastCollectEpochNanosOrDefault(instrumentCreationEpochNanos),
+            instrumentCreationEpochNanos);
 
     // Grab aggregated points.
-    aggregatorHandles.forEach(
-        (attributes, handle) -> {
-          if (handle.bound) {
-            collectBound(handle, attributes, startEpochNanos, epochNanos, points);
-            return;
-          }
-          if (!handle.handle.hasRecordedValues()) {
-            return;
-          }
-          T point =
-              handle.handle.aggregateThenMaybeReset(
-                  startEpochNanos, epochNanos, attributes, /* reset= */ true);
+    aggregatorHandles.forEach((attributes, handle) -> {
+      if (handle.bound) {
+        collectBound(handle, attributes, startEpochNanos, epochNanos, points);
+        return;
+      }
+      if (!handle.handle.hasRecordedValues()) {
+        return;
+      }
+      T point =
+          handle.handle.aggregateThenMaybeReset(
+              startEpochNanos, epochNanos, attributes, /* reset= */ true);
 
-          if (memoryMode == IMMUTABLE_DATA) {
-            // Return the handle to the pool.
-            // Only in IMMUTABLE_DATA memory mode: in REUSABLE_DATA we avoid using the pool
-            // since ConcurrentLinkedQueue.offer() allocates memory internally.
-            aggregatorHandlePool.offer(handle);
-          }
+      if (memoryMode == IMMUTABLE_DATA) {
+        // Return the handle to the pool.
+        // Only in IMMUTABLE_DATA memory mode: in REUSABLE_DATA we avoid using the pool
+        // since ConcurrentLinkedQueue.offer() allocates memory internally.
+        aggregatorHandlePool.offer(handle);
+      }
 
-          if (point != null) {
-            points.add(point);
-          }
-        });
+      if (point != null) {
+        points.add(point);
+      }
+    });
 
     if (memoryMode == REUSABLE_DATA) {
       previousCollectionAggregatorHandles = aggregatorHandles;

@@ -9,6 +9,7 @@ import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.metrics.InstrumentType;
 import io.opentelemetry.sdk.metrics.data.AggregationTemporality;
 import io.opentelemetry.sdk.metrics.data.MetricData;
+import io.opentelemetry.sdk.metrics.export.AggregationTemporalitySelector;
 import io.opentelemetry.sdk.metrics.export.MetricExporter;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -20,62 +21,60 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 /**
  * A {@link MetricExporter} implementation that can be used to test OpenTelemetry integration.
  *
- * <p>Can be created using {@code InMemoryMetricExporter.create()}
+ * <p>Can be created using {@link #create()} or configured using {@link #builder()}.
  *
  * <p>Example usage:
  *
- * <pre><code>
- * public class InMemoryMetricExporterExample {
- *
- *   // creating InMemoryMetricExporter
- *   private final InMemoryMetricExporter exporter = InMemoryMetricExporter.create();
- *   private final MeterSdkProvider meterSdkProvider = OpenTelemetrySdk.getMeterProvider();
- *   private final Meter meter = meterSdkProvider.get("InMemoryMetricExporterExample");
- *   private IntervalMetricReader intervalMetricReader;
- *
- *   void setup() {
- *     intervalMetricReader =
- *         IntervalMetricReader.builder()
- *             .setMetricExporter(exporter)
- *             .setMetricProducers(Collections.singletonList(meterSdkProvider.getMetricProducer()))
- *             .setExportIntervalMillis(1000)
- *             .build();
- *   }
- *
- *   LongCounter generateLongCounterMeter(String name) {
- *     return meter.longCounterBuilder(name).setDescription("Sample LongCounter").build();
- *   }
- *
- *   public static void main(String[] args) throws InterruptedException {
- *     InMemoryMetricExporterExample example = new InMemoryMetricExporterExample();
- *     example.setup();
- *     example.generateLongCounterMeter("counter-1");
- *   }
- * }
- * </code></pre>
+ * <pre>{@code
+ * // class MyClassTest {
+ * //   private final InMemoryMetricExporter exporter = InMemoryMetricExporter.create();
+ * //   private final SdkMeterProvider meterProvider =
+ * //       SdkMeterProvider.builder()
+ * //           .registerMetricReader(PeriodicMetricReader.builder(exporter).build())
+ * //           .build();
+ * //
+ * //   @Test
+ * //   public void getFinishedMetricItems() {
+ * //     LongCounter counter = meterProvider.get("test-scope").counterBuilder("counter").build();
+ * //     counter.add(1);
+ * //     meterProvider.forceFlush().join(10, TimeUnit.SECONDS);
+ * //
+ * //     assertThat(exporter.getFinishedMetricItems()).hasSize(1);
+ * //   }
+ * // }
+ * }</pre>
  *
  * @since 1.14.0
  */
 public final class InMemoryMetricExporter implements MetricExporter {
   private final Queue<MetricData> finishedMetricItems = new ConcurrentLinkedQueue<>();
-  private final AggregationTemporality aggregationTemporality;
+  private final AggregationTemporalitySelector aggregationTemporalitySelector;
   private boolean isStopped = false;
 
-  private InMemoryMetricExporter(AggregationTemporality aggregationTemporality) {
-    this.aggregationTemporality = aggregationTemporality;
+  InMemoryMetricExporter(AggregationTemporalitySelector aggregationTemporalitySelector) {
+    this.aggregationTemporalitySelector = aggregationTemporalitySelector;
   }
 
   /**
-   * Returns a new {@link InMemoryMetricExporter} with a aggregation temporality of {@link
-   * AggregationTemporality#CUMULATIVE}.
+   * Creates an {@link InMemoryMetricExporterBuilder} with defaults.
+   *
+   * @return a builder with always-cumulative {@link AggregationTemporalitySelector}
+   */
+  public static InMemoryMetricExporterBuilder builder() {
+    return new InMemoryMetricExporterBuilder();
+  }
+
+  /**
+   * Returns a new {@link InMemoryMetricExporter} with cumulative aggregation temporality for all
+   * instrument types.
    */
   public static InMemoryMetricExporter create() {
-    return create(AggregationTemporality.CUMULATIVE);
+    return builder().build();
   }
 
   /** Returns a new {@link InMemoryMetricExporter} with the given {@code aggregationTemporality}. */
   public static InMemoryMetricExporter create(AggregationTemporality aggregationTemporality) {
-    return new InMemoryMetricExporter(aggregationTemporality);
+    return builder().setAggregationTemporalitySelector(unused -> aggregationTemporality).build();
   }
 
   /**
@@ -98,7 +97,7 @@ public final class InMemoryMetricExporter implements MetricExporter {
 
   @Override
   public AggregationTemporality getAggregationTemporality(InstrumentType instrumentType) {
-    return aggregationTemporality;
+    return aggregationTemporalitySelector.getAggregationTemporality(instrumentType);
   }
 
   /**

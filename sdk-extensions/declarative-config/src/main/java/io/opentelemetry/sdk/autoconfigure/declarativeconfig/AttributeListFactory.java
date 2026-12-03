@@ -10,7 +10,7 @@ import static java.util.stream.Collectors.toList;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.common.AttributesBuilder;
-import io.opentelemetry.api.incubator.config.DeclarativeConfigException;
+import io.opentelemetry.api.config.DeclarativeConfigException;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.AttributeNameValueModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.AttributeTypeModel;
 import java.util.List;
@@ -40,7 +40,11 @@ final class AttributeListFactory implements Factory<List<AttributeNameValueModel
   private static void addToBuilder(
       AttributeNameValueModel nameValueModel, AttributesBuilder builder) {
     String name = FileConfigUtil.requireNonNull(nameValueModel.getName(), "attribute name");
-    Object value = FileConfigUtil.requireNonNull(nameValueModel.getValue(), "attribute value");
+    Object value = nameValueModel.getValue();
+    if (value == null) {
+      // Per the configuration schema, an entry with a null value is ignored
+      return;
+    }
     AttributeTypeModel type = nameValueModel.getType();
     if (type == null) {
       type = AttributeTypeModel.STRING;

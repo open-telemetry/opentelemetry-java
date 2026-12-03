@@ -47,6 +47,7 @@ import javax.net.ssl.X509TrustManager;
 public class GrpcExporterBuilder {
 
   public static final long DEFAULT_CONNECT_TIMEOUT_SECS = 10;
+  public static final long DEFAULT_MAX_REQUEST_MESSAGE_SIZE = 64 * 1024L * 1024L;
 
   private static final Logger LOGGER = Logger.getLogger(GrpcExporterBuilder.class.getName());
 
@@ -68,6 +69,7 @@ public class GrpcExporterBuilder {
   private ComponentLoader componentLoader =
       ComponentLoader.forClassLoader(GrpcExporterBuilder.class.getClassLoader());
   @Nullable private ExecutorService executorService;
+  private long maxRequestMessageSize = DEFAULT_MAX_REQUEST_MESSAGE_SIZE;
   @Nullable private List<String> enabledProtocols;
   @Nullable private List<String> enabledTlsNamedGroups;
 
@@ -172,6 +174,12 @@ public class GrpcExporterBuilder {
     return this;
   }
 
+  public GrpcExporterBuilder setMaxRequestMessageSize(long maxRequestMessageSize) {
+    this.maxRequestMessageSize =
+        maxRequestMessageSize == 0 ? Long.MAX_VALUE : maxRequestMessageSize;
+    return this;
+  }
+
   public GrpcExporterBuilder setEnabledProtocols(@Nullable List<String> enabledProtocols) {
     this.enabledProtocols = enabledProtocols;
     return this;
@@ -202,6 +210,7 @@ public class GrpcExporterBuilder {
     copy.internalTelemetryVersion = internalTelemetryVersion;
     copy.grpcChannel = grpcChannel;
     copy.componentLoader = componentLoader;
+    copy.maxRequestMessageSize = maxRequestMessageSize;
     copy.enabledProtocols = enabledProtocols;
     copy.enabledTlsNamedGroups = enabledTlsNamedGroups;
     return copy;
@@ -216,16 +225,15 @@ public class GrpcExporterBuilder {
             supplierResult.forEach(
                 (key, value) -> result.put(key, Collections.singletonList(value)));
           }
-          constantHeaders.forEach(
-              (key, value) ->
-                  result.merge(
-                      key,
-                      Collections.singletonList(value),
-                      (v1, v2) -> {
-                        List<String> merged = new ArrayList<>(v1);
-                        merged.addAll(v2);
-                        return merged;
-                      }));
+          constantHeaders.forEach((key, value) ->
+              result.merge(
+                  key,
+                  Collections.singletonList(value),
+                  (v1, v2) -> {
+                    List<String> merged = new ArrayList<>(v1);
+                    merged.addAll(v2);
+                    return merged;
+                  }));
           return result;
         };
 
@@ -257,7 +265,8 @@ public class GrpcExporterBuilder {
         internalTelemetryVersion,
         ComponentId.generateLazy(exporterType),
         meterProviderSupplier,
-        endpoint);
+        endpoint,
+        maxRequestMessageSize);
   }
 
   public String toString(boolean includePrefixAndSuffix) {
@@ -295,6 +304,7 @@ public class GrpcExporterBuilder {
     if (executorService != null) {
       joiner.add("executorService=" + executorService);
     }
+    joiner.add("maxRequestMessageSize=" + maxRequestMessageSize);
     joiner.add("exporterType=" + exporterType.toString());
     joiner.add("internalTelemetrySchemaVersion=" + internalTelemetryVersion);
     // Note: omit tlsConfigHelper because we can't log the configuration in any readable way

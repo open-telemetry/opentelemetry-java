@@ -11,18 +11,22 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.netmikey.logunit.api.LogCapturer;
 import io.opentelemetry.exporter.internal.RetryUtil;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.export.GrpcResponse;
 import io.opentelemetry.sdk.common.export.GrpcStatusCode;
 import io.opentelemetry.sdk.common.export.MessageWriter;
+import io.opentelemetry.sdk.common.export.RetryPolicy;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.ConnectException;
 import java.net.ServerSocket;
 import java.security.Security;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -32,19 +36,25 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLException;
+import okhttp3.Headers;
 import okhttp3.MediaType;
 import okhttp3.Protocol;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.slf4j.event.Level;
+import org.slf4j.event.LoggingEvent;
 
 class OkHttpGrpcSenderTest {
 
-  private static final String GRPC_STATUS = "grpc-status";
-  private static final MediaType TEXT_PLAIN = MediaType.get("text/plain");
+  @RegisterExtension
+  LogCapturer logs = LogCapturer.create().captureForType(OkHttpGrpcSender.class, Level.TRACE);
+
+  private static final MediaType GRPC_MEDIA_TYPE = MediaType.get("application/grpc");
 
   static Set<String> provideRetryableGrpcStatusCodes() {
     return RetryUtil.retryableGrpcStatusCodes();
@@ -53,7 +63,11 @@ class OkHttpGrpcSenderTest {
   @ParameterizedTest(name = "isRetryable should return true for GRPC status code: {0}")
   @MethodSource("provideRetryableGrpcStatusCodes")
   void isRetryable_RetryableGrpcStatus(String retryableGrpcStatus) {
-    Response response = createResponse(503, retryableGrpcStatus, "Retryable");
+    GrpcResponse response =
+        ImmutableGrpcResponse.create(
+            GrpcStatusCode.fromValue(Integer.parseInt(retryableGrpcStatus)),
+            "Retryable",
+            new byte[0]);
     boolean isRetryable = OkHttpGrpcSender.isRetryable(response);
     assertTrue(isRetryable);
   }
@@ -62,9 +76,52 @@ class OkHttpGrpcSenderTest {
   void isRetryable_NonRetryableGrpcStatus() {
     String nonRetryableGrpcStatus =
         Integer.valueOf(GrpcStatusCode.UNKNOWN.getValue()).toString(); // INVALID_ARGUMENT
-    Response response = createResponse(503, nonRetryableGrpcStatus, "Non-retryable");
+    GrpcResponse response =
+        ImmutableGrpcResponse.create(
+            GrpcStatusCode.fromValue(Integer.parseInt(nonRetryableGrpcStatus)),
+            "Non-retryable",
+            new byte[0]);
     boolean isRetryable = OkHttpGrpcSender.isRetryable(response);
     assertFalse(isRetryable);
+  }
+
+  @Test
+  void handleResponse_resolvesTrailerStatusAndMessageAfterConsumingBody() {
+    OkHttpGrpcSender sender = createSender(Long.MAX_VALUE);
+    AtomicReference<GrpcResponse> responseRef = new AtomicReference<>();
+    byte[] frame = new byte[] {0, 0, 0, 0, 3, 'o', 'k', '!'};
+    Response response =
+        new Response.Builder()
+            .request(new Request.Builder().url("http://localhost/").build())
+            .protocol(Protocol.HTTP_2)
+            .code(200)
+            .body(ResponseBody.create(frame, GRPC_MEDIA_TYPE))
+            .message("HTTP message")
+            .trailers(() -> Headers.of("grpc-status", "14", "grpc-message", "retry%20me"))
+            .build();
+
+    sender.handleResponse(response, responseRef::set);
+
+    assertThat(responseRef.get().getStatusCode()).isEqualTo(GrpcStatusCode.UNAVAILABLE);
+    assertThat(responseRef.get().getStatusDescription()).isEqualTo("retry me");
+    assertThat(responseRef.get().getResponseMessage())
+        .containsExactly((byte) 'o', (byte) 'k', (byte) '!');
+  }
+
+  private static OkHttpGrpcSender createSender(long maxResponseBodySize) {
+    return new OkHttpGrpcSender(
+        "http://localhost",
+        null,
+        Duration.ofSeconds(10),
+        Duration.ofSeconds(10),
+        Collections::emptyMap,
+        null,
+        null,
+        null,
+        null,
+        maxResponseBodySize,
+        null,
+        null);
   }
 
   @Test
@@ -98,15 +155,46 @@ class OkHttpGrpcSenderTest {
     assertThat(responseRef.get()).isNull();
   }
 
-  private static Response createResponse(int httpCode, String grpcStatus, String message) {
-    return new Response.Builder()
-        .request(new Request.Builder().url("http://localhost/").build())
-        .protocol(Protocol.HTTP_2)
-        .code(httpCode)
-        .body(ResponseBody.create("body", TEXT_PLAIN))
-        .message(message)
-        .header(GRPC_STATUS, grpcStatus)
-        .build();
+  @Test
+  void send_retryWithSingleThreadExecutor_doesNotRejectRetry() throws Exception {
+    // Allocate an ephemeral port and immediately close it so that every attempt fails to connect
+    int port;
+    try (ServerSocket socket = new ServerSocket(0)) {
+      port = socket.getLocalPort();
+    }
+    // The only thread is busy running the first attempt when the retry starts
+    ThreadPoolExecutor executor =
+        new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new SynchronousQueue<>());
+
+    OkHttpGrpcSender sender =
+        new OkHttpGrpcSender(
+            "http://localhost:" + port,
+            null,
+            Duration.ofSeconds(10),
+            Duration.ofSeconds(10),
+            Collections::emptyMap,
+            RetryPolicy.builder().setMaxAttempts(2).setInitialBackoff(Duration.ofMillis(1)).build(),
+            null,
+            null,
+            executor,
+            Long.MAX_VALUE,
+            null,
+            null);
+
+    CompletableFuture<Throwable> error = new CompletableFuture<>();
+    try {
+      sender.send(
+          new TestMessageWriter(),
+          response -> error.completeExceptionally(new AssertionError("Unexpected response")),
+          error::complete);
+
+      // Without running the retry on the current thread, the retry is rejected by the executor and
+      // fails with "executor rejected" instead of the connection error
+      assertThat(error.get(10, TimeUnit.SECONDS)).isInstanceOf(ConnectException.class);
+    } finally {
+      sender.shutdown();
+      executor.shutdownNow();
+    }
   }
 
   @Test
@@ -321,21 +409,20 @@ class OkHttpGrpcSenderTest {
     SSLContext sslContext = SSLContext.getInstance("TLS");
     sslContext.init(null, null, null);
 
-    assertThatCode(
-            () ->
-                new OkHttpGrpcSender(
-                    "https://localhost",
-                    null,
-                    Duration.ofSeconds(10),
-                    Duration.ofSeconds(10),
-                    Collections::emptyMap,
-                    null,
-                    sslContext,
-                    null,
-                    null,
-                    Long.MAX_VALUE,
-                    null,
-                    null))
+    assertThatCode(() ->
+            new OkHttpGrpcSender(
+                "https://localhost",
+                null,
+                Duration.ofSeconds(10),
+                Duration.ofSeconds(10),
+                Collections::emptyMap,
+                null,
+                sslContext,
+                null,
+                null,
+                Long.MAX_VALUE,
+                null,
+                null))
         .doesNotThrowAnyException();
   }
 
@@ -349,21 +436,20 @@ class OkHttpGrpcSenderTest {
       SSLContext sslContext = SSLContext.getInstance("TLS");
       sslContext.init(null, null, null);
 
-      assertThatThrownBy(
-              () ->
-                  new OkHttpGrpcSender(
-                      "https://localhost",
-                      null,
-                      Duration.ofSeconds(10),
-                      Duration.ofSeconds(10),
-                      Collections::emptyMap,
-                      null,
-                      sslContext,
-                      null,
-                      null,
-                      Long.MAX_VALUE,
-                      null,
-                      null))
+      assertThatThrownBy(() ->
+              new OkHttpGrpcSender(
+                  "https://localhost",
+                  null,
+                  Duration.ofSeconds(10),
+                  Duration.ofSeconds(10),
+                  Collections::emptyMap,
+                  null,
+                  sslContext,
+                  null,
+                  null,
+                  Long.MAX_VALUE,
+                  null,
+                  null))
           .isInstanceOf(IllegalStateException.class)
           .hasMessage("Unable to initialize default trust manager")
           .hasCauseInstanceOf(SSLException.class);
@@ -371,6 +457,46 @@ class OkHttpGrpcSenderTest {
     } finally {
       Security.setProperty("ssl.TrustManagerFactory.algorithm", originalAlgorithm);
     }
+  }
+
+  @Test
+  void send_retryEnabled_logsEachFailedAttempt() throws Exception {
+    // Allocate an ephemeral port and immediately close it to get a port with nothing listening
+    int port;
+    try (ServerSocket socket = new ServerSocket(0)) {
+      port = socket.getLocalPort();
+    }
+
+    OkHttpGrpcSender sender =
+        new OkHttpGrpcSender(
+            "http://localhost:" + port,
+            null,
+            Duration.ofSeconds(10),
+            Duration.ofSeconds(10),
+            Collections::emptyMap,
+            RetryPolicy.builder().setMaxAttempts(2).setInitialBackoff(Duration.ofMillis(1)).build(),
+            null,
+            null,
+            null,
+            Long.MAX_VALUE,
+            null,
+            null);
+
+    CompletableResultCode sendResult = new CompletableResultCode();
+    try {
+      sender.send(
+          new TestMessageWriter(), response -> sendResult.succeed(), error -> sendResult.fail());
+      sendResult.join(10, TimeUnit.SECONDS);
+    } finally {
+      sender.shutdown().join(10, TimeUnit.SECONDS);
+    }
+
+    assertThat(sendResult.isSuccess()).isFalse();
+    assertThat(logs.getEvents())
+        .extracting(LoggingEvent::getMessage)
+        .containsExactly(
+            "Attempt 0 failed with retryable exception",
+            "Attempt 1 failed with retryable exception");
   }
 
   /** Simple test marshaler for testing purposes. */

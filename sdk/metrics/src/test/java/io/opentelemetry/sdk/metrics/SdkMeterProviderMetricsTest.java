@@ -7,14 +7,17 @@ package io.opentelemetry.sdk.metrics;
 
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.assertThat;
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.equalTo;
+import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.satisfies;
 
 import io.opentelemetry.api.metrics.LongCounter;
 import io.opentelemetry.api.metrics.Meter;
-import io.opentelemetry.sdk.common.internal.SemConvAttributes;
+import io.opentelemetry.internal.testing.slf4j.SuppressLogger;
+import io.opentelemetry.sdk.common.internal.SemConvConstants;
 import io.opentelemetry.sdk.metrics.data.MetricData;
 import io.opentelemetry.sdk.metrics.export.MetricProducer;
 import io.opentelemetry.sdk.metrics.export.PeriodicMetricReader;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricExporter;
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -22,6 +25,30 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 
 class SdkMeterProviderMetricsTest {
+  @Test
+  void componentNamesAreUnique() {
+    InMemoryMetricReader observer = InMemoryMetricReader.create();
+    try (SdkMeterProvider provider =
+        SdkMeterProvider.builder()
+            .registerMetricReader(PeriodicMetricReader.create(InMemoryMetricExporter.create()))
+            .registerMetricReader(PeriodicMetricReader.create(InMemoryMetricExporter.create()))
+            .registerMetricReader(observer)
+            .build()) {
+      assertThat(provider.forceFlush().join(10, TimeUnit.SECONDS).isSuccess()).isTrue();
+      MetricData metric =
+          observer.collectAllMetrics().stream()
+              .filter(m -> m.getName().equals("otel.sdk.metric_reader.collection.duration"))
+              .findFirst()
+              .get();
+      assertThat(metric.getHistogramData().getPoints())
+          .hasSize(2)
+          .allSatisfy(point -> assertThat(point.getCount()).isEqualTo(1))
+          .extracting(point -> point.getAttributes().get(SemConvConstants.OTEL_COMPONENT_NAME))
+          .doesNotContainNull()
+          .doesNotHaveDuplicates();
+    }
+  }
+
   @Test
   void simple() {
     InMemoryMetricExporter metricExporter = InMemoryMetricExporter.create();
@@ -47,23 +74,22 @@ class SdkMeterProviderMetricsTest {
               m -> {
                 assertThat(m)
                     .hasName("otel.sdk.metric_reader.collection.duration")
-                    .hasHistogramSatisfying(
-                        h ->
-                            h.hasPointsSatisfying(
-                                p ->
-                                    p.hasCount(1)
-                                        .hasAttributesSatisfying(
-                                            equalTo(
-                                                SemConvAttributes.OTEL_COMPONENT_TYPE,
-                                                "periodic_metric_reader"),
-                                            equalTo(
-                                                SemConvAttributes.OTEL_COMPONENT_NAME,
-                                                "periodic_metric_reader/0"))));
+                    .hasHistogramSatisfying(h ->
+                        h.hasPointsSatisfying(p ->
+                            p.hasCount(1)
+                                .hasAttributesSatisfyingExactly(
+                                    equalTo(
+                                        SemConvConstants.OTEL_COMPONENT_TYPE,
+                                        "periodic_metric_reader"),
+                                    satisfies(
+                                        SemConvConstants.OTEL_COMPONENT_NAME,
+                                        name -> name.matches("periodic_metric_reader/[0-9]+")))));
               });
     }
   }
 
   @Test
+  @SuppressLogger(PeriodicMetricReader.class)
   void collectionFailureIsRecordedWithErrorType() {
     InMemoryMetricExporter metricExporter = InMemoryMetricExporter.create();
     AtomicBoolean shouldFail = new AtomicBoolean(true);
@@ -88,18 +114,15 @@ class SdkMeterProviderMetricsTest {
       meterProvider.forceFlush().join(10, TimeUnit.SECONDS);
 
       assertThat(metricExporter.getFinishedMetricItems())
-          .anySatisfy(
-              m ->
-                  assertThat(m)
-                      .hasName("otel.sdk.metric_reader.collection.duration")
-                      .hasHistogramSatisfying(
-                          h ->
-                              h.hasPointsSatisfying(
-                                  p ->
-                                      p.hasAttributesSatisfying(
-                                          equalTo(
-                                              SemConvAttributes.ERROR_TYPE,
-                                              "java.lang.IllegalStateException")))));
+          .anySatisfy(m ->
+              assertThat(m)
+                  .hasName("otel.sdk.metric_reader.collection.duration")
+                  .hasHistogramSatisfying(h ->
+                      h.hasPointsSatisfying(p ->
+                          p.hasAttributesSatisfying(
+                              equalTo(
+                                  SemConvConstants.ERROR_TYPE,
+                                  "java.lang.IllegalStateException")))));
     }
   }
 }

@@ -23,20 +23,18 @@ public class UpstreamGrpcSenderProvider implements GrpcSenderProvider {
 
   @Override
   public GrpcSender createSender(GrpcSenderConfig grpcSenderConfig) {
-    if (!(grpcSenderConfig instanceof ExtendedGrpcSenderConfig)) {
-      throw new IllegalStateException(
-          "grpcSenderConfig must be an instance of ExtendedGrpcSenderConfig for UpstreamGrpcSenderProvider");
-    }
+    checkState(
+        grpcSenderConfig instanceof ExtendedGrpcSenderConfig,
+        "grpcSenderConfig must be an instance of ExtendedGrpcSenderConfig for UpstreamGrpcSenderProvider");
     ExtendedGrpcSenderConfig extendedSenderConfig = (ExtendedGrpcSenderConfig) grpcSenderConfig;
 
     boolean shutdownChannel = false;
     Object configManagedChannel = extendedSenderConfig.getManagedChannel();
     ManagedChannel managedChannel;
     if (configManagedChannel != null) {
-      if (!(configManagedChannel instanceof ManagedChannel)) {
-        throw new IllegalStateException(
-            "managedChannel must be an instance of ManagedChannel for UpstreamGrpcSenderProvider");
-      }
+      checkState(
+          configManagedChannel instanceof ManagedChannel,
+          "managedChannel must be an instance of ManagedChannel for UpstreamGrpcSenderProvider");
       managedChannel = (ManagedChannel) configManagedChannel;
     } else {
       // Shutdown the channel as part of the exporter shutdown sequence if we created it.
@@ -67,11 +65,28 @@ public class UpstreamGrpcSenderProvider implements GrpcSenderProvider {
    * {@link ManagedChannel}.
    */
   private static ManagedChannel minimalFallbackManagedChannel(URI endpoint) {
+    // grpc-java parses host names with java.net.URI, which returns null for some valid DNS names
+    // (JDK-8188305) that EndpointUtil accepts, so fail with a clear message. Filed upstream as
+    // https://github.com/grpc/grpc-java/issues/13075; this check can be relaxed if grpc-java
+    // fixes host validation on their side.
+    if (endpoint.getHost() == null) {
+      throw new IllegalArgumentException(
+          "Invalid endpoint, host not supported by grpc-java: "
+              + endpoint
+              + ". java.net.URI cannot parse host names whose last label starts with a digit."
+              + " Use the OkHttp sender or a fully qualified host name.");
+    }
     ManagedChannelBuilder<?> channelBuilder =
         ManagedChannelBuilder.forAddress(endpoint.getHost(), endpoint.getPort());
     if (!endpoint.getScheme().equals("https")) {
       channelBuilder.usePlaintext();
     }
     return channelBuilder.build();
+  }
+
+  private static void checkState(boolean isValid, String message) {
+    if (!isValid) {
+      throw new IllegalStateException(message);
+    }
   }
 }

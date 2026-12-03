@@ -5,12 +5,13 @@
 
 package io.opentelemetry.sdk.autoconfigure.declarativeconfig;
 
+import static io.opentelemetry.api.common.AttributeKey.stringKey;
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 import io.opentelemetry.api.common.Attributes;
-import io.opentelemetry.api.incubator.config.DeclarativeConfigException;
+import io.opentelemetry.api.config.DeclarativeConfigException;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.AttributeNameValueModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.AttributeTypeModel;
 import java.util.Arrays;
@@ -27,20 +28,14 @@ class AttributeListFactoryTest {
   @ParameterizedTest
   @MethodSource("invalidAttributes")
   void create_InvalidAttributes(List<AttributeNameValueModel> model, String expectedMessage) {
-    assertThatThrownBy(
-            () ->
-                AttributeListFactory.getInstance()
-                    .create(model, mock(DeclarativeConfigContext.class)))
+    assertThatThrownBy(() ->
+            AttributeListFactory.getInstance().create(model, mock(DeclarativeConfigContext.class)))
         .isInstanceOf(DeclarativeConfigException.class)
         .hasMessageContaining(expectedMessage);
   }
 
   private static Stream<Arguments> invalidAttributes() {
     return Stream.of(
-        Arguments.argumentSet(
-            "null value",
-            Collections.singletonList(new AttributeNameValueModel().setName("key")),
-            "attribute value is required but is null"),
         Arguments.argumentSet(
             "wrong type string",
             Collections.singletonList(
@@ -62,6 +57,21 @@ class AttributeListFactoryTest {
                     .setType(AttributeTypeModel.INT)
                     .setValue(true)),
             "Error processing attribute with name \"key\": value did not match type INT"));
+  }
+
+  @Test
+  void create_NullValueIgnored() {
+    assertThat(
+            AttributeListFactory.getInstance()
+                .create(
+                    Arrays.asList(
+                        new AttributeNameValueModel().setName("key"),
+                        new AttributeNameValueModel()
+                            .setName("key2")
+                            .setType(AttributeTypeModel.INT),
+                        new AttributeNameValueModel().setName("other").setValue("v")),
+                    mock(DeclarativeConfigContext.class)))
+        .isEqualTo(Attributes.of(stringKey("other"), "v"));
   }
 
   @Test

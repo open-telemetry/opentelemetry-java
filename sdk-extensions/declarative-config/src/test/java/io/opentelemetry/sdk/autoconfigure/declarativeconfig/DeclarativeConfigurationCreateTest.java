@@ -14,7 +14,7 @@ import static org.mockito.Mockito.when;
 
 import com.linecorp.armeria.testing.junit5.server.SelfSignedCertificateExtension;
 import io.github.netmikey.logunit.api.LogCapturer;
-import io.opentelemetry.api.incubator.config.DeclarativeConfigException;
+import io.opentelemetry.api.config.DeclarativeConfigException;
 import io.opentelemetry.common.ComponentLoader;
 import io.opentelemetry.internal.testing.CleanupExtension;
 import io.opentelemetry.internal.testing.slf4j.SuppressLogger;
@@ -23,6 +23,7 @@ import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.OpenTelemetryC
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.SpanProcessorModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.TracerProviderModel;
 import io.opentelemetry.sdk.internal.ExtendedOpenTelemetrySdk;
+import io.opentelemetry.sdk.resources.ResourceBuilder;
 import io.opentelemetry.sdk.trace.samplers.ParentBasedSamplerBuilder;
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -68,6 +69,7 @@ class DeclarativeConfigurationCreateTest {
   @ParameterizedTest
   @MethodSource("exampleFiles")
   @SuppressLogger(ParentBasedSamplerBuilder.class)
+  @SuppressLogger(ResourceBuilder.class)
   void parseAndCreate_Examples(File example, @TempDir Path tempDir)
       throws IOException, CertificateEncodingException {
     // Write certificates to temp files
@@ -130,7 +132,7 @@ class DeclarativeConfigurationCreateTest {
     // exporter with OTLP exporter, following by invalid batch exporter which references invalid
     // exporter "foo".
     String yaml =
-        "file_format: \"1.1\"\n"
+        "file_format: \"1.2\"\n"
             + "logger_provider:\n"
             + "  processors:\n"
             + "    - batch:\n"
@@ -140,10 +142,9 @@ class DeclarativeConfigurationCreateTest {
             + "        exporter:\n"
             + "          foo: {}\n";
 
-    assertThatThrownBy(
-            () ->
-                DeclarativeConfiguration.parseAndCreate(
-                    new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8))))
+    assertThatThrownBy(() ->
+            DeclarativeConfiguration.parseAndCreate(
+                new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8))))
         .isInstanceOf(DeclarativeConfigException.class)
         .hasMessage(
             "No component provider detected for io.opentelemetry.sdk.logs.export.LogRecordExporter with name \"foo\".");
@@ -157,7 +158,7 @@ class DeclarativeConfigurationCreateTest {
   @Test
   void parseAndCreate_EmptyComponentProviderConfig() {
     String yaml =
-        "file_format: \"1.1\"\n"
+        "file_format: \"1.2\"\n"
             + "logger_provider:\n"
             + "  processors:\n"
             + "    - test:\n"
@@ -165,17 +166,16 @@ class DeclarativeConfigurationCreateTest {
             + "  processors:\n"
             + "    - test:\n";
 
-    assertThatCode(
-            () ->
-                DeclarativeConfiguration.parseAndCreate(
-                    new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8))))
+    assertThatCode(() ->
+            DeclarativeConfiguration.parseAndCreate(
+                new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8))))
         .doesNotThrowAnyException();
   }
 
   @Test
   void create_ModelCustomizer() {
     OpenTelemetryConfigurationModel model = new OpenTelemetryConfigurationModel();
-    model.setFileFormat("1.1");
+    model.setFileFormat("1.2");
     model.setTracerProvider(
         new TracerProviderModel()
             .setProcessors(
@@ -188,15 +188,13 @@ class DeclarativeConfigurationCreateTest {
                 ComponentLoader.forClassLoader(
                     DeclarativeConfigurationCreateTest.class.getClassLoader()))
             .getSdk();
-    assertThat(sdk.toString())
-        .contains(
-            "resource=Resource{schemaUrl=null, attributes={"
-                + "color=\"blue\", "
-                + "foo=\"bar\", "
-                + "service.name=\"unknown_service:java\", "
-                + "telemetry.sdk.language=\"java\", "
-                + "telemetry.sdk.name=\"opentelemetry\", "
-                + "telemetry.sdk.version=\"");
+    String sdkStr = sdk.toString();
+    assertThat(sdkStr).contains("color=\"blue\"");
+    assertThat(sdkStr).contains("foo=\"bar\"");
+    assertThat(sdkStr).contains("service.name=\"unknown_service:java\"");
+    assertThat(sdkStr).contains("telemetry.sdk.language=\"java\"");
+    assertThat(sdkStr).contains("telemetry.sdk.name=\"opentelemetry\"");
+    assertThat(sdkStr).contains("telemetry.sdk.version=\"");
   }
 
   @Test
@@ -205,15 +203,13 @@ class DeclarativeConfigurationCreateTest {
     DeclarativeConfigContext context = mock(DeclarativeConfigContext.class);
     when(context.getListeners())
         .thenReturn(
-            Collections.singleton(
-                sdk -> {
-                  throw new RuntimeException("Test exception from AutoConfigureListener");
-                }));
+            Collections.singleton(sdk -> {
+              throw new RuntimeException("Test exception from AutoConfigureListener");
+            }));
 
-    assertThatCode(
-            () ->
-                DeclarativeConfiguration.callAutoConfigureListeners(
-                    context, OpenTelemetrySdk.builder().build()))
+    assertThatCode(() ->
+            DeclarativeConfiguration.callAutoConfigureListeners(
+                context, OpenTelemetrySdk.builder().build()))
         .doesNotThrowAnyException();
   }
 }

@@ -8,6 +8,7 @@ package io.opentelemetry.sdk.metrics;
 import static io.opentelemetry.api.common.AttributeKey.stringKey;
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.assertThat;
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.attributeEntry;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.netmikey.logunit.api.LogCapturer;
@@ -24,6 +25,8 @@ import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import io.opentelemetry.sdk.testing.time.TestClock;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
+import io.opentelemetry.sdk.trace.export.SpanExporter;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collections;
@@ -76,31 +79,27 @@ class SdkDoubleHistogramTest {
     doubleHistogram.record(12d);
     testClock.advance(Duration.ofNanos(SECOND_NANOS));
     assertThat(sdkMeterReader.collectAllMetrics())
-        .satisfiesExactly(
-            metric ->
-                assertThat(metric)
-                    .hasResource(RESOURCE)
-                    .hasInstrumentationScope(INSTRUMENTATION_SCOPE_INFO)
-                    .hasName("testHistogram")
-                    .hasDescription("description")
-                    .hasUnit("ms")
-                    .hasHistogramSatisfying(
-                        histogram ->
-                            histogram
-                                .isCumulative()
-                                .hasPointsSatisfying(
-                                    point ->
-                                        point
-                                            .hasStartEpochNanos(testClock.now() - SECOND_NANOS)
-                                            .hasEpochNanos(testClock.now())
-                                            .hasAttributes(Attributes.empty())
-                                            .hasCount(2)
-                                            .hasSum(24)
-                                            .hasBucketBoundaries(
-                                                0, 5, 10, 25, 50, 75, 100, 250, 500, 750, 1_000,
-                                                2_500, 5_000, 7_500, 10_000)
-                                            .hasBucketCounts(
-                                                0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))));
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasResource(RESOURCE)
+                .hasInstrumentationScope(INSTRUMENTATION_SCOPE_INFO)
+                .hasName("testHistogram")
+                .hasDescription("description")
+                .hasUnit("ms")
+                .hasHistogramSatisfying(histogram ->
+                    histogram
+                        .isCumulative()
+                        .hasPointsSatisfying(point ->
+                            point
+                                .hasStartEpochNanos(testClock.now() - SECOND_NANOS)
+                                .hasEpochNanos(testClock.now())
+                                .hasAttributes(Attributes.empty())
+                                .hasCount(2)
+                                .hasSum(24)
+                                .hasBucketBoundaries(
+                                    0, 5, 10, 25, 50, 75, 100, 250, 500, 750, 1_000, 2_500, 5_000,
+                                    7_500, 10_000)
+                                .hasBucketCounts(0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))));
   }
 
   @Test
@@ -115,66 +114,58 @@ class SdkDoubleHistogramTest {
     doubleHistogram.record(321.5d, Attributes.builder().put("K", "V").build());
     doubleHistogram.record(121.5d, Attributes.builder().put("K", "V").build());
     assertThat(sdkMeterReader.collectAllMetrics())
-        .satisfiesExactly(
-            metric ->
-                assertThat(metric)
-                    .hasResource(RESOURCE)
-                    .hasInstrumentationScope(INSTRUMENTATION_SCOPE_INFO)
-                    .hasName("testHistogram")
-                    .hasHistogramSatisfying(
-                        histogram ->
-                            histogram.hasPointsSatisfying(
-                                point ->
-                                    point
-                                        .hasStartEpochNanos(startTime)
-                                        .hasEpochNanos(testClock.now())
-                                        .hasCount(3)
-                                        .hasSum(566.3d)
-                                        .hasBucketCounts(
-                                            0, 0, 0, 0, 0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0)
-                                        .hasAttributes(attributeEntry("K", "V")),
-                                point ->
-                                    point
-                                        .hasStartEpochNanos(startTime)
-                                        .hasEpochNanos(testClock.now())
-                                        .hasCount(2)
-                                        .hasSum(22.2d)
-                                        .hasBucketCounts(
-                                            0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-                                        .hasAttributes(Attributes.empty()))));
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasResource(RESOURCE)
+                .hasInstrumentationScope(INSTRUMENTATION_SCOPE_INFO)
+                .hasName("testHistogram")
+                .hasHistogramSatisfying(histogram ->
+                    histogram.hasPointsSatisfying(
+                        point ->
+                            point
+                                .hasStartEpochNanos(startTime)
+                                .hasEpochNanos(testClock.now())
+                                .hasCount(3)
+                                .hasSum(566.3d)
+                                .hasBucketCounts(0, 0, 0, 0, 0, 0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0)
+                                .hasAttributes(attributeEntry("K", "V")),
+                        point ->
+                            point
+                                .hasStartEpochNanos(startTime)
+                                .hasEpochNanos(testClock.now())
+                                .hasCount(2)
+                                .hasSum(22.2d)
+                                .hasBucketCounts(0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+                                .hasAttributes(Attributes.empty()))));
 
     // Histograms are cumulative by default.
     testClock.advance(Duration.ofNanos(SECOND_NANOS));
     doubleHistogram.record(222d, Attributes.builder().put("K", "V").build());
     doubleHistogram.record(17d, Attributes.empty());
     assertThat(sdkMeterReader.collectAllMetrics())
-        .satisfiesExactly(
-            metric ->
-                assertThat(metric)
-                    .hasResource(RESOURCE)
-                    .hasInstrumentationScope(INSTRUMENTATION_SCOPE_INFO)
-                    .hasName("testHistogram")
-                    .hasHistogramSatisfying(
-                        histogram ->
-                            histogram.hasPointsSatisfying(
-                                point ->
-                                    point
-                                        .hasStartEpochNanos(startTime)
-                                        .hasEpochNanos(testClock.now())
-                                        .hasCount(4)
-                                        .hasSum(788.3)
-                                        .hasBucketCounts(
-                                            0, 0, 0, 0, 0, 0, 0, 3, 1, 0, 0, 0, 0, 0, 0, 0)
-                                        .hasAttributes(attributeEntry("K", "V")),
-                                point ->
-                                    point
-                                        .hasStartEpochNanos(startTime)
-                                        .hasEpochNanos(testClock.now())
-                                        .hasCount(3)
-                                        .hasSum(39.2)
-                                        .hasBucketCounts(
-                                            0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-                                        .hasAttributes(Attributes.empty()))));
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasResource(RESOURCE)
+                .hasInstrumentationScope(INSTRUMENTATION_SCOPE_INFO)
+                .hasName("testHistogram")
+                .hasHistogramSatisfying(histogram ->
+                    histogram.hasPointsSatisfying(
+                        point ->
+                            point
+                                .hasStartEpochNanos(startTime)
+                                .hasEpochNanos(testClock.now())
+                                .hasCount(4)
+                                .hasSum(788.3)
+                                .hasBucketCounts(0, 0, 0, 0, 0, 0, 0, 3, 1, 0, 0, 0, 0, 0, 0, 0)
+                                .hasAttributes(attributeEntry("K", "V")),
+                        point ->
+                            point
+                                .hasStartEpochNanos(startTime)
+                                .hasEpochNanos(testClock.now())
+                                .hasCount(3)
+                                .hasSum(39.2)
+                                .hasBucketCounts(0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+                                .hasAttributes(Attributes.empty()))));
   }
 
   @Test
@@ -209,63 +200,51 @@ class SdkDoubleHistogramTest {
     doubleHistogram.record(13d);
     testClock.advance(Duration.ofNanos(SECOND_NANOS));
     assertThat(sdkMeterReader.collectAllMetrics())
-        .satisfiesExactly(
-            metric ->
-                assertThat(metric)
-                    .hasResource(RESOURCE)
-                    .hasInstrumentationScope(INSTRUMENTATION_SCOPE_INFO)
-                    .hasName("testHistogram")
-                    .hasDescription("description")
-                    .hasUnit("ms")
-                    .hasExponentialHistogramSatisfying(
-                        expHistogram ->
-                            expHistogram
-                                .isCumulative()
-                                .hasPointsSatisfying(
-                                    point ->
-                                        point
-                                            .hasStartEpochNanos(testClock.now() - SECOND_NANOS)
-                                            .hasEpochNanos(testClock.now())
-                                            .hasAttributes(Attributes.empty())
-                                            .hasCount(2)
-                                            .hasSum(25)
-                                            .hasMin(12)
-                                            .hasMax(13)
-                                            .hasScale(5)
-                                            .hasZeroCount(0)
-                                            .hasPositiveBucketsSatisfying(
-                                                buckets ->
-                                                    buckets
-                                                        .hasOffset(114)
-                                                        .hasCounts(
-                                                            Arrays.asList(1L, 0L, 0L, 0L, 1L)))
-                                            .hasNegativeBucketsSatisfying(
-                                                buckets ->
-                                                    buckets
-                                                        .hasOffset(0)
-                                                        .hasCounts(Collections.emptyList())),
-                                    point ->
-                                        point
-                                            .hasStartEpochNanos(testClock.now() - 2 * SECOND_NANOS)
-                                            .hasEpochNanos(testClock.now())
-                                            .hasAttributes(
-                                                Attributes.builder().put("key", "value").build())
-                                            .hasCount(1)
-                                            .hasSum(12)
-                                            .hasMin(12)
-                                            .hasMax(12)
-                                            .hasScale(20)
-                                            .hasZeroCount(0)
-                                            .hasPositiveBucketsSatisfying(
-                                                buckets ->
-                                                    buckets
-                                                        .hasOffset(3759105)
-                                                        .hasCounts(Collections.singletonList(1L)))
-                                            .hasNegativeBucketsSatisfying(
-                                                buckets ->
-                                                    buckets
-                                                        .hasOffset(0)
-                                                        .hasCounts(Collections.emptyList())))));
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasResource(RESOURCE)
+                .hasInstrumentationScope(INSTRUMENTATION_SCOPE_INFO)
+                .hasName("testHistogram")
+                .hasDescription("description")
+                .hasUnit("ms")
+                .hasExponentialHistogramSatisfying(expHistogram ->
+                    expHistogram
+                        .isCumulative()
+                        .hasPointsSatisfying(
+                            point ->
+                                point
+                                    .hasStartEpochNanos(testClock.now() - SECOND_NANOS)
+                                    .hasEpochNanos(testClock.now())
+                                    .hasAttributes(Attributes.empty())
+                                    .hasCount(2)
+                                    .hasSum(25)
+                                    .hasMin(12)
+                                    .hasMax(13)
+                                    .hasScale(5)
+                                    .hasZeroCount(0)
+                                    .hasPositiveBucketsSatisfying(buckets ->
+                                        buckets
+                                            .hasOffset(114)
+                                            .hasCounts(Arrays.asList(1L, 0L, 0L, 0L, 1L)))
+                                    .hasNegativeBucketsSatisfying(buckets ->
+                                        buckets.hasOffset(0).hasCounts(Collections.emptyList())),
+                            point ->
+                                point
+                                    .hasStartEpochNanos(testClock.now() - 2 * SECOND_NANOS)
+                                    .hasEpochNanos(testClock.now())
+                                    .hasAttributes(Attributes.builder().put("key", "value").build())
+                                    .hasCount(1)
+                                    .hasSum(12)
+                                    .hasMin(12)
+                                    .hasMax(12)
+                                    .hasScale(20)
+                                    .hasZeroCount(0)
+                                    .hasPositiveBucketsSatisfying(buckets ->
+                                        buckets
+                                            .hasOffset(3759105)
+                                            .hasCounts(Collections.singletonList(1L)))
+                                    .hasNegativeBucketsSatisfying(buckets ->
+                                        buckets.hasOffset(0).hasCounts(Collections.emptyList())))));
   }
 
   @Test
@@ -304,7 +283,10 @@ class SdkDoubleHistogramTest {
     Meter sdkMeter = sdkMeterProvider.get(getClass().getName());
     DoubleHistogram histogram = sdkMeter.histogramBuilder("testHistogram").build();
 
-    SdkTracerProvider tracerProvider = SdkTracerProvider.builder().build();
+    SdkTracerProvider tracerProvider =
+        SdkTracerProvider.builder()
+            .addSpanProcessor(SimpleSpanProcessor.create(SpanExporter.noop()))
+            .build();
     Tracer tracer = tracerProvider.get("foo");
 
     Span span = tracer.spanBuilder("span").startSpan();
@@ -313,24 +295,18 @@ class SdkDoubleHistogramTest {
     }
 
     assertThat(reader.collectAllMetrics())
-        .satisfiesExactly(
-            metric ->
-                assertThat(metric)
-                    .hasExponentialHistogramSatisfying(
-                        exponentialHistogram ->
-                            exponentialHistogram.hasPointsSatisfying(
-                                point ->
-                                    point
-                                        .hasSum(10.0)
-                                        .hasAttributes(Attributes.empty())
-                                        .hasExemplarsSatisfying(
-                                            exemplar ->
-                                                exemplar
-                                                    .hasValue(10.0)
-                                                    .hasFilteredAttributes(
-                                                        Attributes.builder()
-                                                            .put("key", "value")
-                                                            .build())))));
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasExponentialHistogramSatisfying(exponentialHistogram ->
+                    exponentialHistogram.hasPointsSatisfying(point ->
+                        point
+                            .hasSum(10.0)
+                            .hasAttributes(Attributes.empty())
+                            .hasExemplarsSatisfying(exemplar ->
+                                exemplar
+                                    .hasValue(10.0)
+                                    .hasFilteredAttributes(
+                                        Attributes.builder().put("key", "value").build())))));
   }
 
   @Test
@@ -348,7 +324,10 @@ class SdkDoubleHistogramTest {
     Meter sdkMeter = sdkMeterProvider.get(getClass().getName());
     DoubleHistogram histogram = sdkMeter.histogramBuilder("testHistogram").build();
 
-    SdkTracerProvider tracerProvider = SdkTracerProvider.builder().build();
+    SdkTracerProvider tracerProvider =
+        SdkTracerProvider.builder()
+            .addSpanProcessor(SimpleSpanProcessor.create(SpanExporter.noop()))
+            .build();
     Tracer tracer = tracerProvider.get("foo");
 
     Span span = tracer.spanBuilder("span").startSpan();
@@ -357,23 +336,17 @@ class SdkDoubleHistogramTest {
     }
 
     assertThat(reader.collectAllMetrics())
-        .satisfiesExactly(
-            metric ->
-                assertThat(metric)
-                    .hasHistogramSatisfying(
-                        explicitHistogram ->
-                            explicitHistogram.hasPointsSatisfying(
-                                point ->
-                                    point
-                                        .hasSum(10)
-                                        .hasAttributes(Attributes.empty())
-                                        .hasExemplarsSatisfying(
-                                            exemplar ->
-                                                exemplar
-                                                    .hasValue(10.0)
-                                                    .hasFilteredAttributes(
-                                                        Attributes.builder()
-                                                            .put("key", "value")
-                                                            .build())))));
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasHistogramSatisfying(explicitHistogram ->
+                    explicitHistogram.hasPointsSatisfying(point ->
+                        point
+                            .hasSum(10)
+                            .hasAttributes(Attributes.empty())
+                            .hasExemplarsSatisfying(exemplar ->
+                                exemplar
+                                    .hasValue(10.0)
+                                    .hasFilteredAttributes(
+                                        Attributes.builder().put("key", "value").build())))));
   }
 }

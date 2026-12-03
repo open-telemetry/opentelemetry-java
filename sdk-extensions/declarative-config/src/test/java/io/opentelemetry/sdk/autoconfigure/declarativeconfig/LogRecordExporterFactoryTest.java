@@ -10,7 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.linecorp.armeria.testing.junit5.server.SelfSignedCertificateExtension;
-import io.opentelemetry.api.incubator.config.DeclarativeConfigException;
+import io.opentelemetry.api.config.DeclarativeConfigException;
 import io.opentelemetry.common.ComponentLoader;
 import io.opentelemetry.exporter.logging.SystemOutLogRecordExporter;
 import io.opentelemetry.exporter.logging.otlp.internal.logs.OtlpStdoutLogRecordExporter;
@@ -109,6 +109,7 @@ class LogRecordExporterFactoryTest {
                                 new NameStringValuePairModel().setName("key2").setValue("value2")))
                         .setCompression("gzip")
                         .setTimeout(15_000)
+                        .setMaxRequestSize(1234)
                         .setTls(
                             new HttpTlsModel()
                                 .setCaFile(certificatePath)
@@ -120,6 +121,15 @@ class LogRecordExporterFactoryTest {
                 .addHeader("key2", "value2")
                 .setTimeout(Duration.ofSeconds(15))
                 .setCompression("gzip")
+                .setMaxRequestBodySize(1234)
+                .setComponentLoader(context)
+                .build()),
+        Arguments.argumentSet(
+            "otlp_http max_request_size 0",
+            new LogRecordExporterModel()
+                .setOtlpHttp(new OtlpHttpExporterModel().setMaxRequestSize(0)),
+            OtlpHttpLogRecordExporter.getDefault().toBuilder()
+                .setMaxRequestBodySize(Long.MAX_VALUE)
                 .setComponentLoader(context)
                 .build()),
         Arguments.argumentSet(
@@ -138,6 +148,7 @@ class LogRecordExporterFactoryTest {
                                 new NameStringValuePairModel().setName("key2").setValue("value2")))
                         .setCompression("gzip")
                         .setTimeout(15_000)
+                        .setMaxRequestSize(1234)
                         .setTls(
                             new GrpcTlsModel()
                                 .setCaFile(certificatePath)
@@ -149,6 +160,15 @@ class LogRecordExporterFactoryTest {
                 .addHeader("key2", "value2")
                 .setTimeout(Duration.ofSeconds(15))
                 .setCompression("gzip")
+                .setMaxRequestMessageSize(1234)
+                .setComponentLoader(context)
+                .build()),
+        Arguments.argumentSet(
+            "otlp_grpc max_request_size 0",
+            new LogRecordExporterModel()
+                .setOtlpGrpc(new OtlpGrpcExporterModel().setMaxRequestSize(0)),
+            OtlpGrpcLogRecordExporter.getDefault().toBuilder()
+                .setMaxRequestMessageSize(Long.MAX_VALUE)
                 .setComponentLoader(context)
                 .build()),
         Arguments.argumentSet(
@@ -172,7 +192,17 @@ class LogRecordExporterFactoryTest {
             "unknown component provider",
             new LogRecordExporterModel()
                 .setExtensionProperty("unknown_key", Collections.singletonMap("key1", "value1")),
-            "No component provider detected for io.opentelemetry.sdk.logs.export.LogRecordExporter with name \"unknown_key\"."));
+            "No component provider detected for io.opentelemetry.sdk.logs.export.LogRecordExporter with name \"unknown_key\"."),
+        Arguments.argumentSet(
+            "otlp_http negative max_request_size",
+            new LogRecordExporterModel()
+                .setOtlpHttp(new OtlpHttpExporterModel().setMaxRequestSize(-1)),
+            "Error configuring io.opentelemetry.sdk.logs.export.LogRecordExporter with name \"otlp_http\""),
+        Arguments.argumentSet(
+            "otlp_grpc negative max_request_size",
+            new LogRecordExporterModel()
+                .setOtlpGrpc(new OtlpGrpcExporterModel().setMaxRequestSize(-1)),
+            "Error configuring io.opentelemetry.sdk.logs.export.LogRecordExporter with name \"otlp_grpc\""));
   }
 
   @Test
@@ -254,12 +284,10 @@ class LogRecordExporterFactoryTest {
         .getBuilder()
         .addLogRecordExporterCustomizer(LogRecordExporter.class, (exporter, properties) -> null);
 
-    assertThatThrownBy(
-            () ->
-                LogRecordExporterFactory.getInstance()
-                    .create(
-                        new LogRecordExporterModel().setConsole(new ConsoleExporterModel()),
-                        context))
+    assertThatThrownBy(() ->
+            LogRecordExporterFactory.getInstance()
+                .create(
+                    new LogRecordExporterModel().setConsole(new ConsoleExporterModel()), context))
         .isInstanceOf(DeclarativeConfigException.class)
         .hasMessageContaining("Customizer returned null for LogRecordExporter: console");
   }

@@ -63,7 +63,7 @@ class DeclarativeConfigurationTest {
   @BeforeEach
   void setup() throws IOException {
     String yaml =
-        "file_format: \"1.1\"\n"
+        "file_format: \"1.2\"\n"
             + "resource:\n"
             + "  attributes:\n"
             + "    - name: service.name\n"
@@ -91,22 +91,20 @@ class DeclarativeConfigurationTest {
   @Test
   @SuppressLogger(AutoConfiguredOpenTelemetrySdkBuilder.class)
   void configFile_fileNotFound() {
-    assertThatThrownBy(
-            () ->
-                AutoConfiguredOpenTelemetrySdk.builder()
-                    .setConfig(
-                        DefaultConfigProperties.createFromMap(
-                            Collections.singletonMap("otel.config.file", "foo")))
-                    .build())
+    assertThatThrownBy(() ->
+            AutoConfiguredOpenTelemetrySdk.builder()
+                .setConfig(
+                    DefaultConfigProperties.createFromMap(
+                        Collections.singletonMap("otel.config.file", "foo")))
+                .build())
         .isInstanceOf(ConfigurationException.class)
         .hasMessageContaining("Configuration file not found");
 
-    assertThatCode(
-            () ->
-                AutoConfiguredOpenTelemetrySdk.builder()
-                    .addPropertiesSupplier(() -> singletonMap("otel.config.file", ""))
-                    .addPropertiesSupplier(() -> singletonMap("otel.sdk.disabled", "true"))
-                    .build())
+    assertThatCode(() ->
+            AutoConfiguredOpenTelemetrySdk.builder()
+                .addPropertiesSupplier(() -> singletonMap("otel.config.file", ""))
+                .addPropertiesSupplier(() -> singletonMap("otel.sdk.disabled", "true"))
+                .build())
         .doesNotThrowAnyException();
   }
 
@@ -189,7 +187,7 @@ class DeclarativeConfigurationTest {
   @Test
   void configFile_Error(@TempDir Path tempDir) throws IOException {
     String yaml =
-        "file_format: \"1.1\"\n"
+        "file_format: \"1.2\"\n"
             + "resource:\n"
             + "  attributes:\n"
             + "    - name: service.name\n"

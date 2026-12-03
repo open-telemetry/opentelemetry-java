@@ -70,7 +70,7 @@ public class OtlpPipelineStressTest {
   public static final GenericContainer<?> collectorContainer =
       new GenericContainer<>(
               DockerImageName.parse(
-                  "otel/opentelemetry-collector-contrib:0.160.0@sha256:799dc6cf12c96192af37b5bdba804da8c10b3bc563b43cb90c3f3c58d9572ad6"))
+                  "otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f"))
           .withImagePullPolicy(PullPolicy.alwaysPull())
           .withNetwork(network)
           .withNetworkAliases("otel-collector")
@@ -80,17 +80,16 @@ public class OtlpPipelineStressTest {
               MountableFile.forClasspathResource("otel-collector-config-perf.yaml"),
               "/etc/otel-collector-config-perf.yaml")
           .withLogConsumer(new Slf4jLogConsumer(LoggerFactory.getLogger("otel-collector")))
-          .withLogConsumer(
-              outputFrame -> {
-                String logline = outputFrame.getUtf8String();
-                String spanExportPrefix = "TracesExporter\t{\"#spans\": ";
-                int start = logline.indexOf(spanExportPrefix);
-                int end = logline.indexOf("}");
-                if (start > 0) {
-                  String substring = logline.substring(start + spanExportPrefix.length(), end);
-                  totalSpansReceivedByCollector.addAndGet(Long.parseLong(substring));
-                }
-              })
+          .withLogConsumer(outputFrame -> {
+            String logline = outputFrame.getUtf8String();
+            String spanExportPrefix = "TracesExporter\t{\"#spans\": ";
+            int start = logline.indexOf(spanExportPrefix);
+            int end = logline.indexOf("}");
+            if (start > 0) {
+              String substring = logline.substring(start + spanExportPrefix.length(), end);
+              totalSpansReceivedByCollector.addAndGet(Long.parseLong(substring));
+            }
+          })
           .waitingFor(new LogMessageWaitStrategy().withRegEx(".*Everything is ready.*"));
 
   @Container
@@ -141,7 +140,7 @@ public class OtlpPipelineStressTest {
 
   @Test
   @Disabled("we don't want to run this with every build.")
-  void oltpExportWithFlakyCollector() throws IOException, InterruptedException {
+  void otlpExportWithFlakyCollector() throws IOException, InterruptedException {
     ToxicList toxics = collectorProxy.toxics();
     //    Latency latency = toxics.latency("jittery_latency", ToxicDirection.UPSTREAM, 500);
     //    latency.setJitter(1000);
@@ -160,16 +159,15 @@ public class OtlpPipelineStressTest {
     ExecutorService executorService = Executors.newFixedThreadPool(numberOfThreads);
     CountDownLatch latch = new CountDownLatch(1);
     for (int i = 0; i < numberOfThreads; i++) {
-      executorService.submit(
-          () -> {
-            try {
-              latch.await();
-              runOnce(null, 30_000);
-            } catch (InterruptedException e) {
-              Thread.currentThread().interrupt();
-              throw new IllegalStateException("Interrupted", e);
-            }
-          });
+      executorService.submit(() -> {
+        try {
+          latch.await();
+          runOnce(null, 30_000);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new IllegalStateException("Interrupted", e);
+        }
+      });
     }
     latch.countDown();
 
@@ -194,18 +192,16 @@ public class OtlpPipelineStressTest {
   private static void reportMetrics(List<MetricData> finishedMetricItems) {
     Map<String, List<MetricData>> metricsByName =
         finishedMetricItems.stream().collect(Collectors.groupingBy(MetricData::getName));
-    metricsByName.forEach(
-        (name, metricData) -> {
-          Stream<LongPointData> longPointStream =
-              metricData.stream().flatMap(md -> md.getLongSumData().getPoints().stream());
-          Map<Attributes, List<LongPointData>> pointsByAttributes =
-              longPointStream.collect(Collectors.groupingBy(PointData::getAttributes));
-          pointsByAttributes.forEach(
-              (attributes, longPoints) -> {
-                long total = longPoints.get(longPoints.size() - 1).getValue();
-                logger.info("{} : {} : {}", name, attributes, total);
-              });
-        });
+    metricsByName.forEach((name, metricData) -> {
+      Stream<LongPointData> longPointStream =
+          metricData.stream().flatMap(md -> md.getLongSumData().getPoints().stream());
+      Map<Attributes, List<LongPointData>> pointsByAttributes =
+          longPointStream.collect(Collectors.groupingBy(PointData::getAttributes));
+      pointsByAttributes.forEach((attributes, longPoints) -> {
+        long total = longPoints.get(longPoints.size() - 1).getValue();
+        logger.info("{} : {} : {}", name, attributes, total);
+      });
+    });
   }
 
   private void runOnce(Integer numberOfSpans, int numberOfMillisToRunFor)

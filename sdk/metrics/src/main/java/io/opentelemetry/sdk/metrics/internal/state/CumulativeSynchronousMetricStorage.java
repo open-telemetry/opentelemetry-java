@@ -8,6 +8,7 @@ package io.opentelemetry.sdk.metrics.internal.state;
 import static io.opentelemetry.sdk.common.export.MemoryMode.REUSABLE_DATA;
 import static io.opentelemetry.sdk.metrics.data.AggregationTemporality.CUMULATIVE;
 
+import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.Clock;
@@ -19,13 +20,15 @@ import io.opentelemetry.sdk.metrics.internal.aggregator.Aggregator;
 import io.opentelemetry.sdk.metrics.internal.aggregator.AggregatorHandle;
 import io.opentelemetry.sdk.metrics.internal.aggregator.EmptyMetricData;
 import io.opentelemetry.sdk.metrics.internal.descriptor.MetricDescriptor;
-import io.opentelemetry.sdk.metrics.internal.view.AttributesProcessor;
 import io.opentelemetry.sdk.resources.Resource;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 import java.util.logging.Level;
+import javax.annotation.Nullable;
 
 class CumulativeSynchronousMetricStorage<T extends PointData>
     extends DefaultSynchronousMetricStorage<T> {
@@ -38,30 +41,38 @@ class CumulativeSynchronousMetricStorage<T extends PointData>
   CumulativeSynchronousMetricStorage(
       MetricDescriptor metricDescriptor,
       Aggregator<T> aggregator,
-      AttributesProcessor attributesProcessor,
+      UnaryOperator<Attributes> attributesFilter,
       Clock clock,
       int maxCardinality,
       boolean enabled,
+      @Nullable Predicate<AttributeKey<?>> contextScopedAttributesFilter,
       MemoryMode memoryMode) {
-    super(metricDescriptor, aggregator, attributesProcessor, clock, maxCardinality, enabled);
+    super(
+        metricDescriptor,
+        aggregator,
+        attributesFilter,
+        clock,
+        maxCardinality,
+        enabled,
+        contextScopedAttributesFilter);
     this.memoryMode = memoryMode;
   }
 
   @Override
   void doRecordLong(long value, Attributes attributes, Context context) {
-    getAggregatorHandle(attributes, context).recordLong(value, attributes, context);
+    getAggregatorHandle(attributes).recordLong(value, attributes, context);
   }
 
   @Override
   void doRecordDouble(double value, Attributes attributes, Context context) {
-    getAggregatorHandle(attributes, context).recordDouble(value, attributes, context);
+    getAggregatorHandle(attributes).recordDouble(value, attributes, context);
   }
 
   @Override
   public BoundStorageHandle bind(Attributes attributes) {
     // Cumulative handles are stable for the instrument's lifetime (the map is never swapped and
     // handles are never reset/pooled), so resolve the handle once here and record straight onto it.
-    AggregatorHandle<T> handle = getAggregatorHandle(attributes, Context.current());
+    AggregatorHandle<T> handle = getAggregatorHandle(attributes);
     return new CumulativeBoundHandle(handle, attributes);
   }
 
@@ -93,9 +104,9 @@ class CumulativeSynchronousMetricStorage<T extends PointData>
     }
   }
 
-  private AggregatorHandle<T> getAggregatorHandle(Attributes attributes, Context context) {
+  private AggregatorHandle<T> getAggregatorHandle(Attributes attributes) {
     Objects.requireNonNull(attributes, "attributes");
-    attributes = attributesProcessor.process(attributes, context);
+    attributes = attributesFilter.apply(attributes);
     AggregatorHandle<T> handle = aggregatorHandles.get(attributes);
     if (handle != null) {
       return handle;
@@ -132,21 +143,20 @@ class CumulativeSynchronousMetricStorage<T extends PointData>
     }
 
     // Grab aggregated points.
-    aggregatorHandles.forEach(
-        (attributes, handle) -> {
-          if (!handle.hasRecordedValues()) {
-            return;
-          }
-          // Start time for cumulative synchronous instruments is the time the first series
-          // measurement was recorded. I.e. the time the AggregatorHandle was created.
-          T point =
-              handle.aggregateThenMaybeReset(
-                  handle.getCreationEpochNanos(), epochNanos, attributes, /* reset= */ false);
+    aggregatorHandles.forEach((attributes, handle) -> {
+      if (!handle.hasRecordedValues()) {
+        return;
+      }
+      // Start time for cumulative synchronous instruments is the time the first series
+      // measurement was recorded. I.e. the time the AggregatorHandle was created.
+      T point =
+          handle.aggregateThenMaybeReset(
+              handle.getCreationEpochNanos(), epochNanos, attributes, /* reset= */ false);
 
-          if (point != null) {
-            points.add(point);
-          }
-        });
+      if (point != null) {
+        points.add(point);
+      }
+    });
 
     if (points.isEmpty() || !enabled) {
       return EmptyMetricData.getInstance();

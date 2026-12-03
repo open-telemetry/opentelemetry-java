@@ -10,9 +10,16 @@ import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.trace.data.LinkData;
 import java.util.List;
-import java.util.function.Function;
 
 final class ComposableProbabilitySampler implements ComposableSampler {
+  private static final double MIN_RATIO = 1.0 / ImmutableSamplingIntent.MAX_THRESHOLD;
+
+  private static void validateRatio(double ratio) {
+    if (Double.isNaN(ratio) || (ratio != 0.0 && ratio < MIN_RATIO) || ratio > 1.0) {
+      throw new IllegalArgumentException("ratio must be 0.0 or in range [2^-56, 1.0]");
+    }
+  }
+
   private static long calculateThreshold(double ratio) {
     return ImmutableSamplingIntent.MAX_THRESHOLD
         - Math.round(ratio * (double) ImmutableSamplingIntent.MAX_THRESHOLD);
@@ -22,6 +29,8 @@ final class ComposableProbabilitySampler implements ComposableSampler {
   private final String description;
 
   ComposableProbabilitySampler(double ratio) {
+    validateRatio(ratio);
+
     long threshold = calculateThreshold(ratio);
     String thresholdStr;
     if (threshold == ImmutableSamplingIntent.MAX_THRESHOLD) {
@@ -35,7 +44,7 @@ final class ComposableProbabilitySampler implements ComposableSampler {
               ImmutableSamplingIntent.INVALID_THRESHOLD,
               /* adjustedCountReliable= */ false,
               Attributes.empty(),
-              Function.identity());
+              ImmutableSamplingIntent.NO_TRACE_STATE_UPDATE);
     } else {
       StringBuilder sb = new StringBuilder();
       OtelTraceState.serializeTh(threshold, sb);
@@ -46,10 +55,10 @@ final class ComposableProbabilitySampler implements ComposableSampler {
               threshold,
               /* adjustedCountReliable= */ true,
               Attributes.empty(),
-              Function.identity());
+              ImmutableSamplingIntent.NO_TRACE_STATE_UPDATE);
     }
     this.description =
-        "ComposableTraceIdRatioBasedSampler{threshold=" + thresholdStr + ", ratio=" + ratio + "}";
+        "ComposableProbabilitySampler{threshold=" + thresholdStr + ", ratio=" + ratio + "}";
   }
 
   @Override

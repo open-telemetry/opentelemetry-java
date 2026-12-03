@@ -33,24 +33,23 @@ class NoSharedInternalCodeTest {
 
   private static final Set<String> exemptions =
       Set.of(
-          "opentelemetry-api-incubator",
           "opentelemetry-exporter-common",
-          "opentelemetry-exporter-logging",
           "opentelemetry-exporter-logging-otlp",
           "opentelemetry-exporter-prometheus",
           "opentelemetry-extension-trace-propagators",
           "opentelemetry-opencensus-shim",
-          "opentelemetry-sdk-common",
+          "opentelemetry-sdk",
           "opentelemetry-sdk-logs",
           "opentelemetry-sdk-metrics",
-          "opentelemetry-sdk-profiles",
           "opentelemetry-sdk-testing",
           "opentelemetry-sdk-trace",
           "opentelemetry-sdk-extension-autoconfigure",
-          "opentelemetry-sdk-extension-autoconfigure-spi",
           "opentelemetry-sdk-extension-declarative-config",
+          "opentelemetry-sdk-extension-declarative-config-jackson2",
+          "opentelemetry-sdk-extension-declarative-config-snakeyaml-engine2",
           "opentelemetry-sdk-extension-incubator",
           "opentelemetry-sdk-extension-jaeger-remote-sampler",
+          "opentelemetry-sdk-processcontext",
           "opentelemetry-exporter-otlp",
           "opentelemetry-exporter-otlp-common",
           "opentelemetry-exporter-otlp-profiles",
@@ -113,10 +112,9 @@ class NoSharedInternalCodeTest {
   private static Stream<Arguments> artifactsAndJars() throws IOException {
     List<String> lines = Files.readAllLines(Path.of(System.getenv("ARTIFACTS_AND_JARS")));
     return lines.stream()
-        .map(
-            line -> {
-              String[] parts = line.split(":", 2);
-              return Arguments.argumentSet(parts[0], parts[0], parts[1]);
-            });
+        .map(line -> {
+          String[] parts = line.split(":", 2);
+          return Arguments.argumentSet(parts[0], parts[0], parts[1]);
+        });
   }
 }

@@ -1,10 +1,10 @@
 pluginManagement {
   plugins {
     id("com.gradleup.shadow") version "9.6.1"
-    id("com.gradle.develocity") version "4.5.0"
+    id("com.gradle.develocity") version "4.6.1"
     id("de.undercouch.download") version "5.7.0"
     id("io.github.gradle-nexus.publish-plugin") version "2.0.0"
-    id("org.graalvm.buildtools.native") version "1.1.12"
+    id("org.graalvm.buildtools.native") version "1.1.20"
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
   }
 }
@@ -62,6 +62,7 @@ include(":sdk:all")
 include(":sdk:common")
 include(":sdk:logs")
 include(":sdk:metrics")
+include(":sdk:processcontext")
 include(":sdk:profiles")
 include(":sdk:testing")
 include(":sdk:trace")
@@ -69,6 +70,8 @@ include(":sdk:trace-shaded-deps")
 include(":sdk-extensions:autoconfigure")
 include(":sdk-extensions:autoconfigure-spi")
 include(":sdk-extensions:declarative-config")
+include(":sdk-extensions:declarative-config-jackson2")
+include(":sdk-extensions:declarative-config-snakeyaml-engine2")
 include(":sdk-extensions:incubator")
 include(":sdk-extensions:jaeger-remote-sampler")
 include(":testing-internal")

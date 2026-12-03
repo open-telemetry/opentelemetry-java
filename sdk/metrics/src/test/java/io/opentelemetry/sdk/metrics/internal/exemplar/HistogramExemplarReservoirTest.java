@@ -9,6 +9,10 @@ import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.asser
 
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanContext;
+import io.opentelemetry.api.trace.TraceFlags;
+import io.opentelemetry.api.trace.TraceState;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.testing.time.TestClock;
 import java.time.Duration;
@@ -17,6 +21,9 @@ import java.util.Collections;
 import org.junit.jupiter.api.Test;
 
 class HistogramExemplarReservoirTest {
+  private static final String TRACE_ID = "ff000000000000000000000000000041";
+  private static final String SPAN_ID = "ff00000000000041";
+
   @Test
   void noMeasurement_returnsEmpty() {
     TestClock clock = TestClock.create();
@@ -33,35 +40,52 @@ class HistogramExemplarReservoirTest {
     reservoir.offerDoubleMeasurement(1.1, Attributes.empty(), Context.root());
     assertThat(reservoir.collectAndResetDoubles(Attributes.empty()))
         .hasSize(1)
-        .satisfiesExactly(
-            exemplar -> {
-              assertThat(exemplar.getEpochNanos()).isEqualTo(clock.now());
-              assertThat(exemplar.getValue()).isEqualTo(1.1);
-              assertThat(exemplar.getFilteredAttributes()).isEmpty();
-            });
+        .satisfiesExactly(exemplar -> {
+          assertThat(exemplar.getEpochNanos()).isEqualTo(clock.now());
+          assertThat(exemplar.getValue()).isEqualTo(1.1);
+          assertThat(exemplar.getFilteredAttributes()).isEmpty();
+        });
     // Measurement count is reset, we should sample a new measurement (and only one)
     clock.advance(Duration.ofSeconds(1));
     reservoir.offerDoubleMeasurement(2, Attributes.empty(), Context.root());
     assertThat(reservoir.collectAndResetDoubles(Attributes.empty()))
         .hasSize(1)
-        .satisfiesExactly(
-            exemplar -> {
-              assertThat(exemplar.getEpochNanos()).isEqualTo(clock.now());
-              assertThat(exemplar.getValue()).isEqualTo(2);
-              assertThat(exemplar.getFilteredAttributes()).isEmpty();
-            });
+        .satisfiesExactly(exemplar -> {
+          assertThat(exemplar.getEpochNanos()).isEqualTo(clock.now());
+          assertThat(exemplar.getValue()).isEqualTo(2);
+          assertThat(exemplar.getFilteredAttributes()).isEmpty();
+        });
     // only latest measurement is kept per-bucket
     clock.advance(Duration.ofSeconds(1));
     reservoir.offerDoubleMeasurement(3, Attributes.empty(), Context.root());
     reservoir.offerDoubleMeasurement(4, Attributes.empty(), Context.root());
     assertThat(reservoir.collectAndResetDoubles(Attributes.empty()))
         .hasSize(1)
-        .satisfiesExactly(
-            exemplar -> {
-              assertThat(exemplar.getEpochNanos()).isEqualTo(clock.now());
-              assertThat(exemplar.getValue()).isEqualTo(4);
-              assertThat(exemplar.getFilteredAttributes()).isEmpty();
-            });
+        .satisfiesExactly(exemplar -> {
+          assertThat(exemplar.getEpochNanos()).isEqualTo(clock.now());
+          assertThat(exemplar.getValue()).isEqualTo(4);
+          assertThat(exemplar.getFilteredAttributes()).isEmpty();
+        });
+  }
+
+  @Test
+  void oneBucket_overwriteWithoutSpan_clearsSpanContext() {
+    TestClock clock = TestClock.create();
+    HistogramExemplarReservoir reservoir =
+        new HistogramExemplarReservoir(clock, Collections.emptyList());
+    Context context =
+        Context.root()
+            .with(
+                Span.wrap(
+                    SpanContext.createFromRemoteParent(
+                        TRACE_ID, SPAN_ID, TraceFlags.getSampled(), TraceState.getDefault())));
+    reservoir.offerDoubleMeasurement(1, Attributes.empty(), context);
+    reservoir.offerDoubleMeasurement(2, Attributes.empty(), Context.root());
+    assertThat(reservoir.collectAndResetDoubles(Attributes.empty()))
+        .satisfiesExactly(exemplar -> {
+          assertThat(exemplar.getValue()).isEqualTo(2);
+          assertThat(exemplar.getSpanContext()).isEqualTo(SpanContext.getInvalid());
+        });
   }
 
   @Test
@@ -103,22 +127,20 @@ class HistogramExemplarReservoirTest {
     reservoir.offerLongMeasurement(1L, Attributes.empty(), Context.root());
     assertThat(reservoir.collectAndResetDoubles(Attributes.empty()))
         .hasSize(1)
-        .satisfiesExactly(
-            exemplar -> {
-              assertThat(exemplar.getEpochNanos()).isEqualTo(clock.now());
-              assertThat(exemplar.getValue()).isEqualTo(1);
-              assertThat(exemplar.getFilteredAttributes()).isEmpty();
-            });
+        .satisfiesExactly(exemplar -> {
+          assertThat(exemplar.getEpochNanos()).isEqualTo(clock.now());
+          assertThat(exemplar.getValue()).isEqualTo(1);
+          assertThat(exemplar.getFilteredAttributes()).isEmpty();
+        });
     // Measurement count is reset, we should sample a new measurement (and only one)
     clock.advance(Duration.ofSeconds(1));
     reservoir.offerLongMeasurement(2, Attributes.empty(), Context.root());
     assertThat(reservoir.collectAndResetDoubles(Attributes.empty()))
         .hasSize(1)
-        .satisfiesExactly(
-            exemplar -> {
-              assertThat(exemplar.getEpochNanos()).isEqualTo(clock.now());
-              assertThat(exemplar.getValue()).isEqualTo(2);
-              assertThat(exemplar.getFilteredAttributes()).isEmpty();
-            });
+        .satisfiesExactly(exemplar -> {
+          assertThat(exemplar.getEpochNanos()).isEqualTo(clock.now());
+          assertThat(exemplar.getValue()).isEqualTo(2);
+          assertThat(exemplar.getFilteredAttributes()).isEmpty();
+        });
   }
 }

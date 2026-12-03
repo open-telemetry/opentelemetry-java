@@ -120,14 +120,16 @@ public final class AttributesMap implements Attributes {
     if (value == null) {
       return null;
     }
-    totalAddedValues++;
     String name = key.getKey();
     int slot = findSlot(name);
     int stored = hashTable[slot];
-    if (stored == EMPTY && size >= capacity) {
-      // Drop new entry per spec. totalAddedValues++ above captures the drop for
-      // getTotalAddedValues() / downstream drop-count metrics.
-      return null;
+    if (stored == EMPTY) {
+      totalAddedValues++;
+      if (size >= capacity) {
+        // Drop new entry per spec. totalAddedValues++ above captures the drop for
+        // getTotalAddedValues() / downstream drop-count metrics.
+        return null;
+      }
     }
     Object limitedValue = AttributeUtil.applyAttributeLengthLimit(value, lengthLimit);
     int idx;
@@ -176,6 +178,17 @@ public final class AttributesMap implements Attributes {
       return null;
     }
     return (T) entryValues[idx];
+  }
+
+  /**
+   * Returns whether an attribute with the given key name exists in this map, regardless of type.
+   *
+   * <p>Runs with expected/amortized O(1) complexity using the internal open-addressing table.
+   *
+   * @param key the attribute key name to look up. Must not be null.
+   */
+  public boolean containsKey(String key) {
+    return hashTable[findSlot(key)] != EMPTY;
   }
 
   @Override

@@ -12,6 +12,7 @@ import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.InternalTelemetryVersion;
 import io.opentelemetry.sdk.common.internal.ComponentId;
+import io.opentelemetry.sdk.common.internal.ThrowableUtil;
 import io.opentelemetry.sdk.trace.ReadWriteSpan;
 import io.opentelemetry.sdk.trace.ReadableSpan;
 import io.opentelemetry.sdk.trace.SpanProcessor;
@@ -36,8 +37,6 @@ import java.util.logging.Logger;
  * {@link SimpleSpanProcessor} is generally meant to for logging exporters only.
  */
 public final class SimpleSpanProcessor implements SpanProcessor {
-
-  private static final ComponentId COMPONENT_ID = ComponentId.generateLazy("simple_span_processor");
 
   private static final Logger logger = Logger.getLogger(SimpleSpanProcessor.class.getName());
 
@@ -83,7 +82,9 @@ public final class SimpleSpanProcessor implements SpanProcessor {
     this.exportUnsampledSpans = exportUnsampledSpans;
     spanProcessorInstrumentation =
         SpanProcessorInstrumentation.get(
-            InternalTelemetryVersion.LATEST, COMPONENT_ID, meterProvider);
+            InternalTelemetryVersion.LATEST,
+            ComponentId.generateLazy("simple_span_processor"),
+            meterProvider);
   }
 
   @Override
@@ -116,15 +117,15 @@ public final class SimpleSpanProcessor implements SpanProcessor {
         }
 
         pendingExports.add(result);
-        result.whenComplete(
-            () -> {
-              pendingExports.remove(result);
-              if (!result.isSuccess()) {
-                logger.log(Level.FINE, "Exporter failed");
-              }
-            });
-      } catch (RuntimeException e) {
-        logger.log(Level.WARNING, "Exporter threw an Exception", e);
+        result.whenComplete(() -> {
+          pendingExports.remove(result);
+          if (!result.isSuccess()) {
+            logger.log(Level.FINE, "Exporter failed");
+          }
+        });
+      } catch (Throwable t) {
+        ThrowableUtil.propagateIfFatal(t);
+        logger.log(Level.WARNING, "Exporter threw an Exception", t);
       }
     }
   }
@@ -142,18 +143,16 @@ public final class SimpleSpanProcessor implements SpanProcessor {
     CompletableResultCode result = new CompletableResultCode();
 
     CompletableResultCode flushResult = forceFlush();
-    flushResult.whenComplete(
-        () -> {
-          CompletableResultCode shutdownResult = spanExporter.shutdown();
-          shutdownResult.whenComplete(
-              () -> {
-                if (!flushResult.isSuccess() || !shutdownResult.isSuccess()) {
-                  result.fail();
-                } else {
-                  result.succeed();
-                }
-              });
-        });
+    flushResult.whenComplete(() -> {
+      CompletableResultCode shutdownResult = spanExporter.shutdown();
+      shutdownResult.whenComplete(() -> {
+        if (!flushResult.isSuccess() || !shutdownResult.isSuccess()) {
+          result.fail();
+        } else {
+          result.succeed();
+        }
+      });
+    });
 
     return result;
   }
