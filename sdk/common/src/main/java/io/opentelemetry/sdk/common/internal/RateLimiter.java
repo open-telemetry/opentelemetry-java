@@ -38,6 +38,29 @@ public class RateLimiter {
     this.currentBalance = new AtomicLong(clock.nanoTime() - this.maxBalance);
   }
 
+  private RateLimiter(
+      double creditsPerSecond, double maxBalance, Clock clock, long now, double availableCredits) {
+    this.clock = clock;
+    this.creditsPerNanosecond = creditsPerSecond / 1.0e9;
+    this.maxBalance = (long) (maxBalance / creditsPerNanosecond);
+    long initialBalance =
+        creditsPerNanosecond == 0
+            ? 0
+            : (long) (Math.min(maxBalance, availableCredits) / creditsPerNanosecond);
+    this.currentBalance = new AtomicLong(now - initialBalance);
+  }
+
+  /**
+   * Returns a limiter with the new rate and the current available credits, capped by the new
+   * capacity. Callers replacing a limiter must prevent spending on it during the replacement.
+   */
+  public RateLimiter withRate(double creditsPerSecond, double maxCredits) {
+    long now = clock.nanoTime();
+    long availableNanos = Math.max(0, Math.min(maxBalance, now - currentBalance.get()));
+    return new RateLimiter(
+        creditsPerSecond, maxCredits, clock, now, availableNanos * creditsPerNanosecond);
+  }
+
   /**
    * Check to see if the provided cost can be spent within the current limits. Will deduct the cost
    * from the current balance if it can be spent.

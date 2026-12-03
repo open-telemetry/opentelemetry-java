@@ -32,10 +32,11 @@ class RateLimitingSampler implements Sampler {
   static final AttributeKey<String> SAMPLER_TYPE = stringKey("sampler.type");
   static final AttributeKey<Double> SAMPLER_PARAM = doubleKey("sampler.param");
 
-  private final RateLimiter rateLimiter;
-  private final SamplingResult onSamplingResult;
-  private final SamplingResult offSamplingResult;
-  private final String description;
+  private final Object lock = new Object();
+  private RateLimiter rateLimiter;
+  private SamplingResult onSamplingResult;
+  private SamplingResult offSamplingResult;
+  private volatile String description;
 
   /**
    * Creates rate limiting sampler.
@@ -43,8 +44,22 @@ class RateLimitingSampler implements Sampler {
    * @param maxTracesPerSecond the maximum number of sampled traces per second.
    */
   RateLimitingSampler(int maxTracesPerSecond) {
-    double maxBalance = maxTracesPerSecond < 1.0 ? 1.0 : maxTracesPerSecond;
-    this.rateLimiter = new RateLimiter(maxTracesPerSecond, maxBalance, Clock.getDefault());
+    this(maxTracesPerSecond, Clock.getDefault());
+  }
+
+  RateLimitingSampler(int maxTracesPerSecond, Clock clock) {
+    rateLimiter = new RateLimiter(maxTracesPerSecond, Math.max(1, maxTracesPerSecond), clock);
+    updateSamplingResults(maxTracesPerSecond);
+  }
+
+  void updateRate(int maxTracesPerSecond) {
+    synchronized (lock) {
+      rateLimiter = rateLimiter.withRate(maxTracesPerSecond, Math.max(1, maxTracesPerSecond));
+      updateSamplingResults(maxTracesPerSecond);
+    }
+  }
+
+  private void updateSamplingResults(int maxTracesPerSecond) {
     Attributes attributes =
         Attributes.of(SAMPLER_TYPE, TYPE, SAMPLER_PARAM, (double) maxTracesPerSecond);
     this.onSamplingResult = SamplingResult.create(SamplingDecision.RECORD_AND_SAMPLE, attributes);
@@ -60,7 +75,9 @@ class RateLimitingSampler implements Sampler {
       SpanKind spanKind,
       Attributes attributes,
       List<LinkData> parentLinks) {
-    return this.rateLimiter.trySpend(1.0) ? onSamplingResult : offSamplingResult;
+    synchronized (lock) {
+      return rateLimiter.trySpend(1.0) ? onSamplingResult : offSamplingResult;
+    }
   }
 
   @Override
