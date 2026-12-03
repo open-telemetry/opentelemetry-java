@@ -7,12 +7,10 @@ package io.opentelemetry.sdk.autoconfigure.declarativeconfig;
 
 import io.opentelemetry.api.config.DeclarativeConfigException;
 import io.opentelemetry.api.config.DeclarativeConfigProperties;
-import io.opentelemetry.api.incubator.config.ConfigProvider;
 import io.opentelemetry.api.metrics.MeterProvider;
 import io.opentelemetry.common.ComponentLoader;
 import io.opentelemetry.sdk.autoconfigure.spi.declarativeconfig.ComponentProvider;
 import io.opentelemetry.sdk.autoconfigure.spi.internal.AutoConfigureListener;
-import io.opentelemetry.sdk.autoconfigure.spi.internal.ExtendedDeclarativeConfigProperties;
 import io.opentelemetry.sdk.common.InternalTelemetryVersion;
 import java.io.Closeable;
 import java.util.ArrayList;
@@ -36,12 +34,26 @@ import javax.annotation.Nullable;
  */
 class DeclarativeConfigContext implements ComponentLoader {
 
+  static final boolean INCUBATOR_AVAILABLE;
+
+  static {
+    boolean incubatorAvailable = false;
+    try {
+      Class.forName("io.opentelemetry.api.incubator.ExtendedOpenTelemetry");
+      incubatorAvailable = true;
+    } catch (ClassNotFoundException e) {
+      // Not available
+    }
+    INCUBATOR_AVAILABLE = incubatorAvailable;
+  }
+
   private final ComponentLoader componentLoader;
   private final Set<AutoConfigureListener> listeners =
       Collections.newSetFromMap(new IdentityHashMap<>());
   private final List<Closeable> closeables = new ArrayList<>();
   @Nullable private volatile MeterProvider meterProvider;
-  @Nullable private ConfigProvider configProvider;
+  // Typed as Object to avoid referencing ConfigProvider when api:incubator is absent.
+  @Nullable private Object configProvider;
   @Nullable private List<ComponentProvider> componentProviders = null;
 
   @Nullable
@@ -77,7 +89,7 @@ class DeclarativeConfigContext implements ComponentLoader {
     this.meterProvider = meterProvider;
   }
 
-  public void setConfigProvider(ConfigProvider configProvider) {
+  void setConfigProvider(Object configProvider) {
     this.configProvider = configProvider;
   }
 
@@ -118,11 +130,10 @@ class DeclarativeConfigContext implements ComponentLoader {
 
   @Nullable
   private InternalTelemetryVersion getInternalTelemetryVersion() {
-    if (configProvider == null) {
+    if (!INCUBATOR_AVAILABLE || configProvider == null) {
       return null;
     }
-    String internalTelemetryVersion =
-        configProvider.getInstrumentationConfig("otel_sdk").getString("internal_telemetry_version");
+    String internalTelemetryVersion = IncubatingUtil.getInternalTelemetryVersion(configProvider);
     if (internalTelemetryVersion == null) {
       return null;
     }
@@ -148,10 +159,10 @@ class DeclarativeConfigContext implements ComponentLoader {
   @SuppressWarnings({"unchecked", "deprecation"})
   <T> T loadComponent(Class<T> type, ConfigKeyValue configKeyValue) {
     String name = configKeyValue.getKey();
-    ExtendedDeclarativeConfigProperties config =
-        new ExtendedDeclarativeConfigPropertiesImpl(
-            configKeyValue.getValue(),
-            configProvider == null ? ConfigProvider.noop() : configProvider);
+    DeclarativeConfigProperties config =
+        INCUBATOR_AVAILABLE
+            ? IncubatingUtil.extendConfigProperties(configKeyValue.getValue(), configProvider)
+            : configKeyValue.getValue();
 
     List<ComponentProvider> providers = this.componentProviders;
     List<io.opentelemetry.sdk.autoconfigure.spi.internal.ComponentProvider> legacyProviders =
@@ -205,7 +216,13 @@ class DeclarativeConfigContext implements ComponentLoader {
         io.opentelemetry.sdk.autoconfigure.spi.internal.ComponentProvider provider =
             matchedLegacyProviders.get(0);
         providerClassName = provider.getClass().getName();
-        component = provider.create(new LegacyYamlDeclarativeConfigProperties(config));
+        if (!INCUBATOR_AVAILABLE) {
+          throw new IllegalStateException(
+              "Legacy ComponentProvider "
+                  + providerClassName
+                  + " requires opentelemetry-api-incubator on the classpath");
+        }
+        component = IncubatingUtil.createLegacyComponent(provider, config);
       }
       if (component instanceof Closeable) {
         closeables.add((Closeable) component);
@@ -246,111 +263,5 @@ class DeclarativeConfigContext implements ComponentLoader {
 
   Set<AutoConfigureListener> getListeners() {
     return Collections.unmodifiableSet(listeners);
-  }
-
-  private static class ExtendedDeclarativeConfigPropertiesImpl
-      implements ExtendedDeclarativeConfigProperties {
-
-    private final DeclarativeConfigProperties delegate;
-    private final ConfigProvider configProvider;
-
-    ExtendedDeclarativeConfigPropertiesImpl(
-        DeclarativeConfigProperties delegate, ConfigProvider configProvider) {
-      this.delegate = delegate;
-      this.configProvider = configProvider;
-    }
-
-    @Override
-    public ConfigProvider getConfigProvider() {
-      return configProvider;
-    }
-
-    @Nullable
-    @Override
-    public String getString(String name) {
-      return delegate.getString(name);
-    }
-
-    @Nullable
-    @Override
-    public Boolean getBoolean(String name) {
-      return delegate.getBoolean(name);
-    }
-
-    @Nullable
-    @Override
-    public Integer getInt(String name) {
-      return delegate.getInt(name);
-    }
-
-    @Nullable
-    @Override
-    public Long getLong(String name) {
-      return delegate.getLong(name);
-    }
-
-    @Nullable
-    @Override
-    public Double getDouble(String name) {
-      return delegate.getDouble(name);
-    }
-
-    @Override
-    public boolean isString(String name) {
-      return delegate.isString(name);
-    }
-
-    @Override
-    public boolean isBoolean(String name) {
-      return delegate.isBoolean(name);
-    }
-
-    @Override
-    public boolean isInt(String name) {
-      return delegate.isInt(name);
-    }
-
-    @Override
-    public boolean isLong(String name) {
-      return delegate.isLong(name);
-    }
-
-    @Override
-    public boolean isDouble(String name) {
-      return delegate.isDouble(name);
-    }
-
-    @Nullable
-    @Override
-    public <T> List<T> getScalarList(String name, Class<T> scalarType) {
-      return delegate.getScalarList(name, scalarType);
-    }
-
-    @Nullable
-    @Override
-    public DeclarativeConfigProperties getStructured(String name) {
-      return delegate.getStructured(name);
-    }
-
-    @Nullable
-    @Override
-    public List<DeclarativeConfigProperties> getStructuredList(String name) {
-      return delegate.getStructuredList(name);
-    }
-
-    @Override
-    public Set<String> getPropertyKeys() {
-      return delegate.getPropertyKeys();
-    }
-
-    @Override
-    public ComponentLoader getComponentLoader() {
-      return delegate.getComponentLoader();
-    }
-
-    @Override
-    public String toString() {
-      return "ExtendedDeclarativeConfigPropertiesImpl{" + delegate + '}';
-    }
   }
 }

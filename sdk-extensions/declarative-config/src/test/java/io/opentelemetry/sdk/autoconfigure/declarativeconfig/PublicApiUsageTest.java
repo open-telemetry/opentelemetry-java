@@ -6,6 +6,7 @@
 package io.opentelemetry.sdk.autoconfigure.declarativeconfig;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.trace.Tracer;
@@ -19,9 +20,9 @@ import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 
 /**
- * Validates that an external consumer can parse, inspect, customize, and create an {@link
- * OpenTelemetrySdk} strictly using the public declarative configuration API surface without
- * importing or relying on any incubator or internal packages.
+ * Validates that an external consumer can parse, inspect, customize, and create a plain {@link
+ * OpenTelemetrySdk} strictly using the public declarative configuration API surface when {@code
+ * opentelemetry-api-incubator} is absent from the classpath.
  */
 class PublicApiUsageTest {
 
@@ -31,6 +32,12 @@ class PublicApiUsageTest {
           + "  attributes:\n"
           + "    - name: service.name\n"
           + "      value: test-service\n";
+
+  @Test
+  void incubatorIsAbsentFromDefaultClasspath() {
+    assertThatThrownBy(() -> Class.forName("io.opentelemetry.api.incubator.ExtendedOpenTelemetry"))
+        .isInstanceOf(ClassNotFoundException.class);
+  }
 
   @Test
   void parseAndCreate_endToEndPublicApiWorkflow() {
@@ -56,6 +63,7 @@ class PublicApiUsageTest {
 
     OpenTelemetrySdk sdk = result.getSdk();
     assertThat(sdk).isNotNull();
+    assertThat(sdk.getClass()).isEqualTo(OpenTelemetrySdk.class);
     try {
       Tracer tracer = sdk.getTracer("test-tracer");
       assertThat(tracer).isNotNull();
@@ -65,15 +73,23 @@ class PublicApiUsageTest {
   }
 
   @Test
-  void parseAndCreate_convenienceMethod() {
+  void parseAndCreate_withOtlpExporterWithoutIncubator() {
+    String configWithOtlp =
+        MINIMAL_CONFIG
+            + "tracer_provider:\n"
+            + "  processors:\n"
+            + "    - batch:\n"
+            + "        exporter:\n"
+            + "          otlp_http: {}\n";
     InputStream inputStream =
-        new ByteArrayInputStream(MINIMAL_CONFIG.getBytes(StandardCharsets.UTF_8));
+        new ByteArrayInputStream(configWithOtlp.getBytes(StandardCharsets.UTF_8));
 
     DeclarativeConfigResult result = DeclarativeConfiguration.parseAndCreate(inputStream);
     assertThat(result).isNotNull();
 
     OpenTelemetrySdk sdk = result.getSdk();
     assertThat(sdk).isNotNull();
+    assertThat(sdk.getClass()).isEqualTo(OpenTelemetrySdk.class);
     try {
       assertThat(result.getResource().getAttribute(AttributeKey.stringKey("service.name")))
           .isEqualTo("test-service");

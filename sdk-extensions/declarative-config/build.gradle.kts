@@ -13,7 +13,12 @@ plugins {
 description = "OpenTelemetry SDK Declarative Config"
 otelJava.moduleName.set("io.opentelemetry.sdk.autoconfigure.declarativeconfig")
 otelJava.requireSuppressWarningsExplanation.set(false)
-otelJava.osgiOptionalPackages.set(listOf("io.opentelemetry.sdk.autoconfigure.spi"))
+otelJava.osgiOptionalPackages.set(
+  listOf(
+    "io.opentelemetry.api.incubator",
+    "io.opentelemetry.sdk.autoconfigure.spi",
+  )
+)
 otelJava.osgiServiceLoaderProvides.set(listOf(
   "io.opentelemetry.sdk.autoconfigure.spi.declarativeconfig.ComponentProvider",
 ))
@@ -26,7 +31,7 @@ otelJava.osgiServiceLoaderRequires.set(listOf(
 
 dependencies {
   api(project(":sdk:all"))
-  implementation(project(":api:incubator"))
+  compileOnly(project(":api:incubator"))
   compileOnly(project(":sdk-extensions:autoconfigure-spi"))
   runtimeOnly(project(":sdk-extensions:declarative-config-jackson2"))
   runtimeOnly(project(":sdk-extensions:declarative-config-snakeyaml-engine2"))
@@ -45,14 +50,34 @@ dependencies {
   testImplementation(project(":exporters:prometheus"))
   testImplementation(project(":sdk-extensions:jaeger-remote-sampler"))
   testImplementation(project(":extensions:trace-propagators"))
-  testImplementation("io.opentelemetry.contrib:opentelemetry-aws-xray-propagator")
-  testImplementation("io.opentelemetry.instrumentation:opentelemetry-resources")
   testImplementation("com.linecorp.armeria:armeria-junit5")
   testRuntimeOnly(project(":sdk-extensions:declarative-config-jackson2"))
   testRuntimeOnly(project(":sdk-extensions:declarative-config-snakeyaml-engine2"))
 //
   testImplementation("com.google.guava:guava-testlib")
   testImplementation("nl.jqno.equalsverifier:equalsverifier")
+}
+
+testing {
+  suites {
+    register<JvmTestSuite>("testIncubating") {
+      dependencies {
+        implementation(project(":api:incubator"))
+        implementation(project(":sdk:testing"))
+        implementation(project(":sdk-extensions:autoconfigure-spi"))
+        implementation(project(":exporters:otlp:all"))
+        implementation(project(":extensions:trace-propagators"))
+        implementation("io.opentelemetry.contrib:opentelemetry-aws-xray-propagator") {
+          // Use local project modules instead of stale transitive io.opentelemetry:* artifacts.
+          exclude(group = "io.opentelemetry")
+        }
+        implementation("io.opentelemetry.instrumentation:opentelemetry-resources") {
+          // Use local project modules instead of stale transitive io.opentelemetry:* artifacts.
+          exclude(group = "io.opentelemetry")
+        }
+      }
+    }
+  }
 }
 
 // The following tasks download the JSON Schema files from open-telemetry/opentelemetry-configuration
@@ -212,6 +237,7 @@ tasks.getByName("sourcesJar").dependsOn(buildGraalVmReflectionJson, copyResource
 tasks.getByName("jar").dependsOn(buildGraalVmReflectionJson)
 tasks.getByName("javadoc").dependsOn(buildGraalVmReflectionJson)
 tasks.getByName("compileTestJava").dependsOn(buildGraalVmReflectionJson)
+tasks.getByName("compileTestIncubatingJava").dependsOn(buildGraalVmReflectionJson)
 
 // When syncPojoModelsToSrc runs it writes to src/main/java. Both spotlessJava and spotlessMisc
 // declare the module directory as an input region, so Gradle requires ordering to be explicit.
@@ -227,6 +253,9 @@ tasks.named<Checkstyle>("checkstyleMain") {
 }
 
 tasks {
+  check {
+    dependsOn(testing.suites)
+  }
   withType<Test>().configureEach {
     dependsOn(unzipConfigurationSchema)
     environment(
