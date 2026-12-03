@@ -5,6 +5,7 @@
 
 package io.opentelemetry.exporter.internal;
 
+import static io.opentelemetry.api.internal.Utils.checkArgument;
 import static java.util.Objects.requireNonNull;
 import static java.util.stream.Collectors.joining;
 
@@ -27,6 +28,7 @@ import java.security.cert.CertificateFactory;
 import java.security.spec.InvalidKeySpecException;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import javax.annotation.Nullable;
@@ -56,15 +58,19 @@ public final class TlsUtil {
 
   // SSLParameters#setNamedGroups(String[]) was added in JDK 20. Null on older JDKs.
   @Nullable private static final Method SET_NAMED_GROUPS_METHOD;
+  @Nullable private static final Method GET_NAMED_GROUPS_METHOD;
 
   static {
-    Method m = null;
+    Method setter = null;
+    Method getter = null;
     try {
-      m = SSLParameters.class.getMethod("setNamedGroups", String[].class);
+      setter = SSLParameters.class.getMethod("setNamedGroups", String[].class);
+      getter = SSLParameters.class.getMethod("getNamedGroups");
     } catch (NoSuchMethodException e) {
       // JDK < 20
     }
-    SET_NAMED_GROUPS_METHOD = m;
+    SET_NAMED_GROUPS_METHOD = setter;
+    GET_NAMED_GROUPS_METHOD = getter;
   }
 
   static {
@@ -93,7 +99,7 @@ public final class TlsUtil {
 
   /**
    * Throws {@link UnsupportedOperationException} if the current JVM does not support configuring
-   * TLS named groups (i.e. JDK &lt; 20).
+   * TLS named groups (requires JDK 20+).
    */
   public static void requireNamedGroupsSupported() {
     if (SET_NAMED_GROUPS_METHOD == null) {
@@ -102,11 +108,9 @@ public final class TlsUtil {
     }
   }
 
-  /**
-   * Invokes {@code SSLParameters#setNamedGroups(String[])} reflectively. Requires JDK 20+; callers
-   * must have already verified this via {@link #requireNamedGroupsSupported()}.
-   */
+  /** Invokes {@code SSLParameters#setNamedGroups(String[])} reflectively. Requires JDK 20+. */
   public static void applyNamedGroups(SSLParameters params, List<String> namedGroups) {
+    checkArgument(!namedGroups.isEmpty(), "enabledTlsNamedGroups must not be empty");
     requireNamedGroupsSupported();
     Method setNamedGroups = SET_NAMED_GROUPS_METHOD;
     if (setNamedGroups == null) {
@@ -120,13 +124,34 @@ public final class TlsUtil {
     }
   }
 
+  /** Throws if the TLS implementation did not retain the configured named groups. */
+  public static void verifyNamedGroups(SSLParameters params, List<String> namedGroups) {
+    Method getNamedGroups = GET_NAMED_GROUPS_METHOD;
+    if (getNamedGroups == null) {
+      throw new UnsupportedOperationException("Reading TLS named groups requires JDK 20+");
+    }
+    String[] actual;
+    try {
+      actual = (String[]) getNamedGroups.invoke(params);
+    } catch (IllegalAccessException | InvocationTargetException e) {
+      throw new IllegalStateException("Failed to invoke SSLParameters#getNamedGroups", e);
+    }
+    if (!Arrays.equals(namedGroups.toArray(new String[0]), actual)) {
+      throw new IllegalStateException(
+          "TLS implementation did not retain configured named groups: expected "
+              + namedGroups
+              + " but was "
+              + Arrays.toString(actual));
+    }
+  }
+
   /**
    * Returns an {@link SSLSocketFactory} that wraps {@code delegate} and configures the given TLS
    * named groups on every {@link SSLSocket} it produces. Requires JDK 20+.
    */
   public static SSLSocketFactory namedGroupsSslSocketFactory(
       SSLSocketFactory delegate, List<String> namedGroups) {
-    requireNamedGroupsSupported();
+    applyNamedGroups(new SSLParameters(), namedGroups);
     return new NamedGroupsSslSocketFactory(delegate, namedGroups.toArray(new String[0]));
   }
 
@@ -152,21 +177,25 @@ public final class TlsUtil {
     }
 
     private Socket configure(Socket socket) {
-      if (socket instanceof SSLSocket) {
+      try {
+        if (!(socket instanceof SSLSocket)) {
+          throw new IllegalStateException("Cannot configure TLS named groups on a non-SSL socket");
+        }
         SSLSocket sslSocket = (SSLSocket) socket;
         SSLParameters params = sslSocket.getSSLParameters();
-        Method setNamedGroups = SET_NAMED_GROUPS_METHOD;
-        if (setNamedGroups == null) {
-          throw new UnsupportedOperationException();
-        }
-        try {
-          setNamedGroups.invoke(params, (Object) namedGroups);
-        } catch (IllegalAccessException | InvocationTargetException e) {
-          throw new IllegalStateException("Failed to invoke SSLParameters#setNamedGroups", e);
-        }
+        List<String> groups = Arrays.asList(namedGroups);
+        applyNamedGroups(params, groups);
         sslSocket.setSSLParameters(params);
+        verifyNamedGroups(sslSocket.getSSLParameters(), groups);
+        return socket;
+      } catch (RuntimeException e) {
+        try {
+          socket.close();
+        } catch (IOException closeException) {
+          e.addSuppressed(closeException);
+        }
+        throw e;
       }
-      return socket;
     }
 
     @Override

@@ -121,7 +121,7 @@ public final class OkHttpHttpSender implements HttpSender {
     } else {
       SSLSocketFactory sslSocketFactory = sslContext != null ? sslContext.getSocketFactory() : null;
       X509TrustManager effectiveTrustManager = trustManager;
-      if (enabledTlsNamedGroups != null && !enabledTlsNamedGroups.isEmpty()) {
+      if (enabledTlsNamedGroups != null) {
         if (sslSocketFactory == null) {
           try {
             sslSocketFactory = TlsUtil.defaultSslSocketFactory();

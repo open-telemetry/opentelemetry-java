@@ -125,7 +125,13 @@ public interface HttpSenderConfig {
    * be offered during the TLS handshake.
    *
    * <p>This value is applied via {@code javax.net.ssl.SSLParameters#setNamedGroups(String[])},
-   * which requires JDK 20+.
+   * which requires JDK 20+. Senders supporting this option must fail if the configured groups
+   * cannot be retained, rather than falling back to default groups.
+   *
+   * <p>The JDK HTTP sender requires the fix for <a
+   * href="https://bugs.openjdk.org/browse/JDK-8367112">JDK-8367112</a> (JDK 26+, 25.0.6+, or
+   * 21.0.14+). Without this fix, {@code java.net.http.HttpClient} discards configured named groups
+   * and sender construction fails. Use the OkHttp sender on affected JDKs.
    */
   @Nullable
   default List<String> getEnabledTlsNamedGroups() {

@@ -181,9 +181,9 @@ public final class HttpExporterBuilder {
     return this;
   }
 
-  public HttpExporterBuilder setEnabledTlsNamedGroups(
-      @Nullable List<String> enabledTlsNamedGroups) {
-    this.enabledTlsNamedGroups = enabledTlsNamedGroups;
+  public HttpExporterBuilder setEnabledTlsNamedGroups(List<String> enabledTlsNamedGroups) {
+    this.enabledTlsNamedGroups =
+        Collections.unmodifiableList(new ArrayList<>(enabledTlsNamedGroups));
     return this;
   }
 

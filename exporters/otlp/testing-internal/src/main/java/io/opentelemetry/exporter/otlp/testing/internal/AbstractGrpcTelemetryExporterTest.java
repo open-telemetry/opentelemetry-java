@@ -1186,14 +1186,12 @@ public abstract class AbstractGrpcTelemetryExporterTest<T, U extends Message> {
         .doesNotThrowAnyException();
 
     if (TlsUtil.namedGroupsSupported()) {
-      assertThatCode(
-              () ->
-                  exporterBuilder().setEnabledTlsNamedGroups(Arrays.asList("x25519", "secp256r1")))
+      assertThatCode(() ->
+              exporterBuilder().setEnabledTlsNamedGroups(Arrays.asList("x25519", "secp256r1")))
           .doesNotThrowAnyException();
     } else {
-      assertThatThrownBy(
-              () ->
-                  exporterBuilder().setEnabledTlsNamedGroups(Arrays.asList("x25519", "secp256r1")))
+      assertThatThrownBy(() ->
+              exporterBuilder().setEnabledTlsNamedGroups(Arrays.asList("x25519", "secp256r1")))
           .isInstanceOf(UnsupportedOperationException.class);
     }
   }

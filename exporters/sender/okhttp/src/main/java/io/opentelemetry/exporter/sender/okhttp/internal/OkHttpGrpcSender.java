@@ -135,7 +135,7 @@ public final class OkHttpGrpcSender implements GrpcSender {
       clientBuilder.protocols(Arrays.asList(Protocol.HTTP_2, Protocol.HTTP_1_1));
       SSLSocketFactory sslSocketFactory = sslContext != null ? sslContext.getSocketFactory() : null;
       X509TrustManager effectiveTrustManager = trustManager;
-      if (enabledTlsNamedGroups != null && !enabledTlsNamedGroups.isEmpty()) {
+      if (enabledTlsNamedGroups != null) {
         if (sslSocketFactory == null) {
           try {
             sslSocketFactory = TlsUtil.defaultSslSocketFactory();

@@ -127,7 +127,8 @@ public interface GrpcSenderConfig {
    * be offered during the TLS handshake.
    *
    * <p>This value is applied via {@code javax.net.ssl.SSLParameters#setNamedGroups(String[])},
-   * which requires JDK 20+.
+   * which requires JDK 20+. Senders supporting this option must fail if the configured groups
+   * cannot be retained, rather than falling back to default groups.
    */
   @Nullable
   default List<String> getEnabledTlsNamedGroups() {

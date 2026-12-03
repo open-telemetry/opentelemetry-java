@@ -341,6 +341,10 @@ public final class OtlpGrpcSpanExporterBuilder {
    *
    * <p>Requires JDK 20+ (backed by {@code javax.net.ssl.SSLParameters#setNamedGroups(String[])}).
    * Throws {@link UnsupportedOperationException} on older JVMs.
+   *
+   * <p>The sender and TLS provider must support this setting. Construction or export fails if the
+   * configured groups are not retained, rather than falling back to default groups. When using
+   * {@link #setChannel(ManagedChannel)}, configure named groups on the channel instead.
    */
   public OtlpGrpcSpanExporterBuilder setEnabledTlsNamedGroups(List<String> enabledTlsNamedGroups) {
     requireNonNull(enabledTlsNamedGroups, "enabledTlsNamedGroups");

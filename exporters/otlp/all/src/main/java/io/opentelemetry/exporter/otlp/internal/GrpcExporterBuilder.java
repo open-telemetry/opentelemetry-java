@@ -185,9 +185,9 @@ public class GrpcExporterBuilder {
     return this;
   }
 
-  public GrpcExporterBuilder setEnabledTlsNamedGroups(
-      @Nullable List<String> enabledTlsNamedGroups) {
-    this.enabledTlsNamedGroups = enabledTlsNamedGroups;
+  public GrpcExporterBuilder setEnabledTlsNamedGroups(List<String> enabledTlsNamedGroups) {
+    this.enabledTlsNamedGroups =
+        Collections.unmodifiableList(new ArrayList<>(enabledTlsNamedGroups));
     return this;
   }
 

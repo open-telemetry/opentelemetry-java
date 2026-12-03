@@ -168,7 +168,7 @@ public final class JdkHttpSender implements HttpSender {
       params = new SSLParameters();
       params.setProtocols(enabledProtocols.toArray(new String[0]));
     }
-    if (enabledTlsNamedGroups != null && !enabledTlsNamedGroups.isEmpty()) {
+    if (enabledTlsNamedGroups != null) {
       if (params == null) {
         params = new SSLParameters();
       }
@@ -177,7 +177,27 @@ public final class JdkHttpSender implements HttpSender {
     if (params != null) {
       builder.sslParameters(params);
     }
-    return builder.build();
+    return buildClient(builder, enabledTlsNamedGroups);
+  }
+
+  static HttpClient buildClient(
+      HttpClient.Builder builder, @Nullable List<String> enabledTlsNamedGroups) {
+    HttpClient client = builder.build();
+    if (enabledTlsNamedGroups != null) {
+      try {
+        TlsUtil.verifyNamedGroups(client.sslParameters(), enabledTlsNamedGroups);
+      } catch (RuntimeException e) {
+        if (AutoCloseable.class.isInstance(client)) {
+          try {
+            AutoCloseable.class.cast(client).close();
+          } catch (Exception closeException) {
+            e.addSuppressed(closeException);
+          }
+        }
+        throw e;
+      }
+    }
+    return client;
   }
 
   @Override

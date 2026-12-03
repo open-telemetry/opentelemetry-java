@@ -457,6 +457,10 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
     assumeThat(TlsUtil.namedGroupsSupported())
         .as("SSLParameters#setNamedGroups requires JDK 20+")
         .isTrue();
+    // TODO(jack-berg): Remove once CI uses JDK 25.0.6 with the fix for JDK-8367112.
+    assumeThat(System.getProperty("io.opentelemetry.sdk.common.export.HttpSenderProvider"))
+        .as("JDK HTTP sender requires the fix for JDK-8367112")
+        .isNotEqualTo("io.opentelemetry.exporter.sender.jdk.internal.JdkHttpSenderProvider");
     try (TelemetryExporter<T> exporter =
         exporterBuilder()
             .setEndpoint(server.httpsUri() + path)
@@ -916,14 +920,12 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
         .doesNotThrowAnyException();
 
     if (TlsUtil.namedGroupsSupported()) {
-      assertThatCode(
-              () ->
-                  exporterBuilder().setEnabledTlsNamedGroups(Arrays.asList("x25519", "secp256r1")))
+      assertThatCode(() ->
+              exporterBuilder().setEnabledTlsNamedGroups(Arrays.asList("x25519", "secp256r1")))
           .doesNotThrowAnyException();
     } else {
-      assertThatThrownBy(
-              () ->
-                  exporterBuilder().setEnabledTlsNamedGroups(Arrays.asList("x25519", "secp256r1")))
+      assertThatThrownBy(() ->
+              exporterBuilder().setEnabledTlsNamedGroups(Arrays.asList("x25519", "secp256r1")))
           .isInstanceOf(UnsupportedOperationException.class);
     }
   }

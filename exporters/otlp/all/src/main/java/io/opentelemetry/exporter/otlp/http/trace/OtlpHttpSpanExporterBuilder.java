@@ -318,6 +318,14 @@ public final class OtlpHttpSpanExporterBuilder {
    *
    * <p>Requires JDK 20+ (backed by {@code javax.net.ssl.SSLParameters#setNamedGroups(String[])}).
    * Throws {@link UnsupportedOperationException} on older JVMs.
+   *
+   * <p>The sender and TLS provider must support this setting. Construction or export fails if the
+   * configured groups are not retained, rather than falling back to default groups.
+   *
+   * <p>The JDK HTTP sender requires the fix for <a
+   * href="https://bugs.openjdk.org/browse/JDK-8367112">JDK-8367112</a> (JDK 26+, 25.0.6+, or
+   * 21.0.14+). Without this fix, {@code java.net.http.HttpClient} discards configured named groups
+   * and exporter construction fails. Use the OkHttp sender on affected JDKs.
    */
   public OtlpHttpSpanExporterBuilder setEnabledTlsNamedGroups(List<String> enabledTlsNamedGroups) {
     requireNonNull(enabledTlsNamedGroups, "enabledTlsNamedGroups");
