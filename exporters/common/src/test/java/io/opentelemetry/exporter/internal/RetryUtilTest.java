@@ -8,6 +8,7 @@ package io.opentelemetry.exporter.internal;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.params.provider.Arguments.argumentSet;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
@@ -22,6 +23,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 class RetryUtilTest {
 
   private static final Instant NOW = Instant.parse("2026-07-17T00:00:00Z");
+  private static final Instant BEFORE_LEAP_SECOND = Instant.parse("2016-12-31T23:59:58Z");
 
   @ParameterizedTest
   @MethodSource("retryAfterArgs")
@@ -58,6 +60,58 @@ class RetryUtilTest {
             ZonedDateTime.ofInstant(NOW.minusSeconds(1), ZoneOffset.UTC)
                 .format(DateTimeFormatter.RFC_1123_DATE_TIME),
             NOW,
-            0L));
+            0L),
+        argumentSet(
+            "RFC 850 date", "Friday, 17-Jul-26 00:00:45 GMT", NOW, TimeUnit.SECONDS.toNanos(45)),
+        argumentSet(
+            "RFC 850 date at the 50-year limit",
+            "Friday, 17-Jul-76 00:00:00 GMT",
+            NOW,
+            Duration.between(NOW, NOW.atOffset(ZoneOffset.UTC).plusYears(50)).toNanos()),
+        argumentSet(
+            "RFC 850 date beyond the 50-year limit resolves to the past",
+            "Saturday, 17-Jul-76 00:00:01 GMT",
+            NOW,
+            0L),
+        argumentSet(
+            "RFC 850 date in the next century",
+            "Friday, 01-Jan-00 00:00:00 GMT",
+            Instant.parse("2099-12-31T23:59:59Z"),
+            TimeUnit.SECONDS.toNanos(1)),
+        argumentSet("asctime date", "Fri Jul 17 00:00:45 2026", NOW, TimeUnit.SECONDS.toNanos(45)),
+        argumentSet(
+            "asctime date with a space-padded day",
+            "Tue Jul  7 00:00:45 2026",
+            NOW.minusSeconds(TimeUnit.DAYS.toSeconds(10)),
+            TimeUnit.SECONDS.toNanos(45)),
+        argumentSet(
+            "IMF-fixdate leap second",
+            "Sat, 31 Dec 2016 23:59:60 GMT",
+            BEFORE_LEAP_SECOND,
+            TimeUnit.SECONDS.toNanos(2)),
+        argumentSet(
+            "RFC 850 leap second",
+            "Saturday, 31-Dec-16 23:59:60 GMT",
+            BEFORE_LEAP_SECOND,
+            TimeUnit.SECONDS.toNanos(2)),
+        argumentSet(
+            "RFC 850 leap second beyond the 50-year limit resolves to the past",
+            "Saturday, 31-Dec-16 23:59:60 GMT",
+            Instant.parse("2066-12-31T23:59:59Z"),
+            0L),
+        argumentSet(
+            "asctime leap second",
+            "Sat Dec 31 23:59:60 2016",
+            BEFORE_LEAP_SECOND,
+            TimeUnit.SECONDS.toNanos(2)),
+        argumentSet(
+            "second 60 outside the end of the day",
+            "Sat, 31 Dec 2016 23:58:60 GMT",
+            BEFORE_LEAP_SECOND,
+            null),
+        argumentSet(
+            "second 61 is invalid", "Sat, 31 Dec 2016 23:59:61 GMT", BEFORE_LEAP_SECOND, null),
+        argumentSet("invalid RFC 850 date", "Friday, 31-Feb-26 00:00:45 GMT", NOW, null),
+        argumentSet("invalid asctime date", "Fri Jul 17 24:00:00 2026", NOW, null));
   }
 }
