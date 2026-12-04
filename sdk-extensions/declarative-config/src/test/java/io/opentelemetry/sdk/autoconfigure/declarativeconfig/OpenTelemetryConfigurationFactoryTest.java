@@ -13,6 +13,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.netmikey.logunit.api.LogCapturer;
 import io.opentelemetry.api.baggage.propagation.W3CBaggagePropagator;
 import io.opentelemetry.api.config.DeclarativeConfigException;
+import io.opentelemetry.api.metrics.MeterProvider;
 import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator;
 import io.opentelemetry.common.ComponentLoader;
 import io.opentelemetry.context.propagation.ContextPropagators;
@@ -50,11 +51,10 @@ import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.TracerProvider
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.ViewModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.ViewSelectorModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.ViewStreamModel;
-import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.ExperimentalInstrumentationModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.ExperimentalResourceDetectionModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.ExperimentalResourceDetectorModel;
-import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.OpenTelemetryConfigurationModelAccessor;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.ResourceModelAccessor;
+import io.opentelemetry.sdk.common.InternalTelemetryVersion;
 import io.opentelemetry.sdk.logs.LogLimits;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
 import io.opentelemetry.sdk.logs.export.BatchLogRecordProcessor;
@@ -66,12 +66,15 @@ import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.SpanLimits;
 import io.opentelemetry.sdk.trace.export.BatchSpanProcessor;
+import java.io.ByteArrayInputStream;
 import java.io.Closeable;
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -167,6 +170,12 @@ class OpenTelemetryConfigurationFactoryTest {
   }
 
   @Test
+  void incubatorIsAbsentFromClasspath() {
+    assertThatThrownBy(() -> Class.forName("io.opentelemetry.api.incubator.ExtendedOpenTelemetry"))
+        .isInstanceOf(ClassNotFoundException.class);
+  }
+
+  @Test
   void create_Defaults() {
     List<Closeable> closeables = new ArrayList<>();
     OpenTelemetryConfigurationModel model =
@@ -179,7 +188,7 @@ class OpenTelemetryConfigurationFactoryTest {
     cleanup.addCloseable(sdk);
     cleanup.addCloseables(closeables);
 
-    assertThat(sdk).hasToString(expectedSdk.toString());
+    assertThat(sdk).isExactlyInstanceOf(OpenTelemetrySdk.class).hasToString(expectedSdk.toString());
   }
 
   @Test
@@ -394,18 +403,26 @@ class OpenTelemetryConfigurationFactoryTest {
   }
 
   @Test
-  void create_InstrumentationWithoutIncubator_LogsWarning() {
+  void create_InternalTelemetryWithoutIncubator() {
+    String yaml =
+        "file_format: \"1.2\"\n"
+            + "instrumentation/development:\n"
+            + "  java:\n"
+            + "    otel_sdk:\n"
+            + "      internal_telemetry_version: latest\n";
     OpenTelemetryConfigurationModel model =
-        OpenTelemetryConfigurationModelAccessor.setInstrumentation(
-            new OpenTelemetryConfigurationModel().setFileFormat("1.2"),
-            new ExperimentalInstrumentationModel());
-
+        DeclarativeConfiguration.parse(
+            new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)));
     OpenTelemetrySdk sdk =
         OpenTelemetryConfigurationFactory.getInstance().create(model, context).getSdk();
     cleanup.addCloseable(sdk);
+    AtomicReference<MeterProvider> meterProviderRef = new AtomicReference<>();
+    AtomicReference<InternalTelemetryVersion> versionRef = new AtomicReference<>();
 
-    logCapturer.assertContains(
-        "Configuration contains instrumentation/development, which requires "
-            + "io.opentelemetry:opentelemetry-api-incubator on the classpath to take effect.");
+    context.setInternalTelemetry(supplier -> meterProviderRef.set(supplier.get()), versionRef::set);
+
+    assertThat(versionRef.get()).isEqualTo(InternalTelemetryVersion.LATEST);
+    assertThat(meterProviderRef.get()).isSameAs(sdk.getSdkMeterProvider());
+    assertThat(logCapturer.size()).isZero();
   }
 }

@@ -63,7 +63,6 @@ testing {
     register<JvmTestSuite>("testIncubating") {
       dependencies {
         implementation(project(":api:incubator"))
-        implementation(project(":sdk:testing"))
         implementation(project(":sdk-extensions:autoconfigure-spi"))
         implementation(project(":exporters:otlp:all"))
         implementation(project(":extensions:trace-propagators"))
