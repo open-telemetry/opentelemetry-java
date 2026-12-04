@@ -127,12 +127,14 @@ class MetricReaderFactoryTest {
                                         new PushMetricExporterModel()
                                             .setOtlpHttp(new OtlpHttpMetricExporterModel()))
                                     .setInterval(1)
+                                    .setTimeout(2)
                                     .setCardinalityLimits(
                                         new CardinalityLimitsModel().setDefault(100)),
                                 200)),
                     PeriodicMetricReader.builder(
                             OtlpHttpMetricExporter.builder().setComponentLoader(context).build())
                         .setInterval(Duration.ofMillis(1))
+                        .setExporterTimeout(Duration.ofMillis(2))
                         .setMaxExportBatchSize(200)
                         .build(),
                     100,
