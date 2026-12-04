@@ -1,3 +1,5 @@
+import net.ltgt.gradle.errorprone.errorprone
+
 plugins {
   id("otel.java-conventions")
   id("otel.publish-conventions")
@@ -113,6 +115,11 @@ testing {
 tasks {
   check {
     dependsOn(testing.suites)
+  }
+
+  withType<JavaCompile>().configureEach {
+    // This check activates when gauvaa is available at compile time. Deactivate because guava is only present due to a transitive compileOnly dependency.
+    options.errorprone.disable("PreferPreconditions")
   }
 
   withType<Test> {
