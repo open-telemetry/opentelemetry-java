@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package io.opentelemetry.sdk.common.internal;
+package io.opentelemetry.sdk.common.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.slf4j.event.Level.ERROR;
@@ -31,7 +31,7 @@ class ThrottlingLoggerTest {
 
   @Test
   void delegation() {
-    ThrottlingLogger logger = new ThrottlingLogger(realLogger);
+    ThrottlingLogger logger = ThrottlingLogger.create(realLogger);
 
     logger.log(Level.WARNING, "oh no!");
     logger.log(Level.INFO, "oh yes!");
@@ -48,7 +48,7 @@ class ThrottlingLoggerTest {
 
   @Test
   void delegationCustom() {
-    ThrottlingLogger logger = new ThrottlingLogger(realLogger, 10, 2, TimeUnit.HOURS);
+    ThrottlingLogger logger = ThrottlingLogger.create(realLogger, 10, 2, TimeUnit.HOURS);
 
     logger.log(Level.WARNING, "oh no!");
     logger.log(Level.INFO, "oh yes!");
@@ -66,7 +66,7 @@ class ThrottlingLoggerTest {
   @Test
   void logsBelowLevelDontCount() {
     ThrottlingLogger logger =
-        new ThrottlingLogger(Logger.getLogger(ThrottlingLoggerTest.class.getName()));
+        ThrottlingLogger.create(Logger.getLogger(ThrottlingLoggerTest.class.getName()));
 
     for (int i = 0; i < 100; i++) {
       // FINE is below the default level and thus shouldn't impact the rate.
@@ -80,7 +80,7 @@ class ThrottlingLoggerTest {
   @Test
   void fiveInAMinuteTriggersLimiting() {
     Clock clock = TestClock.create();
-    ThrottlingLogger logger = new ThrottlingLogger(realLogger, clock);
+    ThrottlingLogger logger = ThrottlingLogger.create(realLogger, clock);
 
     logger.log(Level.WARNING, "oh no!");
     logger.log(Level.WARNING, "oh no!");
@@ -101,7 +101,7 @@ class ThrottlingLoggerTest {
   @Test
   void tenInAnHourTriggersLimiting() {
     Clock clock = TestClock.create();
-    ThrottlingLogger logger = new ThrottlingLogger(realLogger, clock, 10, 2, TimeUnit.HOURS);
+    ThrottlingLogger logger = ThrottlingLogger.create(realLogger, clock, 10, 2, TimeUnit.HOURS);
 
     for (int i = 0; i < 10; i++) {
       logger.log(Level.WARNING, "oh no!");
@@ -120,7 +120,7 @@ class ThrottlingLoggerTest {
   @Test
   void allowsTrickleOfMessages() {
     TestClock clock = TestClock.create();
-    ThrottlingLogger logger = new ThrottlingLogger(realLogger, clock);
+    ThrottlingLogger logger = ThrottlingLogger.create(realLogger, clock);
     logger.log(Level.WARNING, "oh no!");
     assertThat(logs.size()).isEqualTo(1);
     logger.log(Level.WARNING, "oh no!");
@@ -152,7 +152,7 @@ class ThrottlingLoggerTest {
   @Test
   void afterAMinuteLetOneThrough() {
     TestClock clock = TestClock.create();
-    ThrottlingLogger logger = new ThrottlingLogger(realLogger, clock);
+    ThrottlingLogger logger = ThrottlingLogger.create(realLogger, clock);
 
     logger.log(Level.WARNING, "oh no!");
     logger.log(Level.WARNING, "oh no!");
@@ -185,7 +185,7 @@ class ThrottlingLoggerTest {
   @Test
   void afterAnHourLetTwoThrough() {
     TestClock clock = TestClock.create();
-    ThrottlingLogger logger = new ThrottlingLogger(realLogger, clock, 10, 2, TimeUnit.HOURS);
+    ThrottlingLogger logger = ThrottlingLogger.create(realLogger, clock, 10, 2, TimeUnit.HOURS);
 
     for (int i = 0; i < 10; i++) {
       logger.log(Level.WARNING, "oh no!");
@@ -220,7 +220,7 @@ class ThrottlingLoggerTest {
   @Test
   void allowOnlyOneLogPerMinuteAfterSuppression() {
     TestClock clock = TestClock.create();
-    ThrottlingLogger logger = new ThrottlingLogger(realLogger, clock);
+    ThrottlingLogger logger = ThrottlingLogger.create(realLogger, clock);
 
     logger.log(Level.WARNING, "oh no!");
     logger.log(Level.WARNING, "oh no!");
@@ -257,7 +257,7 @@ class ThrottlingLoggerTest {
   @Test
   void allowOnlyTwoLogPerHourAfterSuppression() {
     TestClock clock = TestClock.create();
-    ThrottlingLogger logger = new ThrottlingLogger(realLogger, clock, 10, 2, TimeUnit.HOURS);
+    ThrottlingLogger logger = ThrottlingLogger.create(realLogger, clock, 10, 2, TimeUnit.HOURS);
 
     for (int i = 0; i < 10; i++) {
       logger.log(Level.WARNING, "oh no!");

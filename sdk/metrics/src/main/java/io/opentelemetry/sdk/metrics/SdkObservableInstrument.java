@@ -12,7 +12,7 @@ import io.opentelemetry.api.metrics.ObservableDoubleUpDownCounter;
 import io.opentelemetry.api.metrics.ObservableLongCounter;
 import io.opentelemetry.api.metrics.ObservableLongGauge;
 import io.opentelemetry.api.metrics.ObservableLongUpDownCounter;
-import io.opentelemetry.sdk.common.internal.ThrottlingLogger;
+import io.opentelemetry.sdk.common.impl.ThrottlingLogger;
 import io.opentelemetry.sdk.metrics.internal.state.CallbackRegistration;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
@@ -29,7 +29,7 @@ class SdkObservableInstrument
 
   private static final Logger logger = Logger.getLogger(SdkObservableInstrument.class.getName());
 
-  private final ThrottlingLogger throttlingLogger = new ThrottlingLogger(logger);
+  private final ThrottlingLogger throttlingLogger = ThrottlingLogger.create(logger);
   private final SdkMeter sdkMeter;
   private final CallbackRegistration callbackRegistration;
   private final AtomicBoolean removed = new AtomicBoolean(false);

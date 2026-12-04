@@ -14,7 +14,7 @@ import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.Clock;
 import io.opentelemetry.sdk.common.InstrumentationScopeInfo;
 import io.opentelemetry.sdk.common.export.MemoryMode;
-import io.opentelemetry.sdk.common.internal.ThrottlingLogger;
+import io.opentelemetry.sdk.common.impl.ThrottlingLogger;
 import io.opentelemetry.sdk.metrics.View;
 import io.opentelemetry.sdk.metrics.data.AggregationTemporality;
 import io.opentelemetry.sdk.metrics.data.MetricData;
@@ -49,7 +49,7 @@ import javax.annotation.Nullable;
 public abstract class AsynchronousMetricStorage<T extends PointData> implements MetricStorage {
   private static final Logger logger = Logger.getLogger(AsynchronousMetricStorage.class.getName());
 
-  private final ThrottlingLogger throttlingLogger = new ThrottlingLogger(logger);
+  private final ThrottlingLogger throttlingLogger = ThrottlingLogger.create(logger);
   protected final RegisteredReader registeredReader;
   private final MetricDescriptor metricDescriptor;
   private final AggregationTemporality aggregationTemporality;
