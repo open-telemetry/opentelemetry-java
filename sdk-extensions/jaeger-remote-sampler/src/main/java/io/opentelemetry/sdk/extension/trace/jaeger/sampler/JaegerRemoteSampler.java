@@ -168,22 +168,31 @@ public final class JaegerRemoteSampler implements Sampler {
     return isShutdown.get() ? Level.FINE : defaultLevel;
   }
 
-  private static Sampler updateSampler(SamplingStrategyResponse response) throws IOException {
+  @Nullable private RateLimitingSampler currentRateLimiter;
+
+  private Sampler updateSampler(SamplingStrategyResponse response) throws IOException {
     SamplingStrategyResponse.PerOperationSamplingStrategies operationSampling =
         response.perOperationSamplingStrategies;
     if (operationSampling.strategies.size() > 0) {
       Sampler defaultSampler =
           Sampler.traceIdRatioBased(operationSampling.defaultSamplingProbability);
+      currentRateLimiter = null;
       return Sampler.parentBased(
           new PerOperationSampler(defaultSampler, operationSampling.strategies));
     }
     switch (response.strategyType) {
       case PROBABILISTIC:
+        currentRateLimiter = null;
         return Sampler.parentBased(
             Sampler.traceIdRatioBased(response.probabilisticSamplingStrategy.samplingRate));
       case RATE_LIMITING:
-        return Sampler.parentBased(
-            new RateLimitingSampler(response.rateLimitingSamplingStrategy.maxTracesPerSecond));
+        int rate = response.rateLimitingSamplingStrategy.maxTracesPerSecond;
+        if (currentRateLimiter != null) {
+          currentRateLimiter.updateRate(rate);
+          return sampler;
+        }
+        currentRateLimiter = new RateLimitingSampler(rate);
+        return Sampler.parentBased(currentRateLimiter);
       case UNRECOGNIZED:
         throw new IOException("unrecognized sampler type");
     }

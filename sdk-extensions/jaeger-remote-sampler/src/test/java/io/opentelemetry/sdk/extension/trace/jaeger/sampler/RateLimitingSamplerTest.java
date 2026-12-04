@@ -14,8 +14,10 @@ import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.api.trace.TraceFlags;
 import io.opentelemetry.api.trace.TraceState;
 import io.opentelemetry.context.Context;
+import io.opentelemetry.sdk.testing.time.TestClock;
 import io.opentelemetry.sdk.trace.samplers.SamplingDecision;
 import io.opentelemetry.sdk.trace.samplers.SamplingResult;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.Locale;
 import org.junit.jupiter.api.Test;
@@ -60,6 +62,61 @@ class RateLimitingSamplerTest {
     assertThat(samplingResult.getAttributes().get(RateLimitingSampler.SAMPLER_PARAM)).isEqualTo(1d);
     assertThat(samplingResult.getAttributes().get(RateLimitingSampler.SAMPLER_TYPE))
         .isEqualTo(RateLimitingSampler.TYPE);
+  }
+
+  @Test
+  void rateChangePreservesCreditsAndRefillsAtTheNewRate() {
+    TestClock clock = TestClock.create();
+    RateLimitingSampler sampler = new RateLimitingSampler(2, clock);
+    assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.RECORD_AND_SAMPLE);
+    assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.RECORD_AND_SAMPLE);
+    assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.DROP);
+
+    clock.advance(Duration.ofMillis(500));
+    sampler.updateRate(4);
+    SamplingResult result = sample(sampler);
+    assertThat(result.getDecision()).isEqualTo(SamplingDecision.RECORD_AND_SAMPLE);
+    assertThat(result.getAttributes().get(RateLimitingSampler.SAMPLER_PARAM)).isEqualTo(4.0);
+    assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.DROP);
+
+    clock.advance(Duration.ofMillis(250));
+    assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.RECORD_AND_SAMPLE);
+  }
+
+  @Test
+  void reducingTheRateCapsTheTransferredCredits() {
+    TestClock clock = TestClock.create();
+    RateLimitingSampler sampler = new RateLimitingSampler(4, clock);
+
+    sampler.updateRate(2);
+
+    assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.RECORD_AND_SAMPLE);
+    assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.RECORD_AND_SAMPLE);
+    assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.DROP);
+
+    clock.advance(Duration.ofMillis(500));
+    assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.RECORD_AND_SAMPLE);
+    assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.DROP);
+  }
+
+  @Test
+  void timeAtZeroRateDoesNotAccumulateCredits() {
+    TestClock clock = TestClock.create();
+    RateLimitingSampler sampler = new RateLimitingSampler(2, clock);
+
+    sampler.updateRate(0);
+    clock.advance(Duration.ofSeconds(10));
+    assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.DROP);
+
+    sampler.updateRate(4);
+    assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.DROP);
+    clock.advance(Duration.ofMillis(250));
+    assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.RECORD_AND_SAMPLE);
+  }
+
+  private static SamplingResult sample(RateLimitingSampler sampler) {
+    return sampler.shouldSample(
+        spanContext, TRACE_ID, SPAN_NAME, SPAN_KIND, Attributes.empty(), Collections.emptyList());
   }
 
   @Test

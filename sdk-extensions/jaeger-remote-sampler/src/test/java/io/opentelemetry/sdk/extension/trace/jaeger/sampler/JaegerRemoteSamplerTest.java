@@ -90,6 +90,8 @@ class JaegerRemoteSamplerTest {
   static final SelfSignedCertificateExtension clientCertificate =
       new SelfSignedCertificateExtension();
 
+  private static final AtomicInteger defaultRate = new AtomicInteger(RATE);
+
   @Order(3)
   @RegisterExtension
   static final ServerExtension server =
@@ -121,7 +123,7 @@ class JaegerRemoteSamplerTest {
                                     .setStrategyType(SamplingStrategyType.RATE_LIMITING)
                                     .setRateLimitingSampling(
                                         RateLimitingSamplingStrategy.newBuilder()
-                                            .setMaxTracesPerSecond(RATE)
+                                            .setMaxTracesPerSecond(defaultRate.get())
                                             .build())
                                     .build();
                           }
@@ -145,6 +147,7 @@ class JaegerRemoteSamplerTest {
   public void before() {
     grpcErrors.clear();
     responses.clear();
+    defaultRate.set(RATE);
     requestCount.set(0);
   }
 
@@ -467,14 +470,12 @@ class JaegerRemoteSamplerTest {
       await().untilAsserted(() -> assertThat(requestCount.get()).isGreaterThan(polls + 2));
       assertThat(sampler.getSampler()).isSameAs(initial);
 
-      // A changed strategy still replaces the sampler.
-      responses.add(
-          Sampling.SamplingStrategyResponse.newBuilder()
-              .setStrategyType(SamplingStrategyType.RATE_LIMITING)
-              .setRateLimitingSampling(
-                  RateLimitingSamplingStrategy.newBuilder().setMaxTracesPerSecond(5).build())
-              .build());
-      await().untilAsserted(() -> assertThat(sampler.getSampler()).isNotSameAs(initial));
+      // A new rate within the same strategy keeps the sampler and changes its configuration.
+      defaultRate.set(5);
+      await()
+          .untilAsserted(
+              () -> assertThat(sampler.getDescription()).contains("RateLimitingSampler{5.00}"));
+      assertThat(sampler.getSampler()).isSameAs(initial);
     }
   }
 
