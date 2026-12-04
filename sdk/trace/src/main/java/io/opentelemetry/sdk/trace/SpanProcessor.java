@@ -76,6 +76,9 @@ public interface SpanProcessor extends Closeable {
   /**
    * Returns {@code true} if this {@link SpanProcessor} requires start events.
    *
+   * <p>When this processor is included in a composite, the composite reads this value when it is
+   * created and uses it for its lifetime. Implementations should return a stable value.
+   *
    * @return {@code true} if this {@link SpanProcessor} requires start events.
    */
   boolean isStartRequired();
@@ -93,6 +96,9 @@ public interface SpanProcessor extends Closeable {
 
   /**
    * Returns {@code true} if this {@link SpanProcessor} requires end events.
+   *
+   * <p>When this processor is included in a composite, the composite reads this value when it is
+   * created and uses it for its lifetime. Implementations should return a stable value.
    *
    * @return {@code true} if this {@link SpanProcessor} requires end events.
    */
