@@ -85,6 +85,9 @@ class TlsConfigHelperTest {
 
     assertThat(helper.getSslContext()).isEqualTo(sslContext);
     assertThat(helper.getTrustManager()).isEqualTo(trustManager);
+    TlsConfigHelper.ResolvedTls resolved = helper.resolve();
+    assertThat(resolved.getSslContext()).isSameAs(sslContext);
+    assertThat(resolved.getTrustManager()).isSameAs(trustManager);
   }
 
   @Test
@@ -115,6 +118,35 @@ class TlsConfigHelperTest {
   void getTrustManager_notConfigured_resolvesDefaultTrustManager() {
     assertThat(helper.getTrustManager()).isNotNull();
     assertThat(helper.getSslContext()).isNotNull();
+  }
+
+  @Test
+  void resolve_notConfigured_resolvesDefaultPairWithoutMutatingState() throws Exception {
+    TlsConfigHelper.ResolvedTls resolved = helper.resolve();
+    assertThat(resolved.getSslContext()).isNotNull();
+    assertThat(resolved.getTrustManager()).isNotNull();
+
+    TlsConfigHelper certCopy = helper.copy();
+    assertThatCode(() -> certCopy.setTrustManagerFromCerts(serverTls.certificate().getEncoded()))
+        .doesNotThrowAnyException();
+    assertThat(certCopy.getTrustManager()).isNotNull();
+
+    TlsConfigHelper keyCopy = helper.copy();
+    assertThatCode(() ->
+            keyCopy.setKeyManagerFromCerts(
+                serverTls.privateKey().getEncoded(), serverTls.certificate().getEncoded()))
+        .doesNotThrowAnyException();
+    assertThat(keyCopy.getKeyManager()).isNotNull();
+  }
+
+  @Test
+  void resolve_withConfiguredTrustCert_returnsSameTrustManager() throws Exception {
+    helper.setTrustManagerFromCerts(serverTls.certificate().getEncoded());
+    X509TrustManager configuredTrustManager = helper.getTrustManager();
+
+    TlsConfigHelper.ResolvedTls resolved = helper.resolve();
+    assertThat(resolved.getTrustManager()).isSameAs(configuredTrustManager);
+    assertThat(resolved.getSslContext()).isNotNull();
   }
 
   @Test

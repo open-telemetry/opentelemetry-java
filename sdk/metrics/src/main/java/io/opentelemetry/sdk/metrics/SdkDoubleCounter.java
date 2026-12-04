@@ -11,7 +11,7 @@ import io.opentelemetry.api.metrics.DoubleCounterBuilder;
 import io.opentelemetry.api.metrics.ObservableDoubleCounter;
 import io.opentelemetry.api.metrics.ObservableDoubleMeasurement;
 import io.opentelemetry.context.Context;
-import io.opentelemetry.sdk.common.internal.ThrottlingLogger;
+import io.opentelemetry.sdk.common.impl.ThrottlingLogger;
 import io.opentelemetry.sdk.metrics.internal.descriptor.Advice;
 import io.opentelemetry.sdk.metrics.internal.descriptor.InstrumentDescriptor;
 import io.opentelemetry.sdk.metrics.internal.state.WriteableMetricStorage;
@@ -22,7 +22,7 @@ import java.util.logging.Logger;
 class SdkDoubleCounter extends AbstractInstrument implements DoubleCounter {
   private static final Logger logger = Logger.getLogger(SdkDoubleCounter.class.getName());
 
-  private final ThrottlingLogger throttlingLogger = new ThrottlingLogger(logger);
+  private final ThrottlingLogger throttlingLogger = ThrottlingLogger.create(logger);
   final SdkMeter sdkMeter;
   final WriteableMetricStorage storage;
 

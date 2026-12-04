@@ -16,7 +16,7 @@ import io.opentelemetry.sdk.common.export.MessageWriter;
 import io.opentelemetry.sdk.common.export.ProxyOptions;
 import io.opentelemetry.sdk.common.export.RetryPolicy;
 import io.opentelemetry.sdk.common.export.impl.HttpExportUtil;
-import io.opentelemetry.sdk.common.internal.ThrottlingLogger;
+import io.opentelemetry.sdk.common.impl.ThrottlingLogger;
 import java.io.IOException;
 import java.net.URI;
 import java.time.Duration;
@@ -63,7 +63,7 @@ public final class OkHttpHttpSender implements HttpSender {
 
   private static final Logger logger = Logger.getLogger(OkHttpHttpSender.class.getName());
 
-  private final ThrottlingLogger throttlingLogger = new ThrottlingLogger(logger);
+  private final ThrottlingLogger throttlingLogger = ThrottlingLogger.create(logger);
   private final boolean managedExecutor;
   private final OkHttpClient client;
   private final HttpUrl url;
@@ -72,7 +72,7 @@ public final class OkHttpHttpSender implements HttpSender {
   @Nullable private final Compressor compressor;
   private final long maxResponseBodySize;
 
-  /** Create a sender with custom retryable status codes. */
+  /** Create a sender. */
   @SuppressWarnings("TooManyParameters")
   public OkHttpHttpSender(
       URI endpoint,

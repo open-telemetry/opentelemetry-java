@@ -94,7 +94,7 @@ public final class OkHttpGrpcSender implements GrpcSender {
   private final long timeoutNanos;
   private final Set<GrpcStatusCode> retryableGrpcStatusCodes;
 
-  /** Creates a new {@link OkHttpGrpcSender} with custom retryable status codes. */
+  /** Creates a new {@link OkHttpGrpcSender}. */
   @SuppressWarnings("TooManyParameters")
   public OkHttpGrpcSender(
       String endpoint,
