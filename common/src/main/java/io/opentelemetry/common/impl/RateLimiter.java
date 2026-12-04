@@ -23,7 +23,7 @@ public final class RateLimiter {
   private final long maxBalance; // max balance in nano ticks
   private final AtomicLong currentBalance; // last op nano time less remaining balance
 
-  RateLimiter(double creditsPerSecond, double maxBalance, LongSupplier nanoTime) {
+  private RateLimiter(double creditsPerSecond, double maxBalance, LongSupplier nanoTime) {
     this.nanoTime = nanoTime;
     this.creditsPerNanosecond = creditsPerSecond / 1.0e9;
     this.maxBalance = (long) (maxBalance / creditsPerNanosecond);
