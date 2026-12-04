@@ -5,8 +5,8 @@
 
 package io.opentelemetry.sdk.trace;
 
+import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.context.Context;
-import io.opentelemetry.sdk.common.impl.ThrottlingLogger;
 import io.opentelemetry.sdk.common.internal.ThrowableUtil;
 import io.opentelemetry.sdk.trace.internal.ExtendedSpanProcessor;
 import java.util.logging.Level;

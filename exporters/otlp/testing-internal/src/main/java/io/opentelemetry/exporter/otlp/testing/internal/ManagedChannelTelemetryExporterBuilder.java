@@ -48,6 +48,27 @@ import javax.net.ssl.X509TrustManager;
 public final class ManagedChannelTelemetryExporterBuilder<T>
     implements TelemetryExporterBuilder<T> {
 
+  private static final List<Double> RETRYABLE_STATUS_CODES =
+      Collections.unmodifiableList(
+          ImmutableGrpcSenderConfig.create(
+                  URI.create("http://localhost"),
+                  "",
+                  null,
+                  Duration.ZERO,
+                  Duration.ZERO,
+                  Collections::emptyMap,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  0,
+                  null)
+              .getRetryableGrpcStatusCodes()
+              .stream()
+              .map(code -> (double) code.getValue())
+              .collect(toList()));
+
   public static <T> ManagedChannelTelemetryExporterBuilder<T> wrap(
       TelemetryExporterBuilder<T> delegate) {
     return new ManagedChannelTelemetryExporterBuilder<>(delegate);
@@ -174,28 +195,8 @@ public final class ManagedChannelTelemetryExporterBuilder<T>
    * resulting map can be passed to {@link ManagedChannelBuilder#defaultServiceConfig(Map)}.
    */
   private static Map<String, ?> toServiceConfig(String serviceName, RetryPolicy retryPolicy) {
-    List<Double> retryableStatusCodes =
-        ImmutableGrpcSenderConfig.create(
-                URI.create("http://localhost"),
-                "",
-                null,
-                Duration.ZERO,
-                Duration.ZERO,
-                Collections::emptyMap,
-                null,
-                null,
-                null,
-                null,
-                null,
-                0,
-                null)
-            .getRetryableGrpcStatusCodes()
-            .stream()
-            .map(code -> (double) code.getValue())
-            .collect(toList());
-
     Map<String, Object> retryConfig = new HashMap<>();
-    retryConfig.put("retryableStatusCodes", retryableStatusCodes);
+    retryConfig.put("retryableStatusCodes", RETRYABLE_STATUS_CODES);
     retryConfig.put("maxAttempts", (double) retryPolicy.getMaxAttempts());
     retryConfig.put("initialBackoff", retryPolicy.getInitialBackoff().toMillis() / 1000.0 + "s");
     retryConfig.put("maxBackoff", retryPolicy.getMaxBackoff().toMillis() / 1000.0 + "s");

@@ -6,6 +6,7 @@
 package io.opentelemetry.exporter.sender.jdk.internal;
 
 import io.opentelemetry.api.impl.InstrumentationUtil;
+import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.export.Compressor;
 import io.opentelemetry.sdk.common.export.HttpResponse;
@@ -15,7 +16,6 @@ import io.opentelemetry.sdk.common.export.ProxyOptions;
 import io.opentelemetry.sdk.common.export.RetryPolicy;
 import io.opentelemetry.sdk.common.export.impl.HttpExportUtil;
 import io.opentelemetry.sdk.common.impl.DaemonThreadFactory;
-import io.opentelemetry.sdk.common.impl.ThrottlingLogger;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;

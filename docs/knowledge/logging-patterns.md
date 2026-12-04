@@ -110,7 +110,7 @@ a request despite receiving an HTTP success status. This is not merely a logging
 
 Aggregation limits repetition within an operation. Rate limiting limits repetition across
 operations. Use
-[`ThrottlingLogger`](../../sdk/common/src/main/java/io/opentelemetry/sdk/common/impl/ThrottlingLogger.java)
+[`ThrottlingLogger`](../../common/src/main/java/io/opentelemetry/common/impl/ThrottlingLogger.java)
 for frequently recurring messages at normally enabled levels. Detailed opt-in troubleshooting logs
 may remain unthrottled.
 

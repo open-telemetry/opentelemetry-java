@@ -5,9 +5,9 @@
 
 package io.opentelemetry.exporter.logging.otlp.internal.writer;
 
+import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.exporter.internal.marshal.Marshaler;
 import io.opentelemetry.sdk.common.CompletableResultCode;
-import io.opentelemetry.sdk.common.impl.ThrottlingLogger;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.util.logging.Level;

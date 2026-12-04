@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package io.opentelemetry.sdk.common.internal;
+package io.opentelemetry.common.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -28,7 +28,7 @@ class RateLimiterTest {
   @Test
   void testRateLimiterWholeNumber() {
     TestClock clock = TestClock.create();
-    RateLimiter limiter = new RateLimiter(2.0, 2.0, clock);
+    RateLimiter limiter = RateLimiter.create(2.0, 2.0, clock::nanoTime);
 
     assertThat(limiter.trySpend(1.0)).isTrue();
     assertThat(limiter.trySpend(1.0)).isTrue();
@@ -57,7 +57,7 @@ class RateLimiterTest {
   @Test
   void testRateLimiterSteadyRate() {
     TestClock clock = TestClock.create();
-    RateLimiter limiter = new RateLimiter(5.0 / 60.0, 5.0, clock);
+    RateLimiter limiter = RateLimiter.create(5.0 / 60.0, 5.0, clock::nanoTime);
     for (int i = 0; i < 100; i++) {
       assertThat(limiter.trySpend(1.0)).isTrue();
       clock.advance(Duration.ofNanos(TimeUnit.SECONDS.toNanos(20)));
@@ -67,14 +67,14 @@ class RateLimiterTest {
   @Test
   void cantWithdrawMoreThanMax() {
     TestClock clock = TestClock.create();
-    RateLimiter limiter = new RateLimiter(1, 1.0, clock);
+    RateLimiter limiter = RateLimiter.create(1, 1.0, clock::nanoTime);
     assertThat(limiter.trySpend(2)).isFalse();
   }
 
   @Test
   void testRateLimiterLessThanOne() {
     TestClock clock = TestClock.create();
-    RateLimiter limiter = new RateLimiter(0.5, 0.5, clock);
+    RateLimiter limiter = RateLimiter.create(0.5, 0.5, clock::nanoTime);
 
     assertThat(limiter.trySpend(0.25)).isTrue();
     assertThat(limiter.trySpend(0.25)).isTrue();
@@ -103,7 +103,7 @@ class RateLimiterTest {
   @Test
   void testRateLimiterMaxBalance() {
     TestClock clock = TestClock.create();
-    RateLimiter limiter = new RateLimiter(0.1, 1.0, clock);
+    RateLimiter limiter = RateLimiter.create(0.1, 1.0, clock::nanoTime);
 
     clock.advance(Duration.ofNanos(TimeUnit.MICROSECONDS.toNanos(100)));
     assertThat(limiter.trySpend(1.0)).isTrue();
@@ -124,7 +124,7 @@ class RateLimiterTest {
   @Test
   void testRateLimiterInitial() {
     TestClock clock = TestClock.create();
-    RateLimiter limiter = new RateLimiter(1000, 100, clock);
+    RateLimiter limiter = RateLimiter.create(1000, 100, clock::nanoTime);
 
     assertThat(limiter.trySpend(100)).isTrue(); // consume initial (max) balance
     assertThat(limiter.trySpend(1)).isFalse();
@@ -156,7 +156,7 @@ class RateLimiterTest {
     ExecutorService executorService = Executors.newFixedThreadPool(numWorkers);
     int creditsPerWorker = 1000;
     TestClock clock = TestClock.create();
-    RateLimiter limiter = new RateLimiter(1, numWorkers * creditsPerWorker, clock);
+    RateLimiter limiter = RateLimiter.create(1, numWorkers * creditsPerWorker, clock::nanoTime);
     AtomicInteger count = new AtomicInteger();
     List<Future<?>> futures = new ArrayList<>(numWorkers);
     for (int w = 0; w < numWorkers; ++w) {
