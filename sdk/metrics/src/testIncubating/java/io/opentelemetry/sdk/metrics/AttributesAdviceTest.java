@@ -48,12 +48,12 @@ import java.util.function.Consumer;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.ArgumentsProvider;
 import org.junit.jupiter.params.provider.ArgumentsSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.support.ParameterDeclarations;
 
 class AttributesAdviceTest {
@@ -169,13 +169,9 @@ class AttributesAdviceTest {
                         equalTo(stringKey("key3"), "3"))));
   }
 
-  // Per spec, attributes dropped from a metric point by the Attributes advisory parameter are
-  // still retained on sampled Exemplars as filtered attributes, so that joining an Exemplar's
-  // filtered attributes with its metric point's attributes reconstructs the original measurement.
-  // See https://github.com/open-telemetry/opentelemetry-specification/pull/5392.
-  @Test
-  void adviceDroppedAttributesRetainedAsExemplarFilteredAttributes_counter() {
-    InMemoryMetricReader reader = InMemoryMetricReader.create();
+  @ParameterizedTest
+  @MethodSource("exemplarReaders")
+  void counterExemplarRetainsAdviceFilteredAttributes(InMemoryMetricReader reader) {
     meterProvider =
         SdkMeterProvider.builder()
             .setExemplarFilter(ExemplarFilter.alwaysOn())
@@ -191,19 +187,20 @@ class AttributesAdviceTest {
     assertThat(reader.collectAllMetrics())
         .satisfiesExactly(metric ->
             assertThat(metric)
-                .hasLongSumSatisfying(sum ->
-                    sum.hasPointsSatisfying(point ->
-                        point
-                            .hasAttributesSatisfyingExactly(
-                                equalTo(stringKey("key1"), "1"), equalTo(stringKey("key2"), "2"))
-                            .hasExemplarsSatisfying(exemplar ->
-                                exemplar.hasFilteredAttributes(
-                                    Attributes.builder().put(stringKey("key3"), "3").build())))));
+                .hasLongSumPointsSatisfying(point ->
+                    point
+                        .hasValue(1)
+                        .hasAttributesSatisfyingExactly(
+                            equalTo(stringKey("key1"), "1"), equalTo(stringKey("key2"), "2"))
+                        .hasExemplarsSatisfying(exemplar ->
+                            exemplar
+                                .hasValue(1)
+                                .hasFilteredAttributes(Attributes.of(stringKey("key3"), "3")))));
   }
 
-  @Test
-  void adviceDroppedAttributesRetainedAsExemplarFilteredAttributes_histogram() {
-    InMemoryMetricReader reader = InMemoryMetricReader.create();
+  @ParameterizedTest
+  @MethodSource("exemplarReaders")
+  void histogramExemplarRetainsAdviceFilteredAttributes(InMemoryMetricReader reader) {
     meterProvider =
         SdkMeterProvider.builder()
             .setExemplarFilter(ExemplarFilter.alwaysOn())
@@ -219,22 +216,20 @@ class AttributesAdviceTest {
     assertThat(reader.collectAllMetrics())
         .satisfiesExactly(metric ->
             assertThat(metric)
-                .hasHistogramSatisfying(h ->
-                    h.hasPointsSatisfying(point ->
-                        point
-                            .hasAttributesSatisfyingExactly(
-                                equalTo(stringKey("key1"), "1"), equalTo(stringKey("key2"), "2"))
-                            .hasExemplarsSatisfying(exemplar ->
-                                exemplar.hasFilteredAttributes(
-                                    Attributes.builder().put(stringKey("key3"), "3").build())))));
+                .hasHistogramPointsSatisfying(point ->
+                    point
+                        .hasSum(1.0)
+                        .hasAttributesSatisfyingExactly(
+                            equalTo(stringKey("key1"), "1"), equalTo(stringKey("key2"), "2"))
+                        .hasExemplarsSatisfying(exemplar ->
+                            exemplar
+                                .hasValue(1.0)
+                                .hasFilteredAttributes(Attributes.of(stringKey("key3"), "3")))));
   }
 
-  // When a View matches, it supersedes the instrument's Attributes advice for the metric point.
-  // The Exemplar's filtered attributes must still reconstruct the original measurement, so they
-  // reflect the attributes dropped by the View rather than by the superseded advice.
-  @Test
-  void adviceAndView_exemplarRetainsAttributesDroppedByView() {
-    InMemoryMetricReader reader = InMemoryMetricReader.create();
+  @ParameterizedTest
+  @MethodSource("exemplarReaders")
+  void exemplarRetainsViewFilteredAttributesWhenAdviceIsOverridden(InMemoryMetricReader reader) {
     meterProvider =
         SdkMeterProvider.builder()
             .setExemplarFilter(ExemplarFilter.alwaysOn())
@@ -255,14 +250,21 @@ class AttributesAdviceTest {
     assertThat(reader.collectAllMetrics())
         .satisfiesExactly(metric ->
             assertThat(metric)
-                .hasLongSumSatisfying(sum ->
-                    sum.hasPointsSatisfying(point ->
-                        point
-                            .hasAttributesSatisfyingExactly(
-                                equalTo(stringKey("key2"), "2"), equalTo(stringKey("key3"), "3"))
-                            .hasExemplarsSatisfying(exemplar ->
-                                exemplar.hasFilteredAttributes(
-                                    Attributes.builder().put(stringKey("key1"), "1").build())))));
+                .hasLongSumPointsSatisfying(point ->
+                    point
+                        .hasValue(1)
+                        .hasAttributesSatisfyingExactly(
+                            equalTo(stringKey("key2"), "2"), equalTo(stringKey("key3"), "3"))
+                        .hasExemplarsSatisfying(exemplar ->
+                            exemplar
+                                .hasValue(1)
+                                .hasFilteredAttributes(Attributes.of(stringKey("key1"), "1")))));
+  }
+
+  private static Stream<Arguments> exemplarReaders() {
+    return Stream.of(
+        Arguments.argumentSet("cumulative", InMemoryMetricReader.create()),
+        Arguments.argumentSet("delta", InMemoryMetricReader.createDelta()));
   }
 
   static final class InstrumentsProvider implements ArgumentsProvider {
