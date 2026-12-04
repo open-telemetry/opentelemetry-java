@@ -213,7 +213,7 @@ class JdkHttpSenderTest {
 
   @ParameterizedTest
   @MethodSource("retryAfterArgs")
-  @SuppressWarnings("unchecked")
+  @SuppressWarnings("unchecked") // Mockito uses a raw class token for HttpResponse<InputStream>.
   void sendInternal_retryAfter(String retryAfter, long minDelayNanos, long maxDelayNanos)
       throws IOException, InterruptedException {
     java.net.http.HttpResponse<InputStream> retryableResponse =
@@ -334,7 +334,7 @@ class JdkHttpSenderTest {
             assertThat(httpClient.connectTimeout().get()).isEqualTo(Duration.ofSeconds(10)));
   }
 
-  @SuppressWarnings("unchecked")
+  @SuppressWarnings("unchecked") // Mockito uses a raw class token for HttpResponse<InputStream>.
   @Test
   void send_successfulResponse_callsOnResponse() throws Exception {
     java.net.http.HttpResponse<InputStream> mockJdkResponse =
@@ -382,7 +382,7 @@ class JdkHttpSenderTest {
     }
   }
 
-  @SuppressWarnings("unchecked")
+  @SuppressWarnings("unchecked") // Mockito uses a raw class token for HttpResponse<InputStream>.
   @Test
   void sendInternal_unsupportedContentEncoding_closesBody() throws Exception {
     AtomicBoolean closed = new AtomicBoolean();
@@ -496,7 +496,7 @@ class JdkHttpSenderTest {
     assertThat(responseRef.get()).isNull();
   }
 
-  @SuppressWarnings("unchecked")
+  @SuppressWarnings("unchecked") // Mockito uses a raw class token for HttpResponse<InputStream>.
   @Test
   void send_suppressesInstrumentation() throws Exception {
     java.net.http.HttpResponse<InputStream> mockJdkResponse =
