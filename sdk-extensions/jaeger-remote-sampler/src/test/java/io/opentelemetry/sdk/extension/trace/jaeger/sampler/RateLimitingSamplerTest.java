@@ -83,6 +83,22 @@ class RateLimitingSamplerTest {
     assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.RECORD_AND_SAMPLE);
   }
 
+  @Test
+  void reducingTheRateCapsTheTransferredCredits() {
+    TestClock clock = TestClock.create();
+    RateLimitingSampler sampler = new RateLimitingSampler(4, clock);
+
+    sampler.updateRate(2);
+
+    assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.RECORD_AND_SAMPLE);
+    assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.RECORD_AND_SAMPLE);
+    assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.DROP);
+
+    clock.advance(Duration.ofMillis(500));
+    assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.RECORD_AND_SAMPLE);
+    assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.DROP);
+  }
+
   private static SamplingResult sample(RateLimitingSampler sampler) {
     return sampler.shouldSample(
         spanContext, TRACE_ID, SPAN_NAME, SPAN_KIND, Attributes.empty(), Collections.emptyList());
