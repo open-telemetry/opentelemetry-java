@@ -100,6 +100,97 @@ public class SdkLoggerProviderBuilderTest {
         .isSameAs(resourceProvider);
   }
 
+  @Test
+  void setDefaultSdkResourceProvider_usedForResource() {
+    Resource customResource =
+        Resource.create(Attributes.of(AttributeKey.stringKey("key"), "value"));
+    SdkResourceProvider resourceProvider = SdkResourceProvider.create(customResource);
+
+    SdkLoggerProviderBuilder builder = SdkLoggerProvider.builder();
+    SdkLoggerProviderUtil.setDefaultSdkResourceProvider(builder, resourceProvider);
+    SdkLoggerProvider provider = builder.build();
+
+    assertThat(SdkLoggerProviderUtil.getSdkResourceProvider(provider)).isSameAs(resourceProvider);
+    assertThat(SdkLoggerProviderUtil.getSdkResourceProvider(provider).getResource())
+        .isEqualTo(customResource);
+  }
+
+  @ParameterizedTest
+  @MethodSource("resourceConfigurations")
+  void resource_afterSetDefaultSdkResourceProvider_overrides(
+      boolean addResource, Resource resource) {
+    Resource baseResource = Resource.create(Attributes.of(AttributeKey.stringKey("base"), "val"));
+    SdkResourceProvider baseProvider = SdkResourceProvider.create(baseResource);
+    SdkLoggerProviderBuilder builder = SdkLoggerProvider.builder();
+    SdkLoggerProviderUtil.setDefaultSdkResourceProvider(builder, baseProvider);
+
+    if (addResource) {
+      builder.addResource(resource);
+    } else {
+      builder.setResource(resource);
+    }
+
+    SdkLoggerProvider provider = builder.build();
+    assertThat(SdkLoggerProviderUtil.getSdkResourceProvider(provider).getResource())
+        .isEqualTo(addResource ? baseResource.merge(resource) : resource);
+  }
+
+  @Test
+  void setDefaultSdkResourceProvider_afterSetSdkResourceProvider_explicitWins() {
+    SdkResourceProvider explicitProvider =
+        SdkResourceProvider.create(
+            Resource.create(Attributes.of(AttributeKey.stringKey("explicit"), "val")));
+    SdkResourceProvider defaultProvider =
+        SdkResourceProvider.create(
+            Resource.create(Attributes.of(AttributeKey.stringKey("default"), "val")));
+
+    SdkLoggerProviderBuilder builder = SdkLoggerProvider.builder();
+    SdkLoggerProviderUtil.setSdkResourceProvider(builder, explicitProvider);
+    SdkLoggerProviderUtil.setDefaultSdkResourceProvider(builder, defaultProvider);
+
+    SdkLoggerProvider provider = builder.build();
+    assertThat(SdkLoggerProviderUtil.getSdkResourceProvider(provider)).isSameAs(explicitProvider);
+    assertThatThrownBy(() -> builder.setResource(Resource.empty()))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessage("Cannot call setResource after setSdkResourceProvider has been called.");
+  }
+
+  @Test
+  void setSdkResourceProvider_afterSetDefaultSdkResourceProvider_explicitWins() {
+    SdkResourceProvider defaultProvider =
+        SdkResourceProvider.create(
+            Resource.create(Attributes.of(AttributeKey.stringKey("default"), "val")));
+    SdkResourceProvider explicitProvider =
+        SdkResourceProvider.create(
+            Resource.create(Attributes.of(AttributeKey.stringKey("explicit"), "val")));
+
+    SdkLoggerProviderBuilder builder = SdkLoggerProvider.builder();
+    SdkLoggerProviderUtil.setDefaultSdkResourceProvider(builder, defaultProvider);
+    SdkLoggerProviderUtil.setSdkResourceProvider(builder, explicitProvider);
+
+    SdkLoggerProvider provider = builder.build();
+    assertThat(SdkLoggerProviderUtil.getSdkResourceProvider(provider)).isSameAs(explicitProvider);
+  }
+
+  @ParameterizedTest
+  @MethodSource("resourceConfigurations")
+  void setDefaultSdkResourceProvider_afterResource_ignored(boolean addResource, Resource resource) {
+    SdkResourceProvider defaultProvider =
+        SdkResourceProvider.create(
+            Resource.create(Attributes.of(AttributeKey.stringKey("default"), "val")));
+    SdkLoggerProviderBuilder builder = SdkLoggerProvider.builder();
+    if (addResource) {
+      builder.addResource(resource);
+    } else {
+      builder.setResource(resource);
+    }
+    SdkLoggerProviderUtil.setDefaultSdkResourceProvider(builder, defaultProvider);
+
+    SdkLoggerProvider provider = builder.build();
+    assertThat(SdkLoggerProviderUtil.getSdkResourceProvider(provider).getResource())
+        .isEqualTo(addResource ? Resource.getDefault().merge(resource) : resource);
+  }
+
   private static Stream<Arguments> resourceConfigurations() {
     Resource customResource =
         Resource.create(Attributes.of(AttributeKey.stringKey("key"), "value"));
