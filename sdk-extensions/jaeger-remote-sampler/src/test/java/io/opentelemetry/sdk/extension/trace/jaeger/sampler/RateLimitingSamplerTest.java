@@ -99,6 +99,21 @@ class RateLimitingSamplerTest {
     assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.DROP);
   }
 
+  @Test
+  void timeAtZeroRateDoesNotAccumulateCredits() {
+    TestClock clock = TestClock.create();
+    RateLimitingSampler sampler = new RateLimitingSampler(2, clock);
+
+    sampler.updateRate(0);
+    clock.advance(Duration.ofSeconds(10));
+    assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.DROP);
+
+    sampler.updateRate(4);
+    assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.DROP);
+    clock.advance(Duration.ofMillis(250));
+    assertThat(sample(sampler).getDecision()).isEqualTo(SamplingDecision.RECORD_AND_SAMPLE);
+  }
+
   private static SamplingResult sample(RateLimitingSampler sampler) {
     return sampler.shouldSample(
         spanContext, TRACE_ID, SPAN_NAME, SPAN_KIND, Attributes.empty(), Collections.emptyList());
