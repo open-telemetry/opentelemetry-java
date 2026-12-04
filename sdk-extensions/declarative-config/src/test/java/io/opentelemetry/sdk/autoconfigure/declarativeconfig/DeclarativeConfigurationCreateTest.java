@@ -22,7 +22,6 @@ import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.OpenTelemetryConfigurationModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.SpanProcessorModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.TracerProviderModel;
-import io.opentelemetry.sdk.internal.ExtendedOpenTelemetrySdk;
 import io.opentelemetry.sdk.resources.ResourceBuilder;
 import io.opentelemetry.sdk.trace.samplers.ParentBasedSamplerBuilder;
 import java.io.ByteArrayInputStream;
@@ -123,7 +122,16 @@ class DeclarativeConfigurationCreateTest {
     examples.addAll(Arrays.asList(Objects.requireNonNull(examplesDir.listFiles())));
     examples.addAll(Arrays.asList(Objects.requireNonNull(snippetsDir.listFiles())));
 
-    return examples.stream().map(file -> Arguments.argumentSet(file.getName(), file));
+    return examples.stream()
+        // Examples that rely on external legacy ComponentProvider artifacts
+        // (opentelemetry-resources, opentelemetry-aws-xray-propagator) require
+        // opentelemetry-api-incubator; they are covered in
+        // DeclarativeConfigurationExamplesIncubatingTest.
+        .filter(file ->
+            !file.getName().equals("otel-getting-started.yaml")
+                && !file.getName().equals("Resource_kitchen_sink.yaml")
+                && !file.getName().equals("Propagator_kitchen_sink.yaml"))
+        .map(file -> Arguments.argumentSet(file.getName(), file));
   }
 
   @Test
@@ -181,7 +189,7 @@ class DeclarativeConfigurationCreateTest {
             .setProcessors(
                 Collections.singletonList(
                     new SpanProcessorModel().setExtensionProperty("test", null))));
-    ExtendedOpenTelemetrySdk sdk =
+    OpenTelemetrySdk sdk =
         DeclarativeConfiguration.create(
                 model,
                 // customizer is TestDeclarativeConfigurationCustomizerProvider
