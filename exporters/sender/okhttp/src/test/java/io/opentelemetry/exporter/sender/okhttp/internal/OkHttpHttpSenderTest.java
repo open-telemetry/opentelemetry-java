@@ -372,8 +372,8 @@ class OkHttpHttpSenderTest {
 
   @Test
   void requestBody_compressedWriterThrows_closesCompressedSink() throws Exception {
-    // A throw from writeMessage used to skip the compressedSink.close() line below it, leaking
-    // the compressor's native Deflater.
+    // A throw from writeMessage must still close the compressed sink, which ensures deterministic
+    // release of the compressor's native Deflater.
     AtomicInteger streamCloseCount = new AtomicInteger();
     Compressor trackingCompressor =
         new Compressor() {
@@ -429,7 +429,7 @@ class OkHttpHttpSenderTest {
         .hasMessage("boom");
     assertThat(streamCloseCount.get())
         .withFailMessage(
-            "compressed sink was not closed after writeMessage threw; native Deflater leaked")
+            "gzip wrapper was not closed, so its native state release is deferred to GC")
         .isEqualTo(1);
   }
 

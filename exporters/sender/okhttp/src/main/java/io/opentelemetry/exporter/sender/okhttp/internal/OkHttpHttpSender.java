@@ -214,12 +214,8 @@ public final class OkHttpHttpSender implements HttpSender {
       long readUpTo =
           maxResponseBodySize == Long.MAX_VALUE ? Long.MAX_VALUE : maxResponseBodySize + 1;
       Buffer buffer = new Buffer();
-      // The GzipSource wrapper owns a native Inflater that must be released. The underlying
-      // body.source() is owned by `body` (already in the outer try-with-resources), so only
-      // close it when we created the wrapper.
-      Source source = null;
-      try {
-        source = decompress ? new GzipSource(body.source()) : body.source();
+      // Closing the GzipSource wrapper ensures deterministic release of its native Inflater.
+      try (Source source = decompress ? new GzipSource(body.source()) : body.source()) {
         while (buffer.size() <= maxResponseBodySize) {
           long n = source.read(buffer, readUpTo - buffer.size());
           if (n == -1L) {
@@ -233,14 +229,6 @@ public final class OkHttpHttpSender implements HttpSender {
                 + OkHttpHttpSender.class.getName()
                 + " for details.");
         logger.log(Level.FINE, "Failed to read response body", e);
-      } finally {
-        if (decompress && source != null) {
-          try {
-            source.close();
-          } catch (IOException e) {
-            logger.log(Level.WARNING, "Failed to close gzip response source", e);
-          }
-        }
       }
 
       if (buffer.size() > maxResponseBodySize) {

@@ -18,10 +18,13 @@ import io.opentelemetry.sdk.common.export.GrpcResponse;
 import io.opentelemetry.sdk.common.export.GrpcStatusCode;
 import io.opentelemetry.sdk.common.export.MessageWriter;
 import io.opentelemetry.sdk.common.export.RetryPolicy;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.ConnectException;
 import java.net.ServerSocket;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.security.Security;
 import java.time.Duration;
 import java.util.Collections;
@@ -34,6 +37,7 @@ import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.GZIPOutputStream;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLException;
 import okhttp3.Headers;
@@ -106,6 +110,75 @@ class OkHttpGrpcSenderTest {
     assertThat(responseRef.get().getStatusDescription()).isEqualTo("retry me");
     assertThat(responseRef.get().getResponseMessage())
         .containsExactly((byte) 'o', (byte) 'k', (byte) '!');
+  }
+
+  @Test
+  void handleResponse_gzipResponse_success() throws IOException {
+    OkHttpGrpcSender sender = createSender(Long.MAX_VALUE);
+    AtomicReference<GrpcResponse> responseRef = new AtomicReference<>();
+    byte[] message = "ok!".getBytes(StandardCharsets.UTF_8);
+
+    sender.handleResponse(
+        gzipEncodedResponse(compressedFrame(gzip(message)), "0"), responseRef::set);
+
+    assertThat(responseRef.get().getStatusCode()).isEqualTo(GrpcStatusCode.OK);
+    assertThat(responseRef.get().getResponseMessage()).containsExactly(message);
+  }
+
+  @Test
+  void handleResponse_gzipResponse_oversized() throws IOException {
+    // The compressed payload fits within the limit, but the decompressed message does not.
+    long maxResponseBodySize = 128;
+    byte[] compressed = gzip(new byte[4096]);
+    assertThat((long) compressed.length).isLessThan(maxResponseBodySize);
+    OkHttpGrpcSender sender = createSender(maxResponseBodySize);
+    AtomicReference<GrpcResponse> responseRef = new AtomicReference<>();
+
+    sender.handleResponse(gzipEncodedResponse(compressedFrame(compressed), "0"), responseRef::set);
+
+    assertThat(responseRef.get().getStatusCode()).isEqualTo(GrpcStatusCode.RESOURCE_EXHAUSTED);
+    assertThat(responseRef.get().getResponseMessage()).isEmpty();
+  }
+
+  @Test
+  void handleResponse_gzipResponse_corrupt() {
+    OkHttpGrpcSender sender = createSender(Long.MAX_VALUE);
+    AtomicReference<GrpcResponse> responseRef = new AtomicReference<>();
+    byte[] notGzip = "not gzip".getBytes(StandardCharsets.UTF_8);
+
+    sender.handleResponse(gzipEncodedResponse(compressedFrame(notGzip), "14"), responseRef::set);
+
+    assertThat(responseRef.get().getStatusCode()).isEqualTo(GrpcStatusCode.UNAVAILABLE);
+    assertThat(responseRef.get().getResponseMessage()).isEmpty();
+  }
+
+  private static byte[] gzip(byte[] bytes) throws IOException {
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    try (GZIPOutputStream gzipOut = new GZIPOutputStream(out)) {
+      gzipOut.write(bytes);
+    }
+    return out.toByteArray();
+  }
+
+  /** Builds a gRPC message frame with the compression flag set. */
+  private static byte[] compressedFrame(byte[] payload) {
+    return ByteBuffer.allocate(5 + payload.length)
+        .put((byte) 1)
+        .putInt(payload.length)
+        .put(payload)
+        .array();
+  }
+
+  private static Response gzipEncodedResponse(byte[] frame, String grpcStatus) {
+    return new Response.Builder()
+        .request(new Request.Builder().url("http://localhost/").build())
+        .protocol(Protocol.HTTP_2)
+        .code(200)
+        .header("grpc-encoding", "gzip")
+        .body(ResponseBody.create(frame, GRPC_MEDIA_TYPE))
+        .message("HTTP message")
+        .trailers(() -> Headers.of("grpc-status", grpcStatus))
+        .build();
   }
 
   private static OkHttpGrpcSender createSender(long maxResponseBodySize) {
