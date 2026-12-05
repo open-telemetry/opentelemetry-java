@@ -375,8 +375,7 @@ public final class OkHttpGrpcSender implements GrpcSender {
           onResponse.accept(responseUnsupportedGrpcEncoding(encoding), false);
           return;
         }
-        try {
-          GzipSource gzipSource = new GzipSource(wireBuffer);
+        try (GzipSource gzipSource = new GzipSource(wireBuffer)) {
           Buffer decompressedBuffer = new Buffer();
           while (decompressedBuffer.size() <= maxResponseBodySize) {
             long n = gzipSource.read(decompressedBuffer, readUpTo - decompressedBuffer.size());

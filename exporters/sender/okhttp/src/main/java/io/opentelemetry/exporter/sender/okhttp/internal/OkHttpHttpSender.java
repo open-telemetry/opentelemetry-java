@@ -214,8 +214,8 @@ public final class OkHttpHttpSender implements HttpSender {
       long readUpTo =
           maxResponseBodySize == Long.MAX_VALUE ? Long.MAX_VALUE : maxResponseBodySize + 1;
       Buffer buffer = new Buffer();
-      try {
-        Source source = decompress ? new GzipSource(body.source()) : body.source();
+      // Closing the GzipSource wrapper ensures deterministic release of its native Inflater.
+      try (Source source = decompress ? new GzipSource(body.source()) : body.source()) {
         while (buffer.size() <= maxResponseBodySize) {
           long n = source.read(buffer, readUpTo - buffer.size());
           if (n == -1L) {
@@ -313,10 +313,12 @@ public final class OkHttpHttpSender implements HttpSender {
     @Override
     public void writeTo(BufferedSink bufferedSink) throws IOException {
       if (compressor != null) {
-        BufferedSink compressedSink =
-            Okio.buffer(Okio.sink(compressor.compress(bufferedSink.outputStream())));
-        requestBodyWriter.writeMessage(compressedSink.outputStream());
-        compressedSink.close();
+        // writeMessage can throw, which must still close the compressed sink to release the
+        // underlying GZIPOutputStream's native Deflater.
+        try (BufferedSink compressedSink =
+            Okio.buffer(Okio.sink(compressor.compress(bufferedSink.outputStream())))) {
+          requestBodyWriter.writeMessage(compressedSink.outputStream());
+        }
       } else {
         requestBodyWriter.writeMessage(bufferedSink.outputStream());
       }
