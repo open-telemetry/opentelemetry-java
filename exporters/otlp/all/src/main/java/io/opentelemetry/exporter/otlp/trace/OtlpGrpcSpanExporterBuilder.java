@@ -219,11 +219,7 @@ public final class OtlpGrpcSpanExporterBuilder {
 
   /**
    * Set the retry policy, or {@code null} to disable retry. Retry policy is {@link
-   * RetryPolicy#getDefault()} by default.
-   *
-   * <p>The grpc-java sender ({@code opentelemetry-exporter-sender-grpc-managed-channel}) delegates
-   * retries to its {@link ManagedChannel}, including when it creates a fallback channel. To
-   * customize retries with this sender, configure a channel and pass it to {@link #setChannel}.
+   * RetryPolicy#getDefault()} by default
    *
    * @since 1.28.0
    */
