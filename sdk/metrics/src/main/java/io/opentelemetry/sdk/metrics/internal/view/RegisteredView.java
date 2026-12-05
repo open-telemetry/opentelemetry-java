@@ -26,6 +26,7 @@ import javax.annotation.concurrent.Immutable;
 @Immutable
 public abstract class RegisteredView {
 
+  @SuppressWarnings("TooManyParameters")
   public static RegisteredView create(
       InstrumentSelector selector,
       View view,

@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Predicate;
+import javax.annotation.Nullable;
 import javax.annotation.concurrent.Immutable;
 
 /**
@@ -58,7 +59,7 @@ final class CompositeAndPredicate implements Predicate<String> {
   }
 
   @Override
-  public boolean equals(Object o) {
+  public boolean equals(@Nullable Object o) {
     if (this == o) {
       return true;
     }
@@ -71,7 +72,7 @@ final class CompositeAndPredicate implements Predicate<String> {
 
   @Override
   public int hashCode() {
-    return predicates.hashCode();
+    return Objects.hashCode(predicates);
   }
 
   @Override

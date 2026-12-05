@@ -10,6 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.function.Predicate;
+import nl.jqno.equalsverifier.EqualsVerifier;
 import org.junit.jupiter.api.Test;
 
 class CompositeAndPredicateTest {
@@ -52,5 +53,8 @@ class CompositeAndPredicateTest {
     Predicate<String> nested = CompositeAndPredicate.create(Arrays.asList(c1, p3));
     Predicate<String> flat = CompositeAndPredicate.create(Arrays.asList(p1, p2, p3));
     assertThat(nested).isEqualTo(flat).hasSameHashCodeAs(flat);
+    assertThat(c1.toString()).startsWith("CompositeAndPredicate{[");
+
+    EqualsVerifier.forClass(CompositeAndPredicate.class).verify();
   }
 }

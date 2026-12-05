@@ -82,6 +82,11 @@ class MeterProviderFactoryTest {
                 new MeterProviderModel(), ExperimentalViewMatchingModeModel.COMPOSABLE),
             setViewMatchingMode(SdkMeterProvider.builder(), ViewMatchingMode.COMPOSABLE).build()),
         Arguments.argumentSet(
+            "with view matching mode independent",
+            MeterProviderModelAccessor.setViewMatchingMode(
+                new MeterProviderModel(), ExperimentalViewMatchingModeModel.INDEPENDENT),
+            setViewMatchingMode(SdkMeterProvider.builder(), ViewMatchingMode.INDEPENDENT).build()),
+        Arguments.argumentSet(
             "with reader view and meter configurator",
             MeterProviderModelAccessor.setMeterConfigurator(
                     new MeterProviderModel()
