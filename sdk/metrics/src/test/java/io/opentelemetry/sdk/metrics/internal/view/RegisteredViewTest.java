@@ -35,7 +35,11 @@ class RegisteredViewTest {
                         .build(),
                     AttributesFilters.ALLOW_ALL,
                     MetricStorage.DEFAULT_MAX_CARDINALITY,
-                    SourceInfo.fromCurrentStack())
+                    SourceInfo.fromCurrentStack(),
+                    null,
+                    Aggregation.sum(),
+                    null,
+                    null)
                 .toString())
         .startsWith(
             "RegisteredView{"
