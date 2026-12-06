@@ -39,7 +39,7 @@ public final class RetryUtil {
 
   private static final Set<String> RETRYABLE_GRPC_STATUS_CODES;
   private static final Set<Integer> RETRYABLE_HTTP_STATUS_CODES =
-      Collections.unmodifiableSet(new HashSet<>(Arrays.asList(429, 502, 503, 504)));
+      Collections.unmodifiableSet(new HashSet<>(Arrays.asList(408, 429, 502, 503, 504)));
   private static final String LEAP_SECOND = " 23:59:60 ";
   private static final DateTimeFormatter RFC_850_DATE =
       new DateTimeFormatterBuilder()
