@@ -69,6 +69,9 @@ final class MetricReaderFactory
       if (model.getInterval() != null) {
         builder.setInterval(Duration.ofMillis(model.getInterval()));
       }
+      if (model.getTimeout() != null) {
+        builder.setExporterTimeout(Duration.ofMillis(model.getTimeout()));
+      }
       CardinalityLimitSelector cardinalityLimitSelector = null;
       if (model.getCardinalityLimits() != null) {
         cardinalityLimitSelector =
