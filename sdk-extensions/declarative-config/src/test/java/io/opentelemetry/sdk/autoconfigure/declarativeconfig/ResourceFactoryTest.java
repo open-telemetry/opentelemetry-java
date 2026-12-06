@@ -27,11 +27,13 @@ import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.resources.ResourceBuilder;
 import io.opentelemetry.sdk.resources.internal.Entity;
 import io.opentelemetry.sdk.resources.internal.EntityUtil;
+import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -44,7 +46,47 @@ class ResourceFactoryTest {
   @ParameterizedTest
   @MethodSource("createArgs")
   void create(ResourceModel model, Resource expectedResource) {
-    assertThat(ResourceFactory.getInstance().create(model, context)).isEqualTo(expectedResource);
+    assertThat(ResourceFactory.getInstance().create(model, context).getResource())
+        .isEqualTo(expectedResource);
+  }
+
+  @Test
+  void create_preservesNamedContributions() {
+    ResourceModel model =
+        ResourceModelAccessor.setDetection(
+                new ResourceModel(),
+                new ExperimentalResourceDetectionModel()
+                    .setDetectors(
+                        Arrays.asList(
+                            new ExperimentalResourceDetectorModel()
+                                .setAdditionalProperty("order_first", null),
+                            new ExperimentalResourceDetectorModel()
+                                .setAdditionalProperty("shape_color", null))))
+            .setAttributesList("list.key=list.val")
+            .setAttributes(
+                Collections.singletonList(
+                    new AttributeNameValueModel().setName("service.name").setValue("my-service")))
+            .setSchemaUrl("http://foo");
+
+    SdkResourceProvider provider = ResourceFactory.getInstance().create(model, context);
+
+    assertThat(provider.toString())
+        .contains(
+            "ConstantResourceDetector{name=default",
+            "ConstantResourceDetector{name=order_first",
+            "ConstantResourceDetector{name=shape_color",
+            "ConstantResourceDetector{name=attributes_list",
+            "ConstantResourceDetector{name=attributes");
+    assertThat(provider.getResource())
+        .isEqualTo(
+            Resource.getDefault().toBuilder()
+                .put("order", "first")
+                .put("color", "red")
+                .put("shape", "square")
+                .put("list.key", "list.val")
+                .put("service.name", "my-service")
+                .setSchemaUrl("http://foo")
+                .build());
   }
 
   private static Stream<Arguments> createArgs() {
@@ -92,7 +134,7 @@ class ResourceFactoryTest {
                             .setAdditionalProperty("shape_color", null)))
                 .setAttributes(
                     new IncludeExcludeModel().setIncluded(included).setExcluded(excluded)));
-    Resource resource = ResourceFactory.getInstance().create(resourceModel, context);
+    Resource resource = ResourceFactory.getInstance().create(resourceModel, context).getResource();
     assertThat(resource).isEqualTo(expectedResource);
   }
 
@@ -200,7 +242,8 @@ class ResourceFactoryTest {
         ResourceFactory.getInstance()
             .create(
                 model,
-                entityDetectorContext(EntityUtil.createResource(Collections.singletonList(host))));
+                entityDetectorContext(EntityUtil.createResource(Collections.singletonList(host))))
+            .getResource();
 
     if (!expectedId.equals(host.getId())) {
       assertThat(EntityUtil.getEntities(resource))
@@ -260,7 +303,8 @@ class ResourceFactoryTest {
             .create(
                 model,
                 entityDetectorContext(
-                    EntityUtil.createResource(Collections.singletonList(service))));
+                    EntityUtil.createResource(Collections.singletonList(service))))
+            .getResource();
     assertThat(EntityUtil.getEntities(resource))
         .containsExactlyElementsOf(EntityUtil.getEntities(Resource.getDefault()));
     assertThat(resource)

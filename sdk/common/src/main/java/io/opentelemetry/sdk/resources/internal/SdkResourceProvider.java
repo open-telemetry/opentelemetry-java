@@ -11,6 +11,7 @@ import io.opentelemetry.sdk.resources.Resource;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.UnaryOperator;
 
 /**
  * Provides the {@link Resource} used by the SDK by merging the results of a configured, ordered
@@ -35,10 +36,14 @@ public final class SdkResourceProvider {
     this.cachedResource = cachedResource;
   }
 
-  static SdkResourceProvider createFromDetectors(List<ResourceDetector> detectors) {
+  static SdkResourceProvider createFromDetectors(
+      List<ResourceDetector> detectors, UnaryOperator<Resource> resourceCustomizer) {
     List<ResourceDetector> detectorSnapshot =
         Collections.unmodifiableList(new ArrayList<>(detectors));
-    return new SdkResourceProvider(detectorSnapshot, merge(detectorSnapshot));
+    Resource customized =
+        requireNonNull(
+            resourceCustomizer.apply(merge(detectorSnapshot)), "resourceCustomizer returned null");
+    return new SdkResourceProvider(detectorSnapshot, customized);
   }
 
   /** Returns a new {@link SdkResourceProviderBuilder}. */

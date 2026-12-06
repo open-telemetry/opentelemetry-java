@@ -32,20 +32,13 @@ import javax.annotation.Nullable;
 public final class SdkTracerProviderBuilder {
   private static final Sampler DEFAULT_SAMPLER = Sampler.parentBased(Sampler.alwaysOn());
 
-  private enum ResourceSource {
-    UNSET,
-    DEFAULT_PROVIDER,
-    EXPLICIT_RESOURCE,
-    EXPLICIT_PROVIDER
-  }
-
   private final List<SpanProcessor> spanProcessors = new ArrayList<>();
 
   private Clock clock = Clock.getDefault();
   private IdGenerator idsGenerator = IdGenerator.random();
   private Resource resource = Resource.getDefault();
+  private boolean resourceExplicitlySet = false;
   @Nullable private SdkResourceProvider resourceProvider;
-  private ResourceSource resourceSource = ResourceSource.UNSET;
   private Supplier<SpanLimits> spanLimitsSupplier = SpanLimits::getDefault;
   private Sampler sampler = DEFAULT_SAMPLER;
   private ScopeConfiguratorBuilder<TracerConfig> tracerConfiguratorBuilder =
@@ -99,13 +92,12 @@ public final class SdkTracerProviderBuilder {
    */
   public SdkTracerProviderBuilder setResource(Resource resource) {
     requireNonNull(resource, "resource");
-    if (resourceSource == ResourceSource.EXPLICIT_PROVIDER) {
+    if (resourceProvider != null) {
       throw new IllegalStateException(
           "Cannot call setResource after setSdkResourceProvider has been called.");
     }
     this.resource = resource;
-    this.resourceProvider = null;
-    this.resourceSource = ResourceSource.EXPLICIT_RESOURCE;
+    this.resourceExplicitlySet = true;
     return this;
   }
 
@@ -119,14 +111,12 @@ public final class SdkTracerProviderBuilder {
    */
   public SdkTracerProviderBuilder addResource(Resource resource) {
     Objects.requireNonNull(resource, "resource");
-    if (resourceSource == ResourceSource.EXPLICIT_PROVIDER) {
+    if (resourceProvider != null) {
       throw new IllegalStateException(
           "Cannot call addResource after setSdkResourceProvider has been called.");
     }
-    Resource current = resourceProvider != null ? resourceProvider.getResource() : this.resource;
-    this.resource = current.merge(resource);
-    this.resourceProvider = null;
-    this.resourceSource = ResourceSource.EXPLICIT_RESOURCE;
+    this.resource = this.resource.merge(resource);
+    this.resourceExplicitlySet = true;
     return this;
   }
 
@@ -142,35 +132,11 @@ public final class SdkTracerProviderBuilder {
    */
   SdkTracerProviderBuilder setSdkResourceProvider(SdkResourceProvider resourceProvider) {
     requireNonNull(resourceProvider, "resourceProvider");
-    if (resourceSource == ResourceSource.EXPLICIT_RESOURCE) {
+    if (resourceExplicitlySet) {
       throw new IllegalStateException(
           "Cannot call setSdkResourceProvider after setResource or addResource has been called.");
     }
     this.resourceProvider = resourceProvider;
-    this.resourceSource = ResourceSource.EXPLICIT_PROVIDER;
-    return this;
-  }
-
-  /**
-   * Sets the default {@link SdkResourceProvider} used if neither a {@link Resource} nor an {@link
-   * SdkResourceProvider} was explicitly configured.
-   *
-   * <p>Unlike {@link #setSdkResourceProvider(SdkResourceProvider)}, this does not prevent
-   * subsequent calls to {@link #setResource(Resource)} or {@link #addResource(Resource)} from
-   * overriding or merging with this provider's resource, and is a no-op if a resource or provider
-   * has already been explicitly set.
-   *
-   * <p>This method is experimental so not public. You may reflectively call it using {@link
-   * SdkTracerProviderUtil#setDefaultSdkResourceProvider(SdkTracerProviderBuilder,
-   * SdkResourceProvider)}.
-   */
-  SdkTracerProviderBuilder setDefaultSdkResourceProvider(SdkResourceProvider resourceProvider) {
-    requireNonNull(resourceProvider, "resourceProvider");
-    if (resourceSource == ResourceSource.UNSET
-        || resourceSource == ResourceSource.DEFAULT_PROVIDER) {
-      this.resourceProvider = resourceProvider;
-      this.resourceSource = ResourceSource.DEFAULT_PROVIDER;
-    }
     return this;
   }
 

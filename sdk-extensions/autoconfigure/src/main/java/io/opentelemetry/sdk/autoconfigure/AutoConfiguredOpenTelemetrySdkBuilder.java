@@ -25,22 +25,20 @@ import io.opentelemetry.sdk.logs.LogRecordProcessor;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
 import io.opentelemetry.sdk.logs.SdkLoggerProviderBuilder;
 import io.opentelemetry.sdk.logs.export.LogRecordExporter;
-import io.opentelemetry.sdk.logs.internal.SdkLoggerProviderUtil;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.metrics.SdkMeterProviderBuilder;
 import io.opentelemetry.sdk.metrics.export.MetricExporter;
 import io.opentelemetry.sdk.metrics.export.MetricReader;
-import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
 import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.SdkTracerProviderBuilder;
 import io.opentelemetry.sdk.trace.SpanProcessor;
 import io.opentelemetry.sdk.trace.export.SpanExporter;
-import io.opentelemetry.sdk.trace.internal.SdkTracerProviderUtil;
 import io.opentelemetry.sdk.trace.samplers.Sampler;
 import java.io.Closeable;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -148,6 +146,13 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
    * customization. The return value of the {@link BiFunction} will replace the passed-in argument.
    *
    * <p>Multiple calls will execute the customizers in order.
+   *
+   * <p>Prefer {@link #addResourceCustomizer(BiFunction)} instead of calling {@link
+   * SdkTracerProviderBuilder#setResource(Resource)} or {@link
+   * SdkTracerProviderBuilder#addResource(Resource)} on the builder. Modifying the resource at the
+   * signal provider level can opt that signal out of the shared SDK resource provider, and {@link
+   * SdkTracerProviderBuilder#setResource(Resource)} replaces detected resources and any results
+   * from {@link #addResourceCustomizer(BiFunction)}.
    */
   @Override
   public AutoConfiguredOpenTelemetrySdkBuilder addTracerProviderCustomizer(
@@ -292,6 +297,13 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
    * customization. The return value of the {@link BiFunction} will replace the passed-in argument.
    *
    * <p>Multiple calls will execute the customizers in order.
+   *
+   * <p>Prefer {@link #addResourceCustomizer(BiFunction)} instead of calling {@link
+   * SdkMeterProviderBuilder#setResource(Resource)} or {@link
+   * SdkMeterProviderBuilder#addResource(Resource)} on the builder. Modifying the resource at the
+   * signal provider level can opt that signal out of the shared SDK resource provider, and {@link
+   * SdkMeterProviderBuilder#setResource(Resource)} replaces detected resources and any results from
+   * {@link #addResourceCustomizer(BiFunction)}.
    */
   @Override
   public AutoConfiguredOpenTelemetrySdkBuilder addMeterProviderCustomizer(
@@ -339,6 +351,13 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
    * customization. The return value of the {@link BiFunction} will replace the passed-in argument.
    *
    * <p>Multiple calls will execute the customizers in order.
+   *
+   * <p>Prefer {@link #addResourceCustomizer(BiFunction)} instead of calling {@link
+   * SdkLoggerProviderBuilder#setResource(Resource)} or {@link
+   * SdkLoggerProviderBuilder#addResource(Resource)} on the builder. Modifying the resource at the
+   * signal provider level can opt that signal out of the shared SDK resource provider, and {@link
+   * SdkLoggerProviderBuilder#setResource(Resource)} replaces detected resources and any results
+   * from {@link #addResourceCustomizer(BiFunction)}.
    */
   @Override
   public AutoConfiguredOpenTelemetrySdkBuilder addLoggerProviderCustomizer(
@@ -471,8 +490,9 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
     }
     ConfigProperties config = getConfig();
 
-    Resource resource =
-        ResourceConfiguration.configureResource(config, spiHelper, resourceCustomizer);
+    SdkResourceProvider resourceProvider =
+        ResourceConfiguration.configureResourceProvider(config, spiHelper, resourceCustomizer);
+    Resource resource = resourceProvider.getResource();
 
     // Track any closeable resources created throughout configuration. If an exception short
     // circuits configuration, partially configured components will be closed.
@@ -488,7 +508,7 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
 
       boolean sdkEnabled = !config.getBoolean("otel.sdk.disabled", false);
       if (sdkEnabled) {
-        configureSdk(sdkBuilder, config, resource, spiHelper, closeables);
+        configureSdk(sdkBuilder, config, resourceProvider, spiHelper, closeables);
       }
 
       OpenTelemetrySdk openTelemetrySdk = sdkBuilder.build();
@@ -518,14 +538,13 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
   void configureSdk(
       OpenTelemetrySdkBuilder sdkBuilder,
       ConfigProperties config,
-      Resource resource,
+      SdkResourceProvider resourceProvider,
       SpiHelper spiHelper,
       List<Closeable> closeables) {
-    SdkResourceProvider resourceProvider = SdkResourceProvider.create(resource);
+    Resource resource = resourceProvider.getResource();
 
     SdkMeterProviderBuilder meterProviderBuilder = SdkMeterProvider.builder();
-    SdkMeterProviderUtil.setDefaultSdkResourceProvider(meterProviderBuilder, resourceProvider);
-
+    meterProviderBuilder.setResource(resource);
     MeterProviderConfiguration.configureMeterProvider(
         meterProviderBuilder,
         config,
@@ -534,11 +553,12 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
         metricExporterCustomizer,
         closeables);
     meterProviderBuilder = meterProviderCustomizer.apply(meterProviderBuilder, config);
+    maybeAttachSdkResourceProvider(meterProviderBuilder, resourceProvider, resource);
     SdkMeterProvider meterProvider = meterProviderBuilder.build();
     closeables.add(meterProvider);
 
     SdkTracerProviderBuilder tracerProviderBuilder = SdkTracerProvider.builder();
-    SdkTracerProviderUtil.setDefaultSdkResourceProvider(tracerProviderBuilder, resourceProvider);
+    tracerProviderBuilder.setResource(resource);
     TracerProviderConfiguration.configureTracerProvider(
         tracerProviderBuilder,
         config,
@@ -549,11 +569,12 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
         samplerCustomizer,
         closeables);
     tracerProviderBuilder = tracerProviderCustomizer.apply(tracerProviderBuilder, config);
+    maybeAttachSdkResourceProvider(tracerProviderBuilder, resourceProvider, resource);
     SdkTracerProvider tracerProvider = tracerProviderBuilder.build();
     closeables.add(tracerProvider);
 
     SdkLoggerProviderBuilder loggerProviderBuilder = SdkLoggerProvider.builder();
-    SdkLoggerProviderUtil.setDefaultSdkResourceProvider(loggerProviderBuilder, resourceProvider);
+    loggerProviderBuilder.setResource(resource);
     LoggerProviderConfiguration.configureLoggerProvider(
         loggerProviderBuilder,
         config,
@@ -563,6 +584,7 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
         logRecordProcessorCustomizer,
         closeables);
     loggerProviderBuilder = loggerProviderCustomizer.apply(loggerProviderBuilder, config);
+    maybeAttachSdkResourceProvider(loggerProviderBuilder, resourceProvider, resource);
     SdkLoggerProvider loggerProvider = loggerProviderBuilder.build();
     closeables.add(loggerProvider);
 
@@ -570,6 +592,30 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
         .setTracerProvider(tracerProvider)
         .setLoggerProvider(loggerProvider)
         .setMeterProvider(meterProvider);
+  }
+
+  private static void maybeAttachSdkResourceProvider(
+      Object providerBuilder, SdkResourceProvider resourceProvider, Resource configuredResource) {
+    try {
+      Class<?> builderClass = providerBuilder.getClass();
+      Field resourceProviderField = builderClass.getDeclaredField("resourceProvider");
+      resourceProviderField.setAccessible(true);
+      if (resourceProviderField.get(providerBuilder) != null) {
+        return;
+      }
+      Field resourceField = builderClass.getDeclaredField("resource");
+      resourceField.setAccessible(true);
+      if (configuredResource.equals(resourceField.get(providerBuilder))) {
+        Field resourceExplicitlySetField = builderClass.getDeclaredField("resourceExplicitlySet");
+        resourceExplicitlySetField.setAccessible(true);
+        resourceExplicitlySetField.setBoolean(providerBuilder, false);
+        resourceField.set(providerBuilder, Resource.getDefault());
+        resourceProviderField.set(providerBuilder, resourceProvider);
+      }
+    } catch (NoSuchFieldException | IllegalAccessException e) {
+      throw new IllegalStateException(
+          "Error attaching SdkResourceProvider on " + providerBuilder.getClass().getName(), e);
+    }
   }
 
   @Nullable

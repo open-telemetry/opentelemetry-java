@@ -10,6 +10,7 @@ import static java.util.Objects.requireNonNull;
 import io.opentelemetry.sdk.resources.Resource;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.UnaryOperator;
 import javax.annotation.Nullable;
 
 /**
@@ -22,6 +23,7 @@ import javax.annotation.Nullable;
 public final class SdkResourceProviderBuilder {
 
   private final List<ResourceDetector> detectors = new ArrayList<>();
+  private UnaryOperator<Resource> resourceCustomizer = UnaryOperator.identity();
 
   SdkResourceProviderBuilder() {}
 
@@ -51,6 +53,18 @@ public final class SdkResourceProviderBuilder {
   }
 
   /**
+   * Sets a customizer applied to the merged {@link Resource} after all detectors are merged.
+   *
+   * @param resourceCustomizer the customizer function
+   * @return this builder
+   */
+  public SdkResourceProviderBuilder setResourceCustomizer(
+      UnaryOperator<Resource> resourceCustomizer) {
+    this.resourceCustomizer = requireNonNull(resourceCustomizer, "resourceCustomizer");
+    return this;
+  }
+
+  /**
    * Returns a new {@link SdkResourceProvider}.
    *
    * @throws IllegalStateException if no resource has been added via {@link
@@ -61,6 +75,6 @@ public final class SdkResourceProviderBuilder {
       throw new IllegalStateException(
           "At least one Resource must be added via addConstantResource before calling build().");
     }
-    return SdkResourceProvider.createFromDetectors(detectors);
+    return SdkResourceProvider.createFromDetectors(detectors, resourceCustomizer);
   }
 }

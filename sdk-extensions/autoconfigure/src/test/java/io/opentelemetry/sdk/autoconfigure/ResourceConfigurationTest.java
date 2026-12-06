@@ -23,6 +23,7 @@ import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.resources.ResourceBuilder;
 import io.opentelemetry.sdk.resources.internal.Entity;
 import io.opentelemetry.sdk.resources.internal.EntityUtil;
+import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -69,6 +70,32 @@ class ResourceConfigurationTest {
                 .put("food", "cheesecake")
                 .put("shape", "square")
                 .build());
+  }
+
+  @Test
+  void configureResourceProvider_preservesNamedContributions() {
+    Map<String, String> props = new HashMap<>();
+    props.put("otel.service.name", "test-service");
+    props.put("otel.resource.attributes", "food=cheesecake,drink=juice");
+    props.put("otel.resource.disabled-keys", "drink");
+    ConfigProperties config = DefaultConfigProperties.create(props, componentLoader);
+
+    SdkResourceProvider provider =
+        ResourceConfiguration.configureResourceProvider(
+            config,
+            SpiHelper.create(ResourceConfigurationTest.class.getClassLoader()),
+            (r, c) -> r.toBuilder().put("custom", "val").build());
+
+    assertThat(provider.toString())
+        .contains(
+            "ConstantResourceDetector{name=default",
+            "ConstantResourceDetector{name=" + ServiceInstanceIdResourceProvider.class.getName(),
+            "ConstantResourceDetector{name=" + EnvironmentResourceProvider.class.getName());
+    assertThat(provider.getResource().getAttribute(stringKey("service.name")))
+        .isEqualTo("test-service");
+    assertThat(provider.getResource().getAttribute(stringKey("food"))).isEqualTo("cheesecake");
+    assertThat(provider.getResource().getAttribute(stringKey("drink"))).isNull();
+    assertThat(provider.getResource().getAttribute(stringKey("custom"))).isEqualTo("val");
   }
 
   @Test

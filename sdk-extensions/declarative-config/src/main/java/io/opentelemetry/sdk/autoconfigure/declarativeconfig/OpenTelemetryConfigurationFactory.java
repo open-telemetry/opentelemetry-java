@@ -81,11 +81,12 @@ final class OpenTelemetryConfigurationFactory
           PropagatorFactory.getInstance().create(model.getPropagator(), context));
     }
 
-    Resource resource = Resource.getDefault();
-    if (model.getResource() != null) {
-      resource = ResourceFactory.getInstance().create(model.getResource(), context);
-    }
-    SdkResourceProvider resourceProvider = SdkResourceProvider.create(resource);
+    SdkResourceProvider resourceProvider =
+        model.getResource() != null
+            ? ResourceFactory.getInstance().create(model.getResource(), context)
+            : SdkResourceProvider.builder()
+                .addConstantResource(Resource.getDefault(), "default")
+                .build();
 
     MeterProviderModel meterProviderModel = model.getMeterProvider();
     if (meterProviderModel == null) {
@@ -125,6 +126,7 @@ final class OpenTelemetryConfigurationFactory
     builder.setTracerProvider(context.addCloseable(tracerProviderBuilder.build()));
 
     return new DeclarativeConfigResult(
-        (ExtendedOpenTelemetrySdk) context.addCloseable(builder.build()), resource);
+        (ExtendedOpenTelemetrySdk) context.addCloseable(builder.build()),
+        resourceProvider.getResource());
   }
 }

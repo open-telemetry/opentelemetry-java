@@ -13,6 +13,7 @@ import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.sdk.resources.Resource;
 import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
 
 class SdkResourceProviderTest {
@@ -126,7 +127,8 @@ class SdkResourceProviderTest {
     CountingDetector first = new CountingDetector(RESOURCE_A);
     CountingDetector second = new CountingDetector(RESOURCE_B);
     SdkResourceProvider provider =
-        SdkResourceProvider.createFromDetectors(Arrays.asList(first, second));
+        SdkResourceProvider.createFromDetectors(
+            Arrays.asList(first, second), UnaryOperator.identity());
 
     assertThat(first.invocations.get()).isEqualTo(1);
     assertThat(second.invocations.get()).isEqualTo(1);
@@ -136,6 +138,39 @@ class SdkResourceProviderTest {
 
     assertThat(first.invocations.get()).isEqualTo(1);
     assertThat(second.invocations.get()).isEqualTo(1);
+  }
+
+  @Test
+  void builder_setResourceCustomizer() {
+    Resource custom = Resource.create(Attributes.of(AttributeKey.stringKey("custom"), "val"));
+    SdkResourceProvider provider =
+        SdkResourceProvider.builder()
+            .addConstantResource(RESOURCE_A, "a")
+            .addConstantResource(RESOURCE_B, "b")
+            .setResourceCustomizer(merged -> merged.merge(custom))
+            .build();
+
+    assertThat(provider.getResource()).isEqualTo(RESOURCE_A.merge(RESOURCE_B).merge(custom));
+    assertThat(provider.toString())
+        .contains("ConstantResourceDetector{name=a", "ConstantResourceDetector{name=b");
+  }
+
+  @Test
+  void builder_setResourceCustomizer_null_throws() {
+    assertThatThrownBy(() -> SdkResourceProvider.builder().setResourceCustomizer(null))
+        .isInstanceOf(NullPointerException.class)
+        .hasMessageContaining("resourceCustomizer");
+  }
+
+  @Test
+  void builder_setResourceCustomizer_returnsNull_throws() {
+    assertThatThrownBy(() ->
+            SdkResourceProvider.builder()
+                .addConstantResource(RESOURCE_A)
+                .setResourceCustomizer(unused -> null)
+                .build())
+        .isInstanceOf(NullPointerException.class)
+        .hasMessageContaining("resourceCustomizer returned null");
   }
 
   private static final class CountingDetector implements ResourceDetector {

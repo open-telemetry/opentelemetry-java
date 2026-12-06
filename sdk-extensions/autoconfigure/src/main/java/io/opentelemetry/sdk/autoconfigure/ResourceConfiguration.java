@@ -13,6 +13,9 @@ import io.opentelemetry.sdk.autoconfigure.spi.internal.ConditionalResourceProvid
 import io.opentelemetry.sdk.autoconfigure.spi.internal.DefaultConfigProperties;
 import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.resources.ResourceBuilder;
+import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
+import io.opentelemetry.sdk.resources.internal.SdkResourceProviderBuilder;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -61,11 +64,22 @@ public final class ResourceConfiguration {
       ConfigProperties config,
       SpiHelper spiHelper,
       BiFunction<? super Resource, ConfigProperties, ? extends Resource> resourceCustomizer) {
+    return configureResourceProvider(config, spiHelper, resourceCustomizer).getResource();
+  }
+
+  static SdkResourceProvider configureResourceProvider(
+      ConfigProperties config,
+      SpiHelper spiHelper,
+      BiFunction<? super Resource, ConfigProperties, ? extends Resource> resourceCustomizer) {
     Resource result = Resource.getDefault();
+    SdkResourceProviderBuilder providerBuilder =
+        SdkResourceProvider.builder().addConstantResource(result, "default");
 
     Set<String> enabledProviders = new HashSet<>(config.getList(ENABLED_RESOURCE_PROVIDERS));
     Set<String> disabledProviders = new HashSet<>(config.getList(DISABLED_RESOURCE_PROVIDERS));
 
+    List<ResourceProvider> matchingProviders = new ArrayList<>();
+    int lastConditionalIndex = -1;
     for (ResourceProvider resourceProvider : spiHelper.loadOrdered(ResourceProvider.class)) {
       if (!enabledProviders.isEmpty()
           && !enabledProviders.contains(resourceProvider.getClass().getName())) {
@@ -74,16 +88,28 @@ public final class ResourceConfiguration {
       if (disabledProviders.contains(resourceProvider.getClass().getName())) {
         continue;
       }
+      if (resourceProvider instanceof ConditionalResourceProvider) {
+        lastConditionalIndex = matchingProviders.size();
+      }
+      matchingProviders.add(resourceProvider);
+    }
+
+    for (int i = 0; i < matchingProviders.size(); i++) {
+      ResourceProvider resourceProvider = matchingProviders.get(i);
       if (resourceProvider instanceof ConditionalResourceProvider
           && !((ConditionalResourceProvider) resourceProvider).shouldApply(config, result)) {
         continue;
       }
-      result = result.merge(resourceProvider.createResource(config));
+      Resource providerResource = resourceProvider.createResource(config);
+      providerBuilder.addConstantResource(providerResource, resourceProvider.getClass().getName());
+      if (i < lastConditionalIndex) {
+        result = result.merge(providerResource);
+      }
     }
 
-    result = filterAttributes(result, config);
-
-    return resourceCustomizer.apply(result, config);
+    providerBuilder.setResourceCustomizer(
+        merged -> resourceCustomizer.apply(filterAttributes(merged, config), config));
+    return providerBuilder.build();
   }
 
   // visible for testing
