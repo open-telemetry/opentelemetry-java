@@ -10,6 +10,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.github.netmikey.logunit.api.LogCapturer;
 import io.opentelemetry.exporter.internal.RetryUtil;
@@ -34,6 +35,7 @@ import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLException;
 import okhttp3.Headers;
@@ -90,15 +92,28 @@ class OkHttpGrpcSenderTest {
     OkHttpGrpcSender sender = createSender(Long.MAX_VALUE);
     AtomicReference<GrpcResponse> responseRef = new AtomicReference<>();
     byte[] frame = new byte[] {0, 0, 0, 0, 3, 'o', 'k', '!'};
-    Response response =
+    Response.Builder responseBuilder =
         new Response.Builder()
             .request(new Request.Builder().url("http://localhost/").build())
             .protocol(Protocol.HTTP_2)
             .code(200)
             .body(ResponseBody.create(frame, GRPC_MEDIA_TYPE))
-            .message("HTTP message")
-            .trailers(() -> Headers.of("grpc-status", "14", "grpc-message", "retry%20me"))
-            .build();
+            .message("HTTP message");
+    try {
+      // Response.Builder#trailers is only available in OkHttp 5.
+      responseBuilder
+          .getClass()
+          .getMethod("trailers", Supplier.class)
+          .invoke(
+              responseBuilder,
+              (Supplier<Headers>)
+                  () -> Headers.of("grpc-status", "14", "grpc-message", "retry%20me"));
+    } catch (NoSuchMethodException e) {
+      assumeTrue(false, "Response trailers are not available in this OkHttp version");
+    } catch (ReflectiveOperationException e) {
+      throw new RuntimeException(e);
+    }
+    Response response = responseBuilder.build();
 
     sender.handleResponse(response, responseRef::set);
 
