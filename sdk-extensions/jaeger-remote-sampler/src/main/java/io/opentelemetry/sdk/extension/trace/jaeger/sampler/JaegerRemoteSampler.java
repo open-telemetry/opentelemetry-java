@@ -55,6 +55,10 @@ public final class JaegerRemoteSampler implements Sampler {
   @Nullable
   private SamplingStrategyResponse lastStrategyResponse;
 
+  @GuardedBy("lock")
+  @Nullable
+  private RateLimitingSampler currentRateLimiter;
+
   JaegerRemoteSampler(
       GrpcSender grpcSender,
       URI endpoint,
@@ -168,23 +172,26 @@ public final class JaegerRemoteSampler implements Sampler {
     return isShutdown.get() ? Level.FINE : defaultLevel;
   }
 
-  @Nullable private RateLimitingSampler currentRateLimiter;
-
+  @GuardedBy("lock")
   private Sampler updateSampler(SamplingStrategyResponse response) throws IOException {
     SamplingStrategyResponse.PerOperationSamplingStrategies operationSampling =
         response.perOperationSamplingStrategies;
     if (operationSampling.strategies.size() > 0) {
       Sampler defaultSampler =
           Sampler.traceIdRatioBased(operationSampling.defaultSamplingProbability);
+      Sampler updatedSampler =
+          Sampler.parentBased(
+              new PerOperationSampler(defaultSampler, operationSampling.strategies));
       currentRateLimiter = null;
-      return Sampler.parentBased(
-          new PerOperationSampler(defaultSampler, operationSampling.strategies));
+      return updatedSampler;
     }
     switch (response.strategyType) {
       case PROBABILISTIC:
+        Sampler updatedSampler =
+            Sampler.parentBased(
+                Sampler.traceIdRatioBased(response.probabilisticSamplingStrategy.samplingRate));
         currentRateLimiter = null;
-        return Sampler.parentBased(
-            Sampler.traceIdRatioBased(response.probabilisticSamplingStrategy.samplingRate));
+        return updatedSampler;
       case RATE_LIMITING:
         int rate = response.rateLimitingSamplingStrategy.maxTracesPerSecond;
         if (currentRateLimiter != null) {

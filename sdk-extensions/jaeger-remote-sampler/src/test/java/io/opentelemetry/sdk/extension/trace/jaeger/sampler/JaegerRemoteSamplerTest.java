@@ -11,6 +11,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.linecorp.armeria.common.TlsKeyPair;
 import com.linecorp.armeria.common.grpc.protocol.ArmeriaStatusException;
@@ -25,6 +29,8 @@ import io.opentelemetry.exporter.internal.TlsUtil;
 import io.opentelemetry.exporter.sender.okhttp.internal.OkHttpGrpcSender;
 import io.opentelemetry.internal.testing.slf4j.SuppressLogger;
 import io.opentelemetry.sdk.common.CompletableResultCode;
+import io.opentelemetry.sdk.common.export.GrpcResponse;
+import io.opentelemetry.sdk.common.export.GrpcSender;
 import io.opentelemetry.sdk.common.export.GrpcStatusCode;
 import io.opentelemetry.sdk.extension.trace.jaeger.proto.api_v2.Sampling;
 import io.opentelemetry.sdk.extension.trace.jaeger.proto.api_v2.Sampling.RateLimitingSamplingStrategy;
@@ -36,9 +42,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.Collections;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
 import javax.net.ssl.KeyManager;
@@ -477,6 +485,63 @@ class JaegerRemoteSamplerTest {
               () -> assertThat(sampler.getDescription()).contains("RateLimitingSampler{5.00}"));
       assertThat(sampler.getSampler()).isSameAs(initial);
     }
+  }
+
+  @Test
+  void invalidStrategy_keepsRateLimiterForNextUpdate() throws Exception {
+    GrpcSender sender = mock(GrpcSender.class);
+    when(sender.shutdown()).thenReturn(CompletableResultCode.ofSuccess());
+    CompletableFuture<Consumer<GrpcResponse>> responseCallback = new CompletableFuture<>();
+    doAnswer(
+            invocation -> {
+              responseCallback.complete(invocation.getArgument(1));
+              return null;
+            })
+        .when(sender)
+        .send(any(), any(), any());
+    Sampling.SamplingStrategyResponse.Builder rateStrategy =
+        Sampling.SamplingStrategyResponse.newBuilder()
+            .setStrategyType(SamplingStrategyType.RATE_LIMITING);
+
+    try (JaegerRemoteSampler sampler =
+        new JaegerRemoteSampler(
+            sender, server.httpUri(), SERVICE_NAME, 60_000, Sampler.alwaysOff())) {
+      Consumer<GrpcResponse> onResponse = responseCallback.get(5, TimeUnit.SECONDS);
+      onResponse.accept(
+          grpcResponse(
+              rateStrategy
+                  .setRateLimitingSampling(
+                      RateLimitingSamplingStrategy.newBuilder().setMaxTracesPerSecond(RATE))
+                  .build()));
+      Sampler initial = sampler.getSampler();
+      GrpcResponse invalidResponse =
+          grpcResponse(
+              Sampling.SamplingStrategyResponse.newBuilder()
+                  .setStrategyType(SamplingStrategyType.PROBABILISTIC)
+                  .setProbabilisticSampling(
+                      Sampling.ProbabilisticSamplingStrategy.newBuilder().setSamplingRate(2.0))
+                  .build());
+
+      assertThatThrownBy(() -> onResponse.accept(invalidResponse))
+          .isInstanceOf(IllegalArgumentException.class);
+      assertThat(sampler.getSampler()).isSameAs(initial);
+
+      onResponse.accept(
+          grpcResponse(
+              rateStrategy
+                  .setRateLimitingSampling(
+                      RateLimitingSamplingStrategy.newBuilder().setMaxTracesPerSecond(5))
+                  .build()));
+      assertThat(sampler.getSampler()).isSameAs(initial);
+      assertThat(sampler.getDescription()).contains("RateLimitingSampler{5.00}");
+    }
+  }
+
+  private static GrpcResponse grpcResponse(Sampling.SamplingStrategyResponse strategy) {
+    GrpcResponse response = mock(GrpcResponse.class);
+    when(response.getStatusCode()).thenReturn(GrpcStatusCode.OK);
+    when(response.getResponseMessage()).thenReturn(strategy.toByteArray());
+    return response;
   }
 
   @Test
