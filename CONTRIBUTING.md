@@ -36,8 +36,8 @@ not distrust of contributors. Back-and-forth during review is normal.
 ### Open PR limit
 
 To keep the review backlog more manageable,
-[GitHub configuration](.github/repository-settings.md#general--pull-requests) limits each
-contributor to 3 open PRs, including drafts.
+[GitHub configuration](.github/repository-settings.md#moderation--interaction-limits--pull-request-limits)
+limits each contributor to 3 open PRs, including drafts.
 
 ### Draft PRs
 
