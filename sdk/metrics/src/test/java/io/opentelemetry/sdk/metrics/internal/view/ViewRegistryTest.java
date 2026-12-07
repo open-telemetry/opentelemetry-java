@@ -465,7 +465,7 @@ class ViewRegistryTest {
             CardinalityLimitSelector.defaultCardinalityLimitSelector(),
             Collections.singletonList(registeredView));
 
-    // If a view matches the descriptor, use it and ignore the advice
+    // A matching view with no attribute filter inherits the instrument's advice.
     assertThat(
             viewRegistry.findViews(
                 InstrumentDescriptor.create(
@@ -478,7 +478,9 @@ class ViewRegistryTest {
                         .setAttributes(Arrays.asList(stringKey("key1"), stringKey("key2")))
                         .build()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(registeredView));
+        .singleElement()
+        .satisfies(
+            view -> assertAdviceFilter(view, registeredView, stringKey("key1"), stringKey("key2")));
 
     // If there is no matching view and attributes advice was defined, use it
     assertThat(
@@ -495,7 +497,9 @@ class ViewRegistryTest {
                 INSTRUMENTATION_SCOPE_INFO))
         .hasSize(1)
         .element(0)
-        .satisfies(view -> assertAdviceFilter(view, stringKey("key1"), stringKey("key2")));
+        .satisfies(view ->
+            assertAdviceFilter(
+                view, DEFAULT_REGISTERED_VIEW, stringKey("key1"), stringKey("key2")));
 
     // If there is no matching view and attributes advice was defined, use it - incompatible
     // aggregation case
@@ -513,7 +517,9 @@ class ViewRegistryTest {
                 INSTRUMENTATION_SCOPE_INFO))
         .hasSize(1)
         .element(0)
-        .satisfies(view -> assertAdviceFilter(view, stringKey("key1"), stringKey("key2")));
+        .satisfies(view ->
+            assertAdviceFilter(
+                view, DEFAULT_REGISTERED_VIEW, stringKey("key1"), stringKey("key2")));
 
     // if advice is not defined, use the default view
     assertThat(
@@ -642,13 +648,14 @@ class ViewRegistryTest {
         "View aggregation explicit_bucket_histogram is incompatible with instrument incompatible_disabled of type OBSERVABLE_COUNTER");
   }
 
-  private static void assertAdviceFilter(RegisteredView view, AttributeKey<?>... expectedKeys) {
+  private static void assertAdviceFilter(
+      RegisteredView view, RegisteredView base, AttributeKey<?>... expectedKeys) {
     assertThat(view)
-        .as("is the same as the default view, except the attributes filter")
+        .as("is the same as the original view, except the attributes filter")
         .usingRecursiveComparison()
         .withStrictTypeChecking()
         .ignoringFields("attributesFilter")
-        .isEqualTo(DEFAULT_REGISTERED_VIEW);
+        .isEqualTo(base);
     // The advice filter uses FilteredAttributes.create under the hood; verify by applying it to a
     // superset of attributes and checking the retained keys.
     AttributesBuilder builder = Attributes.builder();
