@@ -5,26 +5,27 @@
 
 package io.opentelemetry.sdk.metrics.export;
 
+import io.opentelemetry.api.internal.GuardedBy;
 import io.opentelemetry.api.metrics.MeterProvider;
 import io.opentelemetry.sdk.common.Clock;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.InternalTelemetryVersion;
 import io.opentelemetry.sdk.common.export.MemoryMode;
 import io.opentelemetry.sdk.common.internal.ComponentId;
-import io.opentelemetry.sdk.common.internal.DaemonThreadFactory;
 import io.opentelemetry.sdk.metrics.Aggregation;
 import io.opentelemetry.sdk.metrics.InstrumentType;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.metrics.SdkMeterProviderBuilder;
 import io.opentelemetry.sdk.metrics.data.AggregationTemporality;
 import io.opentelemetry.sdk.metrics.data.MetricData;
+import java.util.ArrayDeque;
 import java.util.Collection;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.LinkedBlockingQueue;
+import java.util.Queue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.annotation.Nullable;
@@ -51,23 +52,38 @@ public final class PeriodicMetricReader implements MetricReader {
   private final int maxExportBatchSize;
   private final InternalTelemetryVersion internalTelemetryVersion;
 
-  // Fires periodic tick signals. Does not run the actual export.
   private final ScheduledExecutorService scheduler;
-  // Owns the export loop. Reads Signals from the queue and processes them sequentially.
-  private final Thread worker;
-  private final BlockingQueue<Signal> signals = new LinkedBlockingQueue<>();
+  private final Object lock = new Object();
 
-  // True while a periodic tick is queued or being processed. Guards against multiple ticks
-  // stacking up if the exporter is slower than the interval; matches the pre-refactor behavior of
-  // dropping ticks while an export is in flight (no catch-up).
-  private final AtomicBoolean tickPending = new AtomicBoolean(false);
+  @GuardedBy("lock")
+  private final Queue<Signal> signals = new ArrayDeque<>();
 
-  private final AtomicBoolean started = new AtomicBoolean(false);
-  private final AtomicBoolean shutdown = new AtomicBoolean(false);
-  private final Object startLock = new Object();
+  @GuardedBy("lock")
+  private boolean drainScheduled;
+
+  @GuardedBy("lock")
+  @Nullable
+  private Thread drainThread;
+
+  @GuardedBy("lock")
+  private boolean tickPending;
+
+  @GuardedBy("lock")
+  private long nextTickNanos;
+
+  @GuardedBy("lock")
+  @Nullable
+  private Long lastTickEndNanos;
+
+  @GuardedBy("lock")
+  @Nullable
+  private CompletableResultCode shutdownResult;
+
+  @GuardedBy("lock")
+  @Nullable
+  private ScheduledFuture<?> scheduledFuture;
 
   private volatile CollectionRegistration collectionRegistration = CollectionRegistration.noop();
-  @Nullable private volatile ScheduledFuture<?> scheduledFuture;
 
   private volatile MetricReaderInstrumentation instrumentation =
       new MetricReaderInstrumentation(componentId, MeterProvider.noop());
@@ -98,8 +114,6 @@ public final class PeriodicMetricReader implements MetricReader {
     this.scheduler = scheduler;
     this.maxExportBatchSize = maxExportBatchSize;
     this.internalTelemetryVersion = internalTelemetryVersion;
-    this.worker =
-        new DaemonThreadFactory("PeriodicMetricReader-worker").newThread(this::workerLoop);
   }
 
   @Override
@@ -125,73 +139,60 @@ public final class PeriodicMetricReader implements MetricReader {
    */
   @Override
   public CompletableResultCode forceFlush() {
-    if (shutdown.get()) {
-      return CompletableResultCode.ofSuccess();
-    }
-    CompletableResultCode collectExport = new CompletableResultCode();
-    signals.offer(Signal.flush(collectExport));
     CompletableResultCode result = new CompletableResultCode();
-    collectExport.whenComplete(() -> {
-      CompletableResultCode flushResult = exporter.flush();
-      flushResult.whenComplete(() -> {
-        if (collectExport.isSuccess() && flushResult.isSuccess()) {
-          result.succeed();
-        } else {
-          result.fail();
-        }
-      });
-    });
+    boolean submit;
+    synchronized (lock) {
+      if (shutdownResult != null) {
+        return CompletableResultCode.ofSuccess();
+      }
+      submit = enqueue(Signal.flush(result));
+    }
+    if (submit) {
+      submitDrain();
+    }
     return result;
   }
 
   @Override
   public CompletableResultCode shutdown() {
-    if (!shutdown.compareAndSet(false, true)) {
-      return CompletableResultCode.ofSuccess();
-    }
-
-    ScheduledFuture<?> future = this.scheduledFuture;
-    if (future != null) {
-      future.cancel(false);
-    }
-    scheduler.shutdown();
-
-    // Final flush + poison. Worker drains the flush signal, completes it, then exits on POISON.
-    CompletableResultCode finalFlush = new CompletableResultCode();
-    signals.offer(Signal.flush(finalFlush));
-    signals.offer(Signal.poison());
-
-    // Block until the worker drains the final flush and terminates. This preserves the
-    // pre-refactor semantic that shutdown() does not return until the final export has completed.
-    finalFlush.join(5, TimeUnit.SECONDS);
-    try {
-      worker.join(TimeUnit.SECONDS.toMillis(5));
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-    }
-    try {
-      scheduler.awaitTermination(5, TimeUnit.SECONDS);
-    } catch (InterruptedException e) {
-      scheduler.shutdownNow();
-      Thread.currentThread().interrupt();
-    }
-
     CompletableResultCode result = new CompletableResultCode();
-    CompletableResultCode exporterShutdown = exporter.shutdown();
-    exporterShutdown.whenComplete(() -> {
-      if (finalFlush.isSuccess() && exporterShutdown.isSuccess()) {
-        result.succeed();
-      } else {
-        result.fail();
+    boolean submit;
+    boolean waitForDrain;
+    synchronized (lock) {
+      if (shutdownResult != null) {
+        return shutdownResult;
       }
-    });
+      shutdownResult = result;
+      if (scheduledFuture != null) {
+        scheduledFuture.cancel(false);
+      }
+      submit = enqueue(Signal.shutdown(result));
+      waitForDrain = drainThread != Thread.currentThread();
+    }
+    if (submit) {
+      submitDrain();
+    }
+    // Preserve the wait for the last export while allowing shutdown from an exporter callback.
+    if (waitForDrain) {
+      result.join(5, TimeUnit.SECONDS);
+    }
     return result;
   }
 
   @Override
   public void register(CollectionRegistration collectionRegistration) {
-    this.collectionRegistration = collectionRegistration;
-    start();
+    synchronized (lock) {
+      if (shutdownResult != null) {
+        return;
+      }
+      this.collectionRegistration = collectionRegistration;
+      if (scheduledFuture == null) {
+        nextTickNanos = CLOCK.nanoTime() + intervalNanos;
+        scheduledFuture =
+            scheduler.scheduleAtFixedRate(
+                this::offerTick, intervalNanos, intervalNanos, TimeUnit.NANOSECONDS);
+      }
+    }
   }
 
   /**
@@ -219,53 +220,108 @@ public final class PeriodicMetricReader implements MetricReader {
         + '}';
   }
 
-  private void start() {
-    synchronized (startLock) {
-      if (!started.compareAndSet(false, true)) {
-        return;
-      }
-      worker.start();
-      scheduledFuture =
-          scheduler.scheduleAtFixedRate(
-              this::offerTick, intervalNanos, intervalNanos, TimeUnit.NANOSECONDS);
-    }
-  }
-
   private void offerTick() {
-    // Coalesce: only enqueue a tick if none is currently pending or being processed. Matches the
-    // prior behavior of dropping ticks while an export is in flight.
-    if (tickPending.compareAndSet(false, true)) {
-      signals.offer(Signal.tick());
+    boolean submit;
+    synchronized (lock) {
+      long tickNanos = nextTickNanos;
+      nextTickNanos += intervalNanos;
+      // On a single-threaded scheduler, overdue ticks can only run after the export completes.
+      // Skip ticks whose scheduled times fell during the previous periodic export.
+      if (shutdownResult != null
+          || tickPending
+          || (lastTickEndNanos != null && lastTickEndNanos - tickNanos >= 0)) {
+        return;
+      }
+      tickPending = true;
+      submit = enqueue(Signal.TICK);
+    }
+    if (submit) {
+      submitDrain();
     }
   }
 
-  private void workerLoop() {
-    while (true) {
-      Signal signal;
-      try {
-        signal = signals.take();
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        return;
+  @GuardedBy("lock")
+  private boolean enqueue(Signal signal) {
+    signals.add(signal);
+    if (drainScheduled) {
+      return false;
+    }
+    drainScheduled = true;
+    return true;
+  }
+
+  private void submitDrain() {
+    try {
+      scheduler.execute(this::drain);
+    } catch (RejectedExecutionException e) {
+      logger.log(Level.WARNING, "Metric reader executor rejected a drain task", e);
+      Queue<Signal> rejected;
+      synchronized (lock) {
+        rejected = new ArrayDeque<>(signals);
+        signals.clear();
+        drainScheduled = false;
+        tickPending = false;
       }
-      if (signal.poison) {
-        tickPending.set(false);
-        return;
-      }
-      try {
-        boolean success = runCycle();
-        if (signal.flushResult != null) {
-          if (success) {
-            signal.flushResult.succeed();
+      for (Signal signal : rejected) {
+        CompletableResultCode result = signal.result;
+        if (result != null) {
+          if (signal.shutdown) {
+            finishShutdown(result, /* success= */ false);
           } else {
-            signal.flushResult.fail();
+            result.failExceptionally(e);
           }
         }
-      } finally {
-        if (signal.isTick) {
-          tickPending.set(false);
+      }
+    }
+  }
+
+  private void drain() {
+    synchronized (lock) {
+      drainThread = Thread.currentThread();
+    }
+    while (true) {
+      Signal signal;
+      synchronized (lock) {
+        signal = signals.poll();
+        if (signal == null) {
+          drainThread = null;
+          drainScheduled = false;
+          return;
         }
       }
+      boolean success = runCycle();
+      CompletableResultCode result = signal.result;
+      if (result == null) {
+        synchronized (lock) {
+          tickPending = false;
+          lastTickEndNanos = CLOCK.nanoTime();
+        }
+      } else if (signal.shutdown) {
+        finishShutdown(result, success);
+      } else {
+        completeAfter(result, success, exporter::flush);
+      }
+    }
+  }
+
+  private void finishShutdown(CompletableResultCode result, boolean success) {
+    scheduler.shutdown();
+    completeAfter(result, success, exporter::shutdown);
+  }
+
+  private static void completeAfter(
+      CompletableResultCode result, boolean success, Supplier<CompletableResultCode> operation) {
+    try {
+      CompletableResultCode code = operation.get();
+      code.whenComplete(() -> {
+        if (success && code.isSuccess()) {
+          result.succeed();
+        } else {
+          result.fail();
+        }
+      });
+    } catch (RuntimeException e) {
+      result.failExceptionally(e);
     }
   }
 
@@ -314,8 +370,7 @@ public final class PeriodicMetricReader implements MetricReader {
 
   private boolean exportOne(Collection<MetricData> batch) {
     CompletableResultCode result = exporter.export(batch);
-    // Block until the exporter completes or the timeout elapses. Safe because the worker thread
-    // is dedicated to exports; no scheduler thread is held while we wait.
+    // Wait before collecting or exporting another batch, including on a multi-threaded executor.
     result.join(exporterTimeoutNanos, TimeUnit.NANOSECONDS);
     if (!result.isDone()) {
       logger.log(Level.WARNING, "Exporter timed out");
@@ -328,34 +383,23 @@ public final class PeriodicMetricReader implements MetricReader {
     return true;
   }
 
-  /**
-   * Worker signal types: periodic tick (from the scheduler), flush request (from forceFlush or
-   * final flush on shutdown), and poison pill (from shutdown to terminate the worker).
-   */
   private static final class Signal {
-    private static final Signal TICK = new Signal(null, /* poison= */ false, /* isTick= */ true);
-    private static final Signal POISON = new Signal(null, /* poison= */ true, /* isTick= */ false);
+    private static final Signal TICK = new Signal(null, /* shutdown= */ false);
 
-    @Nullable final CompletableResultCode flushResult;
-    final boolean poison;
-    final boolean isTick;
+    @Nullable final CompletableResultCode result;
+    final boolean shutdown;
 
-    private Signal(@Nullable CompletableResultCode flushResult, boolean poison, boolean isTick) {
-      this.flushResult = flushResult;
-      this.poison = poison;
-      this.isTick = isTick;
+    private Signal(@Nullable CompletableResultCode result, boolean shutdown) {
+      this.result = result;
+      this.shutdown = shutdown;
     }
 
-    static Signal tick() {
-      return TICK;
+    static Signal flush(CompletableResultCode result) {
+      return new Signal(result, /* shutdown= */ false);
     }
 
-    static Signal flush(CompletableResultCode flushResult) {
-      return new Signal(flushResult, /* poison= */ false, /* isTick= */ false);
-    }
-
-    static Signal poison() {
-      return POISON;
+    static Signal shutdown(CompletableResultCode result) {
+      return new Signal(result, /* shutdown= */ true);
     }
   }
 }

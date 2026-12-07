@@ -40,7 +40,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -110,6 +112,54 @@ class PeriodicMetricReaderTest {
     reader.register(collectionRegistration);
 
     verify(scheduler, times(1)).scheduleAtFixedRate(any(), anyLong(), anyLong(), any());
+  }
+
+  @Test
+  void collectsAndExportsOnConfiguredExecutor() throws Exception {
+    ScheduledExecutorService scheduler =
+        Executors.newSingleThreadScheduledExecutor(task -> new Thread(task, "managed-metrics"));
+    BlockingQueue<String> exportThreads = new LinkedBlockingQueue<>();
+    when(metricExporter.export(any()))
+        .thenAnswer(invocation -> {
+          exportThreads.add(Thread.currentThread().getName());
+          return CompletableResultCode.ofSuccess();
+        });
+    when(metricExporter.flush()).thenReturn(CompletableResultCode.ofSuccess());
+    when(metricExporter.shutdown()).thenReturn(CompletableResultCode.ofSuccess());
+    PeriodicMetricReader reader =
+        PeriodicMetricReader.builder(metricExporter)
+            .setExecutor(scheduler)
+            .setInterval(Duration.ofMillis(100))
+            .build();
+
+    try {
+      reader.register(collectionRegistration);
+      assertThat(exportThreads.poll(5, TimeUnit.SECONDS)).isEqualTo("managed-metrics");
+      assertThat(reader.forceFlush().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
+      assertThat(reader.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
+      assertThat(exportThreads).isNotEmpty().containsOnly("managed-metrics");
+      assertThat(scheduler.isShutdown()).isTrue();
+    } finally {
+      reader.shutdown();
+      scheduler.shutdownNow();
+    }
+  }
+
+  @Test
+  @SuppressLogger(PeriodicMetricReader.class)
+  void rejectedDrainCompletesFlushAndShutdown() {
+    ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+    when(metricExporter.shutdown()).thenReturn(CompletableResultCode.ofSuccess());
+    PeriodicMetricReader reader =
+        PeriodicMetricReader.builder(metricExporter).setExecutor(scheduler).build();
+    scheduler.shutdownNow();
+
+    assertThat(reader.forceFlush().getFailureThrowable())
+        .isInstanceOf(RejectedExecutionException.class);
+    CompletableResultCode shutdown = reader.shutdown();
+    assertThat(shutdown.isDone()).isTrue();
+    assertThat(shutdown.isSuccess()).isFalse();
+    verify(metricExporter).shutdown();
   }
 
   @Test
