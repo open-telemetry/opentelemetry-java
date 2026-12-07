@@ -79,8 +79,11 @@ public final class BatchSpanProcessorBuilder {
   }
 
   /**
-   * Sets the maximum time an export will be allowed to run before being cancelled. If unset,
-   * defaults to {@value DEFAULT_EXPORT_TIMEOUT_MILLIS}ms.
+   * Sets how long the processor waits for the result returned by {@link SpanExporter#export}. The
+   * wait starts when the exporter returns its result. When the wait expires, the processor treats
+   * the batch as failed and proceeds. The exporter is responsible for timing out and cancelling its
+   * own work. If unset, defaults to {@value DEFAULT_EXPORT_TIMEOUT_MILLIS}ms. A timeout of {@code
+   * 0} disables the limit.
    */
   public BatchSpanProcessorBuilder setExporterTimeout(long timeout, TimeUnit unit) {
     requireNonNull(unit, "unit");
@@ -90,8 +93,8 @@ public final class BatchSpanProcessorBuilder {
   }
 
   /**
-   * Sets the maximum time an export will be allowed to run before being cancelled. If unset,
-   * defaults to {@value DEFAULT_EXPORT_TIMEOUT_MILLIS}ms.
+   * Sets the export result wait timeout. See {@link #setExporterTimeout(long, TimeUnit)} for
+   * details.
    */
   public BatchSpanProcessorBuilder setExporterTimeout(Duration timeout) {
     requireNonNull(timeout, "timeout");

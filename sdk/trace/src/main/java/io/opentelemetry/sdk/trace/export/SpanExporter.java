@@ -66,8 +66,13 @@ public interface SpanExporter extends Closeable {
 
   /**
    * Called to export sampled {@code Span}s. Note that export operations can be performed
-   * simultaneously depending on the type of span processor being used. However, the {@link
-   * BatchSpanProcessor} will ensure that only one export can occur at a time.
+   * simultaneously depending on the type of span processor being used. The {@link
+   * BatchSpanProcessor} invokes this method sequentially and waits for each result up to its
+   * configured export timeout.
+   *
+   * <p>Return a result promptly when exporting asynchronously so the processor can apply its
+   * timeout while waiting for completion. Exporters that block in this method must enforce their
+   * own timeouts for that work.
    *
    * @param spans the collection of sampled Spans to be exported.
    * @return the result of the export, which is often an asynchronous operation.
