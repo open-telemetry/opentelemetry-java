@@ -56,7 +56,51 @@ class AttributeListFactoryTest {
                     .setName("key")
                     .setType(AttributeTypeModel.INT)
                     .setValue(true)),
-            "Error processing attribute with name \"key\": value did not match type INT"));
+            "Error processing attribute with name \"key\": value did not match type INT"),
+        Arguments.argumentSet(
+            "wrong type int array with decimal",
+            Collections.singletonList(
+                new AttributeNameValueModel()
+                    .setName("key")
+                    .setType(AttributeTypeModel.INT_ARRAY)
+                    .setValue(Arrays.asList(1, 2.5))),
+            "Error processing attribute with name \"key\": value did not match type INT_ARRAY"),
+        Arguments.argumentSet(
+            "wrong type double array with string",
+            Collections.singletonList(
+                new AttributeNameValueModel()
+                    .setName("key")
+                    .setType(AttributeTypeModel.DOUBLE_ARRAY)
+                    .setValue(Collections.singletonList("a"))),
+            "Error processing attribute with name \"key\": value did not match type DOUBLE_ARRAY"));
+  }
+
+  @Test
+  void create_NumericArraysWithMixedElementTypes() {
+    // The YAML parser returns Integer, Long or Double for each list element depending on its value
+    assertThat(
+            AttributeListFactory.getInstance()
+                .create(
+                    Arrays.asList(
+                        new AttributeNameValueModel()
+                            .setName("doubleArrFromInts")
+                            .setValue(Arrays.asList(1, 2))
+                            .setType(AttributeTypeModel.DOUBLE_ARRAY),
+                        new AttributeNameValueModel()
+                            .setName("doubleArrMixed")
+                            .setValue(Arrays.asList(0.5, 1))
+                            .setType(AttributeTypeModel.DOUBLE_ARRAY),
+                        new AttributeNameValueModel()
+                            .setName("intArrMixed")
+                            .setValue(Arrays.asList(1, 3000000000L))
+                            .setType(AttributeTypeModel.INT_ARRAY)),
+                    mock(DeclarativeConfigContext.class)))
+        .isEqualTo(
+            Attributes.builder()
+                .put("doubleArrFromInts", 1.0d, 2.0d)
+                .put("doubleArrMixed", 0.5d, 1.0d)
+                .put("intArrMixed", 1L, 3000000000L)
+                .build());
   }
 
   @Test
