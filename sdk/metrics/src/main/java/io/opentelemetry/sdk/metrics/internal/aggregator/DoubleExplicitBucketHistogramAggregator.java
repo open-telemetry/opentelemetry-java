@@ -193,6 +193,12 @@ public final class DoubleExplicitBucketHistogramAggregator
     }
 
     @Override
+    protected boolean shouldRecordDouble(double value) {
+      // Discard NaN and infinity so they cannot contaminate the sum, min, max, or exemplars.
+      return Double.isFinite(value);
+    }
+
+    @Override
     @SuppressWarnings("ThreadPriorityCheck")
     protected void doRecordDouble(double value) {
       int bucketIndex = ExplicitBucketHistogramUtils.findBucketIndex(this.boundaries, value);
