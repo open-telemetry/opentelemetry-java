@@ -52,6 +52,7 @@ class DeclarativeConfigContext implements ComponentLoader {
       Collections.newSetFromMap(new IdentityHashMap<>());
   private final List<Closeable> closeables = new ArrayList<>();
   @Nullable private volatile MeterProvider meterProvider;
+  private DeclarativeConfigProperties modelProperties = DeclarativeConfigProperties.empty();
   // Typed as Object to avoid referencing ConfigProvider when api:incubator is absent.
   @Nullable private Object configProvider;
   @Nullable private List<ComponentProvider> componentProviders = null;
@@ -87,6 +88,10 @@ class DeclarativeConfigContext implements ComponentLoader {
 
   public void setMeterProvider(MeterProvider meterProvider) {
     this.meterProvider = meterProvider;
+  }
+
+  void setModelProperties(DeclarativeConfigProperties modelProperties) {
+    this.modelProperties = modelProperties;
   }
 
   void setConfigProvider(Object configProvider) {
@@ -130,10 +135,12 @@ class DeclarativeConfigContext implements ComponentLoader {
 
   @Nullable
   private InternalTelemetryVersion getInternalTelemetryVersion() {
-    if (!INCUBATOR_AVAILABLE || configProvider == null) {
-      return null;
-    }
-    String internalTelemetryVersion = IncubatingUtil.getInternalTelemetryVersion(configProvider);
+    String internalTelemetryVersion =
+        modelProperties
+            .get("instrumentation/development")
+            .get("java")
+            .get("otel_sdk")
+            .getString("internal_telemetry_version");
     if (internalTelemetryVersion == null) {
       return null;
     }

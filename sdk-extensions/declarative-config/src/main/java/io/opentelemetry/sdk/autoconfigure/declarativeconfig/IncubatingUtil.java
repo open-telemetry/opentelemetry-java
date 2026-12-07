@@ -33,13 +33,6 @@ final class IncubatingUtil {
     OpenTelemetrySdkBuilderUtil.setConfigProvider(builder, sdkConfigProvider);
   }
 
-  @Nullable
-  static String getInternalTelemetryVersion(Object configProvider) {
-    return ((ConfigProvider) configProvider)
-        .getInstrumentationConfig("otel_sdk")
-        .getString("internal_telemetry_version");
-  }
-
   static DeclarativeConfigProperties extendConfigProperties(
       DeclarativeConfigProperties delegate, @Nullable Object configProvider) {
     ConfigProvider resolvedConfigProvider =

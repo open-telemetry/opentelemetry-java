@@ -13,7 +13,6 @@ import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.LoggerProvider
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.MeterProviderModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.OpenTelemetryConfigurationModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.TracerProviderModel;
-import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.OpenTelemetryConfigurationModelAccessor;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.resources.Resource;
 import java.util.Objects;
@@ -41,10 +40,11 @@ final class OpenTelemetryConfigurationFactory
   @Override
   public DeclarativeConfigResult create(
       OpenTelemetryConfigurationModel model, DeclarativeConfigContext context) {
+    DeclarativeConfigProperties modelProperties =
+        DeclarativeConfiguration.toConfigProperties(model, context.getDelegateComponentLoader());
+    context.setModelProperties(modelProperties);
     OpenTelemetrySdkBuilder builder = OpenTelemetrySdk.builder();
     if (DeclarativeConfigContext.INCUBATOR_AVAILABLE) {
-      DeclarativeConfigProperties modelProperties =
-          DeclarativeConfiguration.toConfigProperties(model, context.getDelegateComponentLoader());
       IncubatingUtil.configureConfigProvider(modelProperties, context, builder);
     }
     String fileFormat = model.getFileFormat();
@@ -63,13 +63,6 @@ final class OpenTelemetryConfigurationFactory
 
     if (Objects.equals(true, model.getDisabled())) {
       return new DeclarativeConfigResult(builder.build(), Resource.getDefault());
-    }
-
-    if (!DeclarativeConfigContext.INCUBATOR_AVAILABLE
-        && OpenTelemetryConfigurationModelAccessor.getInstrumentation(model) != null) {
-      logger.warning(
-          "Configuration contains instrumentation/development, which requires "
-              + "io.opentelemetry:opentelemetry-api-incubator on the classpath to take effect.");
     }
 
     if (model.getPropagator() != null) {

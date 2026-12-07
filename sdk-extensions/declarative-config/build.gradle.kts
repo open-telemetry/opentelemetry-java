@@ -42,6 +42,7 @@ dependencies {
 
   api("com.fasterxml.jackson.core:jackson-annotations")
 
+  testCompileOnly(project(":api:incubator"))
   testImplementation(project(":sdk:testing"))
   testImplementation(project(":sdk-extensions:autoconfigure-spi"))
   testImplementation(project(":exporters:logging"))
@@ -63,7 +64,6 @@ testing {
     register<JvmTestSuite>("testIncubating") {
       dependencies {
         implementation(project(":api:incubator"))
-        implementation(project(":sdk:testing"))
         implementation(project(":sdk-extensions:autoconfigure-spi"))
         implementation(project(":exporters:otlp:all"))
         implementation(project(":extensions:trace-propagators"))

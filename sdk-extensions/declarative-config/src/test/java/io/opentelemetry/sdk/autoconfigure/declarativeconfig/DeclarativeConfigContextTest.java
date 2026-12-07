@@ -8,6 +8,7 @@ package io.opentelemetry.sdk.autoconfigure.declarativeconfig;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -23,7 +24,12 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
+import javax.annotation.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class DeclarativeConfigContextTest {
 
@@ -60,6 +66,47 @@ class DeclarativeConfigContextTest {
     verify(componentLoader, times(1)).load(ComponentProvider.class);
     verify(componentLoader, times(1))
         .load(io.opentelemetry.sdk.autoconfigure.spi.internal.ComponentProvider.class);
+  }
+
+  @Test
+  @SuppressWarnings("deprecation")
+  void legacyComponentProviderWithoutIncubatorThrows() {
+    assertThat(DeclarativeConfigContext.INCUBATOR_AVAILABLE).isFalse();
+    io.opentelemetry.sdk.autoconfigure.spi.internal.ComponentProvider provider =
+        new io.opentelemetry.sdk.autoconfigure.spi.internal.ComponentProvider() {
+          @Override
+          public Class<?> getType() {
+            return Resource.class;
+          }
+
+          @Override
+          public String getName() {
+            return "legacy-without-incubator";
+          }
+
+          @Override
+          public Object create(
+              io.opentelemetry.api.incubator.config.DeclarativeConfigProperties config) {
+            throw new AssertionError("Legacy provider must not be invoked without incubator");
+          }
+        };
+    doReturn(Collections.singletonList(provider))
+        .when(componentLoader)
+        .load(io.opentelemetry.sdk.autoconfigure.spi.internal.ComponentProvider.class);
+
+    assertThatThrownBy(() ->
+            context.loadComponent(
+                Resource.class,
+                ConfigKeyValue.of(
+                    "legacy-without-incubator",
+                    YamlDeclarativeConfigProperties.create(
+                        Collections.emptyMap(), componentLoader))))
+        .isInstanceOf(DeclarativeConfigException.class)
+        .hasCauseInstanceOf(IllegalStateException.class)
+        .hasRootCauseMessage(
+            "Legacy ComponentProvider "
+                + provider.getClass().getName()
+                + " requires opentelemetry-api-incubator on the classpath");
   }
 
   @Test
@@ -186,7 +233,7 @@ class DeclarativeConfigContextTest {
   }
 
   @Test
-  void setInternalTelemetry_nullWhenConfigProviderNull() {
+  void setInternalTelemetry_noConfiguration() {
     AtomicReference<MeterProvider> meterProviderRef = new AtomicReference<>();
     AtomicReference<InternalTelemetryVersion> versionRef = new AtomicReference<>();
 
@@ -194,5 +241,51 @@ class DeclarativeConfigContextTest {
 
     assertThat(meterProviderRef.get()).isSameAs(MeterProvider.noop());
     assertThat(versionRef.get()).isNull();
+  }
+
+  @ParameterizedTest
+  @MethodSource("internalTelemetryVersions")
+  void setInternalTelemetry(
+      @Nullable String version, @Nullable InternalTelemetryVersion expectedVersion) {
+    context.setModelProperties(internalTelemetryProperties(version));
+    MeterProvider meterProvider = mock(MeterProvider.class);
+    context.setMeterProvider(meterProvider);
+    AtomicReference<MeterProvider> meterProviderRef = new AtomicReference<>();
+    AtomicReference<InternalTelemetryVersion> versionRef = new AtomicReference<>();
+
+    context.setInternalTelemetry(supplier -> meterProviderRef.set(supplier.get()), versionRef::set);
+
+    assertThat(versionRef.get()).isEqualTo(expectedVersion);
+    assertThat(meterProviderRef.get())
+        .isSameAs(expectedVersion == null ? MeterProvider.noop() : meterProvider);
+  }
+
+  private static Stream<Arguments> internalTelemetryVersions() {
+    return Stream.of(
+        Arguments.argumentSet("unset", null, null),
+        Arguments.argumentSet("legacy", "legacy", InternalTelemetryVersion.LEGACY),
+        Arguments.argumentSet("latest", "latest", InternalTelemetryVersion.LATEST),
+        Arguments.argumentSet("case insensitive", "LaTeSt", InternalTelemetryVersion.LATEST));
+  }
+
+  @Test
+  void setInternalTelemetry_invalidVersion() {
+    context.setModelProperties(internalTelemetryProperties("invalid"));
+
+    assertThatThrownBy(() -> context.setInternalTelemetry(supplier -> {}, version -> {}))
+        .isInstanceOf(DeclarativeConfigException.class)
+        .hasMessage("Invalid sdk telemetry version: invalid");
+  }
+
+  private DeclarativeConfigProperties internalTelemetryProperties(@Nullable String version) {
+    Map<String, String> sdkProperties =
+        version == null
+            ? Collections.emptyMap()
+            : Collections.singletonMap("internal_telemetry_version", version);
+    return YamlDeclarativeConfigProperties.create(
+        Collections.singletonMap(
+            "instrumentation/development",
+            Collections.singletonMap("java", Collections.singletonMap("otel_sdk", sdkProperties))),
+        componentLoader);
   }
 }
