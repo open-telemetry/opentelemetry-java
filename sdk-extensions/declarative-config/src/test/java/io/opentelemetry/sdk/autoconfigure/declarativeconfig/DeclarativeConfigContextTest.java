@@ -69,6 +69,47 @@ class DeclarativeConfigContextTest {
   }
 
   @Test
+  @SuppressWarnings("deprecation")
+  void legacyComponentProviderWithoutIncubatorThrows() {
+    assertThat(DeclarativeConfigContext.INCUBATOR_AVAILABLE).isFalse();
+    io.opentelemetry.sdk.autoconfigure.spi.internal.ComponentProvider provider =
+        new io.opentelemetry.sdk.autoconfigure.spi.internal.ComponentProvider() {
+          @Override
+          public Class<?> getType() {
+            return Resource.class;
+          }
+
+          @Override
+          public String getName() {
+            return "legacy-without-incubator";
+          }
+
+          @Override
+          public Object create(
+              io.opentelemetry.api.incubator.config.DeclarativeConfigProperties config) {
+            throw new AssertionError("Legacy provider must not be invoked without incubator");
+          }
+        };
+    doReturn(Collections.singletonList(provider))
+        .when(componentLoader)
+        .load(io.opentelemetry.sdk.autoconfigure.spi.internal.ComponentProvider.class);
+
+    assertThatThrownBy(() ->
+            context.loadComponent(
+                Resource.class,
+                ConfigKeyValue.of(
+                    "legacy-without-incubator",
+                    YamlDeclarativeConfigProperties.create(
+                        Collections.emptyMap(), componentLoader))))
+        .isInstanceOf(DeclarativeConfigException.class)
+        .hasCauseInstanceOf(IllegalStateException.class)
+        .hasRootCauseMessage(
+            "Legacy ComponentProvider "
+                + provider.getClass().getName()
+                + " requires opentelemetry-api-incubator on the classpath");
+  }
+
+  @Test
   void componentConfigForwardsTypeIntrospection() {
     AtomicReference<DeclarativeConfigProperties> received = new AtomicReference<>();
     ComponentProvider provider =
