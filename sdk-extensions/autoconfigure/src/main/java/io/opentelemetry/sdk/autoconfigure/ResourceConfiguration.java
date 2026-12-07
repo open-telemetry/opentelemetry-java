@@ -60,13 +60,6 @@ public final class ResourceConfiguration {
     return EnvironmentResource.createEnvironmentResource(config);
   }
 
-  static Resource configureResource(
-      ConfigProperties config,
-      SpiHelper spiHelper,
-      BiFunction<? super Resource, ConfigProperties, ? extends Resource> resourceCustomizer) {
-    return configureResourceProvider(config, spiHelper, resourceCustomizer).getResource();
-  }
-
   static SdkResourceProvider configureResourceProvider(
       ConfigProperties config,
       SpiHelper spiHelper,
@@ -79,6 +72,8 @@ public final class ResourceConfiguration {
     Set<String> disabledProviders = new HashSet<>(config.getList(DISABLED_RESOURCE_PROVIDERS));
 
     List<ResourceProvider> matchingProviders = new ArrayList<>();
+    // Only maintain a running merged resource up to the last ConditionalResourceProvider so setups
+    // without conditional providers avoid a duplicate Resource.merge pass (and duplicate logs).
     int lastConditionalIndex = -1;
     for (ResourceProvider resourceProvider : spiHelper.loadOrdered(ResourceProvider.class)) {
       if (!enabledProviders.isEmpty()
@@ -107,14 +102,21 @@ public final class ResourceConfiguration {
       }
     }
 
-    providerBuilder.setResourceCustomizer(
-        merged -> resourceCustomizer.apply(filterAttributes(merged, config), config));
-    return providerBuilder.build();
+    SdkResourceProvider detectorsProvider = providerBuilder.build();
+    Resource rawResource = detectorsProvider.getResource();
+    Resource customizedResource =
+        resourceCustomizer.apply(filterAttributes(rawResource, config), config);
+    return customizedResource.equals(rawResource)
+        ? detectorsProvider
+        : SdkResourceProvider.create(customizedResource);
   }
 
   // visible for testing
   static Resource filterAttributes(Resource resource, ConfigProperties configProperties) {
     List<String> disabledAttibuteKeys = configProperties.getList(DISABLED_ATTRIBUTE_KEYS);
+    if (disabledAttibuteKeys.isEmpty()) {
+      return resource;
+    }
     Set<String> disabledKeys = new HashSet<>(disabledAttibuteKeys);
 
     ResourceBuilder builder =

@@ -28,9 +28,12 @@ import io.opentelemetry.sdk.resources.ResourceBuilder;
 import io.opentelemetry.sdk.resources.internal.Entity;
 import io.opentelemetry.sdk.resources.internal.EntityUtil;
 import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
 import org.junit.jupiter.api.Test;
@@ -65,8 +68,7 @@ class ResourceFactoryTest {
             .setAttributesList("list.key=list.val")
             .setAttributes(
                 Collections.singletonList(
-                    new AttributeNameValueModel().setName("service.name").setValue("my-service")))
-            .setSchemaUrl("http://foo");
+                    new AttributeNameValueModel().setName("service.name").setValue("my-service")));
 
     SdkResourceProvider provider = ResourceFactory.getInstance().create(model, context);
 
@@ -84,6 +86,31 @@ class ResourceFactoryTest {
                 .put("color", "red")
                 .put("shape", "square")
                 .put("list.key", "list.val")
+                .put("service.name", "my-service")
+                .build());
+  }
+
+  @Test
+  void create_schemaUrlOverride() {
+    ResourceModel model =
+        ResourceModelAccessor.setDetection(
+                new ResourceModel(),
+                new ExperimentalResourceDetectionModel()
+                    .setDetectors(
+                        Collections.singletonList(
+                            new ExperimentalResourceDetectorModel()
+                                .setAdditionalProperty("order_first", null))))
+            .setAttributes(
+                Collections.singletonList(
+                    new AttributeNameValueModel().setName("service.name").setValue("my-service")))
+            .setSchemaUrl("http://foo");
+
+    SdkResourceProvider provider = ResourceFactory.getInstance().create(model, context);
+
+    assertThat(provider.getResource())
+        .isEqualTo(
+            Resource.getDefault().toBuilder()
+                .put("order", "first")
                 .put("service.name", "my-service")
                 .setSchemaUrl("http://foo")
                 .build());
@@ -266,6 +293,47 @@ class ResourceFactoryTest {
                 .build());
   }
 
+  @Test
+  @SuppressLogger(ResourceBuilder.class)
+  void entityFiltering_mergesBeforeFiltering() {
+    Entity hostA =
+        Entity.builder("host", Attributes.of(AttributeKey.stringKey("host.id"), "A"))
+            .setDescription(Attributes.of(AttributeKey.stringKey("host.old"), "old-val"))
+            .build();
+    Entity hostB =
+        Entity.builder("host", Attributes.of(AttributeKey.stringKey("host.id"), "B"))
+            .setDescription(Attributes.of(AttributeKey.stringKey("host.new"), "new-val"))
+            .build();
+    ResourceModel model =
+        ResourceModelAccessor.setDetection(
+            new ResourceModel(),
+            new ExperimentalResourceDetectionModel()
+                .setDetectors(
+                    Arrays.asList(
+                        new ExperimentalResourceDetectorModel()
+                            .setAdditionalProperty("hostA", null),
+                        new ExperimentalResourceDetectorModel()
+                            .setAdditionalProperty("hostB", null)))
+                .setAttributes(
+                    new IncludeExcludeModel().setExcluded(Collections.singletonList("host.id"))));
+    Map<String, Resource> detectors = new HashMap<>();
+    detectors.put("hostA", EntityUtil.createResource(Collections.singletonList(hostA)));
+    detectors.put("hostB", EntityUtil.createResource(Collections.singletonList(hostB)));
+
+    SdkResourceProvider provider =
+        ResourceFactory.getInstance().create(model, entityDetectorContext(detectors));
+    Resource resource = provider.getResource();
+
+    assertThat(provider.toString())
+        .contains(
+            "ConstantResourceDetector{name=default", "ConstantResourceDetector{name=detection");
+    assertThat(EntityUtil.getEntities(resource))
+        .containsExactlyElementsOf(EntityUtil.getEntities(Resource.getDefault()));
+    assertThat(resource.getAttribute(AttributeKey.stringKey("host.id"))).isNull();
+    assertThat(resource.getAttribute(AttributeKey.stringKey("host.old"))).isNull();
+    assertThat(resource.getAttribute(AttributeKey.stringKey("host.new"))).isEqualTo("new-val");
+  }
+
   static Stream<Arguments> entityFilteringCases() {
     return Stream.of(
         Arguments.argumentSet(
@@ -332,12 +400,20 @@ class ResourceFactoryTest {
   }
 
   private static DeclarativeConfigContext entityDetectorContext(Resource resource) {
-    ComponentProvider provider = mock(ComponentProvider.class);
-    when(provider.getType()).thenAnswer(unused -> Resource.class);
-    when(provider.getName()).thenReturn("entity");
-    when(provider.create(any())).thenReturn(resource);
+    return entityDetectorContext(Collections.singletonMap("entity", resource));
+  }
+
+  private static DeclarativeConfigContext entityDetectorContext(Map<String, Resource> resources) {
+    List<ComponentProvider> providers = new ArrayList<>(resources.size());
+    for (Map.Entry<String, Resource> entry : resources.entrySet()) {
+      ComponentProvider provider = mock(ComponentProvider.class);
+      when(provider.getType()).thenAnswer(unused -> Resource.class);
+      when(provider.getName()).thenReturn(entry.getKey());
+      when(provider.create(any())).thenReturn(entry.getValue());
+      providers.add(provider);
+    }
     ComponentLoader loader = mock(ComponentLoader.class);
-    when(loader.load(ComponentProvider.class)).thenReturn(Collections.singletonList(provider));
+    when(loader.load(ComponentProvider.class)).thenReturn(providers);
     return new DeclarativeConfigContext(loader);
   }
 

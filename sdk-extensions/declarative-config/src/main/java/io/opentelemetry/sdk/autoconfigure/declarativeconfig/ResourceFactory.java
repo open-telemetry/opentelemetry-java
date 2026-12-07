@@ -16,6 +16,7 @@ import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.Exper
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.ResourceModelAccessor;
 import io.opentelemetry.sdk.autoconfigure.spi.internal.DefaultConfigProperties;
 import io.opentelemetry.sdk.resources.Resource;
+import io.opentelemetry.sdk.resources.ResourceBuilder;
 import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import io.opentelemetry.sdk.resources.internal.SdkResourceProviderBuilder;
 import java.util.Collections;
@@ -41,24 +42,31 @@ final class ResourceFactory implements Factory<ResourceModel, SdkResourceProvide
     ExperimentalResourceDetectionModel detectionModel = ResourceModelAccessor.getDetection(model);
     if (detectionModel != null) {
       IncludeExcludeModel attributesIncludeExcludeModel = detectionModel.getAttributes();
-      Predicate<String> detectorAttributeFilter =
-          attributesIncludeExcludeModel == null
-              ? ResourceFactory::matchAll
-              : IncludeExcludeFactory.getInstance().create(attributesIncludeExcludeModel, context);
-
       List<ExperimentalResourceDetectorModel> detectorModels = detectionModel.getDetectors();
-      if (detectorModels != null) {
-        for (ExperimentalResourceDetectorModel detectorModel : detectorModels) {
-          ResourceAndName detected =
-              ResourceDetectorFactory.getInstance().create(detectorModel, context);
-          Resource detectorResource = detected.getResource();
-          if (attributesIncludeExcludeModel != null) {
-            detectorResource =
-                detectorResource.toBuilder()
-                    .removeIf(attributeKey -> !detectorAttributeFilter.test(attributeKey.getKey()))
-                    .build();
+      if (attributesIncludeExcludeModel == null) {
+        if (detectorModels != null) {
+          for (ExperimentalResourceDetectorModel detectorModel : detectorModels) {
+            ResourceAndName detected =
+                ResourceDetectorFactory.getInstance().create(detectorModel, context);
+            builder.addConstantResource(detected.getResource(), detected.getName());
           }
-          builder.addConstantResource(detectorResource, detected.getName());
+        }
+      } else {
+        // Validate include/exclude config eagerly and merge detectors before filtering so entity
+        // replacement across detectors runs prior to attribute removal.
+        Predicate<String> detectorAttributeFilter =
+            IncludeExcludeFactory.getInstance().create(attributesIncludeExcludeModel, context);
+        if (detectorModels != null && !detectorModels.isEmpty()) {
+          ResourceBuilder detectedResourceBuilder = Resource.builder();
+          for (ExperimentalResourceDetectorModel detectorModel : detectorModels) {
+            detectedResourceBuilder.putAll(
+                ResourceDetectorFactory.getInstance().create(detectorModel, context).getResource());
+          }
+          Resource filteredDetectedResource =
+              detectedResourceBuilder
+                  .removeIf(attributeKey -> !detectorAttributeFilter.test(attributeKey.getKey()))
+                  .build();
+          builder.addConstantResource(filteredDetectedResource, "detection");
         }
       }
     }
@@ -80,19 +88,13 @@ final class ResourceFactory implements Factory<ResourceModel, SdkResourceProvide
           "attributes");
     }
 
+    SdkResourceProvider provider = builder.build();
     String targetSchemaUrl =
         model.getSchemaUrl() != null ? model.getSchemaUrl() : defaultResource.getSchemaUrl();
-    if (targetSchemaUrl != null) {
-      builder.setResourceCustomizer(resource ->
-          targetSchemaUrl.equals(resource.getSchemaUrl())
-              ? resource
-              : resource.toBuilder().setSchemaUrl(targetSchemaUrl).build());
+    Resource resource = provider.getResource();
+    if (targetSchemaUrl != null && !targetSchemaUrl.equals(resource.getSchemaUrl())) {
+      return SdkResourceProvider.create(resource.toBuilder().setSchemaUrl(targetSchemaUrl).build());
     }
-
-    return builder.build();
-  }
-
-  private static boolean matchAll(String attributeKey) {
-    return true;
+    return provider;
   }
 }

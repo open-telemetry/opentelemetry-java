@@ -553,7 +553,8 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
         metricExporterCustomizer,
         closeables);
     meterProviderBuilder = meterProviderCustomizer.apply(meterProviderBuilder, config);
-    maybeAttachSdkResourceProvider(meterProviderBuilder, resourceProvider, resource);
+    maybeAttachSdkResourceProvider(
+        SdkMeterProviderBuilder.class, meterProviderBuilder, resourceProvider, resource);
     SdkMeterProvider meterProvider = meterProviderBuilder.build();
     closeables.add(meterProvider);
 
@@ -569,7 +570,8 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
         samplerCustomizer,
         closeables);
     tracerProviderBuilder = tracerProviderCustomizer.apply(tracerProviderBuilder, config);
-    maybeAttachSdkResourceProvider(tracerProviderBuilder, resourceProvider, resource);
+    maybeAttachSdkResourceProvider(
+        SdkTracerProviderBuilder.class, tracerProviderBuilder, resourceProvider, resource);
     SdkTracerProvider tracerProvider = tracerProviderBuilder.build();
     closeables.add(tracerProvider);
 
@@ -584,7 +586,8 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
         logRecordProcessorCustomizer,
         closeables);
     loggerProviderBuilder = loggerProviderCustomizer.apply(loggerProviderBuilder, config);
-    maybeAttachSdkResourceProvider(loggerProviderBuilder, resourceProvider, resource);
+    maybeAttachSdkResourceProvider(
+        SdkLoggerProviderBuilder.class, loggerProviderBuilder, resourceProvider, resource);
     SdkLoggerProvider loggerProvider = loggerProviderBuilder.build();
     closeables.add(loggerProvider);
 
@@ -594,10 +597,13 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
         .setMeterProvider(meterProvider);
   }
 
-  private static void maybeAttachSdkResourceProvider(
-      Object providerBuilder, SdkResourceProvider resourceProvider, Resource configuredResource) {
+  // Visible for testing
+  static <T> void maybeAttachSdkResourceProvider(
+      Class<T> builderClass,
+      T providerBuilder,
+      SdkResourceProvider resourceProvider,
+      Resource configuredResource) {
     try {
-      Class<?> builderClass = providerBuilder.getClass();
       Field resourceProviderField = builderClass.getDeclaredField("resourceProvider");
       resourceProviderField.setAccessible(true);
       if (resourceProviderField.get(providerBuilder) != null) {
@@ -612,9 +618,12 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
         resourceField.set(providerBuilder, Resource.getDefault());
         resourceProviderField.set(providerBuilder, resourceProvider);
       }
-    } catch (NoSuchFieldException | IllegalAccessException e) {
-      throw new IllegalStateException(
-          "Error attaching SdkResourceProvider on " + providerBuilder.getClass().getName(), e);
+    } catch (NoSuchFieldException | IllegalAccessException | RuntimeException e) {
+      // Attaching the shared provider is an identity optimization when setResource already set the
+      // identical Resource; skip gracefully if reflection is unavailable (e.g., JPMS or native
+      // image without metadata).
+      logger.log(
+          Level.FINE, "Failed to attach SdkResourceProvider on " + builderClass.getName(), e);
     }
   }
 

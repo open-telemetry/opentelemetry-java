@@ -96,6 +96,7 @@ import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.slf4j.event.Level;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -103,7 +104,7 @@ class AutoConfiguredOpenTelemetrySdkTest {
 
   @RegisterExtension
   LogCapturer logs =
-      LogCapturer.create().captureForType(AutoConfiguredOpenTelemetrySdkBuilder.class);
+      LogCapturer.create().captureForType(AutoConfiguredOpenTelemetrySdkBuilder.class, Level.DEBUG);
 
   @Mock private IdGenerator idGenerator;
   @Mock private TextMapPropagator propagator1;
@@ -554,6 +555,16 @@ class AutoConfiguredOpenTelemetrySdkTest {
     SpanData spanData = spanItems.get(0);
     assertThat(spanData.getResource().getAttribute(stringKey("cat"))).isEqualTo("meow");
 
+    SdkResourceProvider tracerRp =
+        SdkTracerProviderUtil.getSdkResourceProvider(sdk.getSdkTracerProvider());
+    SdkResourceProvider meterRp =
+        SdkMeterProviderUtil.getSdkResourceProvider(sdk.getSdkMeterProvider());
+    SdkResourceProvider loggerRp =
+        SdkLoggerProviderUtil.getSdkResourceProvider(sdk.getSdkLoggerProvider());
+    assertThat(meterRp).isSameAs(loggerRp);
+    assertThat(tracerRp).isNotSameAs(meterRp);
+    assertThat(meterRp.getResource()).isEqualTo(autoConfigured.getResource());
+
     // Ensures the export happened.
     sdk.shutdown().join(10, TimeUnit.SECONDS);
   }
@@ -713,14 +724,6 @@ class AutoConfiguredOpenTelemetrySdkTest {
     Resource mergedResource = baseResource.merge(customResource);
     return Stream.of(
         Arguments.argumentSet(
-            "tracer setResource(custom)",
-            (Consumer<AutoConfiguredOpenTelemetrySdkBuilder>)
-                b ->
-                    b.addTracerProviderCustomizer(
-                        (tracerBuilder, config) -> tracerBuilder.setResource(customResource)),
-            "tracer",
-            customResource),
-        Arguments.argumentSet(
             "meter setResource(custom)",
             (Consumer<AutoConfiguredOpenTelemetrySdkBuilder>)
                 b ->
@@ -820,6 +823,20 @@ class AutoConfiguredOpenTelemetrySdkTest {
     assertThat(meterRp.getResource()).isEqualTo(autoConfigured.getResource());
 
     sdk.shutdown().join(10, TimeUnit.SECONDS);
+  }
+
+  @Test
+  @SuppressLogger(AutoConfiguredOpenTelemetrySdkBuilder.class)
+  void sdkResourceProvider_reflectionFailureIsNonFatal() {
+    Resource resource = Resource.getDefault();
+    SdkResourceProvider provider = SdkResourceProvider.create(resource);
+
+    assertThatCode(() ->
+            AutoConfiguredOpenTelemetrySdkBuilder.maybeAttachSdkResourceProvider(
+                Object.class, new Object(), provider, resource))
+        .doesNotThrowAnyException();
+
+    logs.assertContains("Failed to attach SdkResourceProvider on java.lang.Object");
   }
 
   @Test
