@@ -114,7 +114,7 @@ class OkHttpGrpcSenderTest {
 
   @Test
   void handleResponse_gzipResponse_success() throws IOException {
-    OkHttpGrpcSender sender = createSender(Long.MAX_VALUE);
+    CloseTrackingSender sender = createTrackingSender(Long.MAX_VALUE);
     AtomicReference<GrpcResponse> responseRef = new AtomicReference<>();
     byte[] message = "ok!".getBytes(StandardCharsets.UTF_8);
 
@@ -123,6 +123,9 @@ class OkHttpGrpcSenderTest {
 
     assertThat(responseRef.get().getStatusCode()).isEqualTo(GrpcStatusCode.OK);
     assertThat(responseRef.get().getResponseMessage()).containsExactly(message);
+    // Regression: the decompression wrapper must be closed after a successful read, not left to
+    // GC-driven cleanup. Removing the try-with-resources in handleResponse would fail this.
+    assertThat(sender.gzipSourceClosed.get()).as("GzipSource was closed on success").isTrue();
   }
 
   @Test
@@ -131,18 +134,20 @@ class OkHttpGrpcSenderTest {
     long maxResponseBodySize = 128;
     byte[] compressed = gzip(new byte[4096]);
     assertThat((long) compressed.length).isLessThan(maxResponseBodySize);
-    OkHttpGrpcSender sender = createSender(maxResponseBodySize);
+    CloseTrackingSender sender = createTrackingSender(maxResponseBodySize);
     AtomicReference<GrpcResponse> responseRef = new AtomicReference<>();
 
     sender.handleResponse(gzipEncodedResponse(compressedFrame(compressed), "0"), responseRef::set);
 
     assertThat(responseRef.get().getStatusCode()).isEqualTo(GrpcStatusCode.RESOURCE_EXHAUSTED);
     assertThat(responseRef.get().getResponseMessage()).isEmpty();
+    // Regression: the decompression wrapper must be closed on the oversized early return.
+    assertThat(sender.gzipSourceClosed.get()).as("GzipSource was closed on oversized").isTrue();
   }
 
   @Test
   void handleResponse_gzipResponse_corrupt() {
-    OkHttpGrpcSender sender = createSender(Long.MAX_VALUE);
+    CloseTrackingSender sender = createTrackingSender(Long.MAX_VALUE);
     AtomicReference<GrpcResponse> responseRef = new AtomicReference<>();
     byte[] notGzip = "not gzip".getBytes(StandardCharsets.UTF_8);
 
@@ -150,6 +155,8 @@ class OkHttpGrpcSenderTest {
 
     assertThat(responseRef.get().getStatusCode()).isEqualTo(GrpcStatusCode.UNAVAILABLE);
     assertThat(responseRef.get().getResponseMessage()).isEmpty();
+    // Regression: the decompression wrapper must be closed on the IOException path.
+    assertThat(sender.gzipSourceClosed.get()).as("GzipSource was closed on read failure").isTrue();
   }
 
   private static byte[] gzip(byte[] bytes) throws IOException {
@@ -194,6 +201,48 @@ class OkHttpGrpcSenderTest {
         null,
         maxResponseBodySize,
         null);
+  }
+
+  private static CloseTrackingSender createTrackingSender(long maxResponseBodySize) {
+    return new CloseTrackingSender(maxResponseBodySize);
+  }
+
+  /**
+   * An OkHttpGrpcSender that wraps the GzipSource returned by {@link
+   * OkHttpGrpcSender#openGzipSource} and records whether {@link okio.Source#close()} was invoked.
+   * This is how the regression tests detect the wrapper cleanup: without the try-with-resources in
+   * {@code handleResponse}, {@link #gzipSourceClosed} stays {@code false}.
+   */
+  private static final class CloseTrackingSender extends OkHttpGrpcSender {
+    final java.util.concurrent.atomic.AtomicBoolean gzipSourceClosed =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    CloseTrackingSender(long maxResponseBodySize) {
+      super(
+          "http://localhost",
+          null,
+          Duration.ofSeconds(10),
+          Duration.ofSeconds(10),
+          Collections::emptyMap,
+          null,
+          null,
+          null,
+          null,
+          maxResponseBodySize,
+          null);
+    }
+
+    @Override
+    okio.Source openGzipSource(okio.BufferedSource source) {
+      okio.Source delegate = super.openGzipSource(source);
+      return new okio.ForwardingSource(delegate) {
+        @Override
+        public void close() throws IOException {
+          gzipSourceClosed.set(true);
+          super.close();
+        }
+      };
+    }
   }
 
   @Test
