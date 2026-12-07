@@ -13,9 +13,6 @@ import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.LoggerProvider
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.MeterProviderModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.OpenTelemetryConfigurationModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.TracerProviderModel;
-import io.opentelemetry.sdk.internal.ExtendedOpenTelemetrySdk;
-import io.opentelemetry.sdk.internal.OpenTelemetrySdkBuilderUtil;
-import io.opentelemetry.sdk.internal.SdkConfigProvider;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.resources.Resource;
 import java.util.Objects;
@@ -45,11 +42,11 @@ final class OpenTelemetryConfigurationFactory
       OpenTelemetryConfigurationModel model, DeclarativeConfigContext context) {
     DeclarativeConfigProperties modelProperties =
         DeclarativeConfiguration.toConfigProperties(model, context.getDelegateComponentLoader());
-    SdkConfigProvider sdkConfigProvider = SdkConfigProvider.create(modelProperties);
-    context.setConfigProvider(sdkConfigProvider);
-    OpenTelemetrySdkBuilder builder =
-        OpenTelemetrySdkBuilderUtil.setConfigProvider(
-            OpenTelemetrySdk.builder(), sdkConfigProvider);
+    context.setModelProperties(modelProperties);
+    OpenTelemetrySdkBuilder builder = OpenTelemetrySdk.builder();
+    if (DeclarativeConfigContext.INCUBATOR_AVAILABLE) {
+      IncubatingUtil.configureConfigProvider(modelProperties, context, builder);
+    }
     String fileFormat = model.getFileFormat();
     if (fileFormat == null || !SUPPORTED_FILE_FORMATS.matcher(fileFormat).matches()) {
       throw new DeclarativeConfigException(
@@ -65,8 +62,7 @@ final class OpenTelemetryConfigurationFactory
     }
 
     if (Objects.equals(true, model.getDisabled())) {
-      return new DeclarativeConfigResult(
-          (ExtendedOpenTelemetrySdk) builder.build(), Resource.getDefault());
+      return new DeclarativeConfigResult(builder.build(), Resource.getDefault());
     }
 
     if (model.getPropagator() != null) {
@@ -119,7 +115,6 @@ final class OpenTelemetryConfigurationFactory
                 .setResource(resource)
                 .build()));
 
-    return new DeclarativeConfigResult(
-        (ExtendedOpenTelemetrySdk) context.addCloseable(builder.build()), resource);
+    return new DeclarativeConfigResult(context.addCloseable(builder.build()), resource);
   }
 }
