@@ -177,6 +177,7 @@ class DoubleBase2ExponentialHistogramAggregatorTest {
     aggregatorHandle.recordDouble(Double.POSITIVE_INFINITY, Attributes.empty(), Context.current());
     aggregatorHandle.recordDouble(Double.NEGATIVE_INFINITY, Attributes.empty(), Context.current());
     aggregatorHandle.recordDouble(Double.NaN, Attributes.empty(), Context.current());
+    assertThat(aggregatorHandle.hasRecordedValues()).isFalse();
 
     ExponentialHistogramPointData point =
         aggregatorHandle.aggregateThenMaybeReset(0, 1, Attributes.empty(), /* reset= */ true);

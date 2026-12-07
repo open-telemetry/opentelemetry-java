@@ -108,6 +108,38 @@ class DoubleExplicitBucketHistogramAggregatorTest {
 
   @ParameterizedTest
   @EnumSource(MemoryMode.class)
+  void testNonFiniteRecordingsAreDiscarded(MemoryMode memoryMode) {
+    DoubleExplicitBucketHistogramAggregator aggregator =
+        new DoubleExplicitBucketHistogramAggregator(
+            boundaries, /* recordMinMax= */ true, reservoirFactory, memoryMode);
+    AggregatorHandle<HistogramPointData> aggregatorHandle = aggregator.createHandle(0);
+
+    aggregatorHandle.recordDouble(Double.NaN, Attributes.empty(), Context.current());
+    aggregatorHandle.recordDouble(Double.POSITIVE_INFINITY, Attributes.empty(), Context.current());
+    aggregatorHandle.recordDouble(Double.NEGATIVE_INFINITY, Attributes.empty(), Context.current());
+
+    assertThat(aggregatorHandle.hasRecordedValues()).isFalse();
+    Mockito.verifyNoInteractions(reservoir);
+
+    aggregatorHandle.recordDouble(20, Attributes.empty(), Context.current());
+    assertThat(
+            aggregatorHandle.aggregateThenMaybeReset(0, 1, Attributes.empty(), /* reset= */ true))
+        .isEqualTo(
+            ImmutableHistogramPointData.create(
+                0,
+                1,
+                Attributes.empty(),
+                20,
+                /* hasMin= */ true,
+                20d,
+                /* hasMax= */ true,
+                20d,
+                boundariesList,
+                Arrays.asList(0L, 1L, 0L, 0L)));
+  }
+
+  @ParameterizedTest
+  @EnumSource(MemoryMode.class)
   void aggregateThenMaybeReset_WithExemplars(MemoryMode memoryMode) {
     Attributes attributes = Attributes.builder().put("test", "value").build();
     DoubleExemplarData exemplar =
