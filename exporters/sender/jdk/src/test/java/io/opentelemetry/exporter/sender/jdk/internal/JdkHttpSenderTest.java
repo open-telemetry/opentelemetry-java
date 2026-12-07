@@ -24,6 +24,7 @@ import io.opentelemetry.sdk.common.export.HttpResponse;
 import io.opentelemetry.sdk.common.export.MessageWriter;
 import io.opentelemetry.sdk.common.export.RetryPolicy;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -44,8 +45,10 @@ import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
+import java.util.zip.GZIPOutputStream;
 import javax.net.ssl.SSLException;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.BeforeEach;
@@ -213,7 +216,7 @@ class JdkHttpSenderTest {
 
   @ParameterizedTest
   @MethodSource("retryAfterArgs")
-  @SuppressWarnings("unchecked")
+  @SuppressWarnings("unchecked") // Mockito uses a raw class token for HttpResponse<InputStream>.
   void sendInternal_retryAfter(String retryAfter, long minDelayNanos, long maxDelayNanos)
       throws IOException, InterruptedException {
     java.net.http.HttpResponse<InputStream> retryableResponse =
@@ -334,7 +337,7 @@ class JdkHttpSenderTest {
             assertThat(httpClient.connectTimeout().get()).isEqualTo(Duration.ofSeconds(10)));
   }
 
-  @SuppressWarnings("unchecked")
+  @SuppressWarnings("unchecked") // Mockito uses a raw class token for HttpResponse<InputStream>.
   @Test
   void send_successfulResponse_callsOnResponse() throws Exception {
     java.net.http.HttpResponse<InputStream> mockJdkResponse =
@@ -382,7 +385,7 @@ class JdkHttpSenderTest {
     }
   }
 
-  @SuppressWarnings("unchecked")
+  @SuppressWarnings("unchecked") // Mockito uses a raw class token for HttpResponse<InputStream>.
   @Test
   void sendInternal_unsupportedContentEncoding_closesBody() throws Exception {
     AtomicBoolean closed = new AtomicBoolean();
@@ -496,7 +499,7 @@ class JdkHttpSenderTest {
     assertThat(responseRef.get()).isNull();
   }
 
-  @SuppressWarnings("unchecked")
+  @SuppressWarnings("unchecked") // Mockito uses a raw class token for HttpResponse<InputStream>.
   @Test
   void send_suppressesInstrumentation() throws Exception {
     java.net.http.HttpResponse<InputStream> mockJdkResponse =
@@ -551,6 +554,65 @@ class JdkHttpSenderTest {
     @Override
     public int getContentLength() {
       return 0;
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  @Test
+  void sendInternal_gzipResponse_closesGzipWrapper() throws Exception {
+    // A valid gzip payload (empty content) is enough — we care about close(), not content.
+    ByteArrayOutputStream raw = new ByteArrayOutputStream();
+    try (GZIPOutputStream gz = new GZIPOutputStream(raw)) {
+      gz.write(new byte[0]);
+    }
+    byte[] gzipped = raw.toByteArray();
+
+    AtomicInteger closeCount = new AtomicInteger();
+    java.net.http.HttpResponse<InputStream> mockJdkResponse =
+        mock(java.net.http.HttpResponse.class);
+    when(mockJdkResponse.statusCode()).thenReturn(200);
+    when(mockJdkResponse.body())
+        .thenReturn(
+            new ByteArrayInputStream(gzipped) {
+              @Override
+              public void close() throws IOException {
+                closeCount.incrementAndGet();
+                super.close();
+              }
+            });
+    when(mockJdkResponse.headers())
+        .thenReturn(
+            HttpHeaders.of(
+                Collections.singletonMap("Content-Encoding", Collections.singletonList("gzip")),
+                (a, b) -> true));
+    doReturn(mockJdkResponse).when(mockHttpClient).send(any(), any());
+
+    JdkHttpSender testSender =
+        new JdkHttpSender(
+            mockHttpClient,
+            URI.create("http://localhost"),
+            "text/plain",
+            null,
+            Duration.ofSeconds(10),
+            Collections::emptyMap,
+            null,
+            null,
+            Long.MAX_VALUE);
+
+    try {
+      HttpResponse response = testSender.sendInternal(new NoOpRequestBodyWriter());
+      assertThat(response.getStatusCode()).isEqualTo(200);
+      // Without closing the GZIPInputStream wrapper the body stream is closed once by the outer
+      // try-with-resources, leaking the wrapper's native Inflater. With the fix the wrapper is
+      // also closed, which forwards close() to the underlying stream — so the counter is >= 2.
+      assertThat(closeCount.get())
+          .withFailMessage(
+              "GZIPInputStream wrapper was not closed (close count = %d); its native Inflater"
+                  + " would leak on every gzip response",
+              closeCount.get())
+          .isGreaterThanOrEqualTo(2);
+    } finally {
+      testSender.shutdown();
     }
   }
 }

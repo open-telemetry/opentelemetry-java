@@ -20,8 +20,6 @@ import io.opentelemetry.extension.trace.propagation.B3Propagator;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.autoconfigure.AutoConfiguredOpenTelemetrySdk;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.ServiceResourceDetector;
-import io.opentelemetry.sdk.internal.OpenTelemetrySdkBuilderUtil;
-import io.opentelemetry.sdk.internal.SdkConfigProvider;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
 import io.opentelemetry.sdk.logs.SdkLoggerProviderBuilder;
 import io.opentelemetry.sdk.logs.export.SimpleLogRecordProcessor;
@@ -145,19 +143,18 @@ public class AutoconfigureDeclarativeConfigTest {
     SdkLoggerProviderUtil.setSdkResourceProvider(loggerProviderBuilder, resourceProvider);
 
     OpenTelemetrySdk expected =
-        OpenTelemetrySdkBuilderUtil.setConfigProvider(
-                OpenTelemetrySdk.builder()
-                    .setTracerProvider(tracerProviderBuilder.build())
-                    .setMeterProvider(meterProviderBuilder.build())
-                    .setLoggerProvider(loggerProviderBuilder.build())
-                    .setPropagators(
-                        ContextPropagators.create(
-                            TextMapPropagator.composite(
-                                W3CTraceContextPropagator.getInstance(),
-                                B3Propagator.injectingSingleHeader()))),
-                SdkConfigProvider.create(DeclarativeConfigProperties.empty()))
+        OpenTelemetrySdk.builder()
+            .setTracerProvider(tracerProviderBuilder.build())
+            .setMeterProvider(meterProviderBuilder.build())
+            .setLoggerProvider(loggerProviderBuilder.build())
+            .setPropagators(
+                ContextPropagators.create(
+                    TextMapPropagator.composite(
+                        W3CTraceContextPropagator.getInstance(),
+                        B3Propagator.injectingSingleHeader())))
             .build();
     try {
+      assertThat(autoConfigured.getOpenTelemetrySdk().getClass()).isEqualTo(OpenTelemetrySdk.class);
       assertThat(autoConfigured.getOpenTelemetrySdk().toString()).isEqualTo(expected.toString());
     } finally {
       autoConfigured.getOpenTelemetrySdk().close();
