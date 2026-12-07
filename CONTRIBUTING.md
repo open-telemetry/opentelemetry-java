@@ -33,6 +33,12 @@ sensitive to performance regressions. Expect a high level of scrutiny on API sur
 performance, and maintainability, including on small changes. This reflects the project's position,
 not distrust of contributors. Back-and-forth during review is normal.
 
+### Open PR limit
+
+To keep the review backlog more manageable,
+[GitHub configuration](.github/repository-settings.md#general--pull-requests) limits each
+contributor to 3 open PRs, including drafts.
+
 ### Draft PRs
 
 Draft PRs are welcome, especially when exploring new ideas or experimenting with a hypothesis.
