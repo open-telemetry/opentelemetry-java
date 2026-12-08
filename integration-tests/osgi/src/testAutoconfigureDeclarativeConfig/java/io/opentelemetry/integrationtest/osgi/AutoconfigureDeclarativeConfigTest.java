@@ -20,6 +20,7 @@ import io.opentelemetry.extension.trace.propagation.B3Propagator;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.autoconfigure.AutoConfiguredOpenTelemetrySdk;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.ServiceResourceDetector;
+import io.opentelemetry.sdk.common.export.ProxyOptions;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
 import io.opentelemetry.sdk.logs.export.SimpleLogRecordProcessor;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
@@ -113,6 +114,7 @@ public class AutoconfigureDeclarativeConfigTest {
                                 .TestCustomizedSpanExporter(
                                 OtlpHttpSpanExporter.builder()
                                     .setComponentLoader(autoConfigureLoader)
+                                    .setProxy(ProxyOptions.noProxy())
                                     .build())))
                     .build())
             .setMeterProvider(
@@ -122,6 +124,7 @@ public class AutoconfigureDeclarativeConfigTest {
                         PeriodicMetricReader.create(
                             OtlpHttpMetricExporter.builder()
                                 .setComponentLoader(autoConfigureLoader)
+                                .setProxyOptions(ProxyOptions.noProxy())
                                 .build()))
                     .build())
             .setLoggerProvider(
@@ -131,6 +134,7 @@ public class AutoconfigureDeclarativeConfigTest {
                         SimpleLogRecordProcessor.create(
                             OtlpHttpLogRecordExporter.builder()
                                 .setComponentLoader(autoConfigureLoader)
+                                .setProxyOptions(ProxyOptions.noProxy())
                                 .build()))
                     .build())
             .setPropagators(
