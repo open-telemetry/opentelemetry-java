@@ -557,7 +557,7 @@ class JdkHttpSenderTest {
     }
   }
 
-  @SuppressWarnings("unchecked")
+  @SuppressWarnings("unchecked") // Mockito uses a raw class token for HttpResponse<InputStream>.
   @Test
   void sendInternal_gzipResponse_closesGzipWrapper() throws Exception {
     // A valid gzip payload (empty content) is enough — we care about close(), not content.
