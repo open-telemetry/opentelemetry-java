@@ -55,6 +55,7 @@ import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.Exper
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.ExperimentalResourceDetectorModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.ResourceModelAccessor;
 import io.opentelemetry.sdk.common.InternalTelemetryVersion;
+import io.opentelemetry.sdk.common.export.ProxyOptions;
 import io.opentelemetry.sdk.logs.LogLimits;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
 import io.opentelemetry.sdk.logs.export.BatchLogRecordProcessor;
@@ -329,6 +330,7 @@ class OpenTelemetryConfigurationFactoryTest {
                     .addLogRecordProcessor(
                         BatchLogRecordProcessor.builder(
                                 OtlpHttpLogRecordExporter.builder()
+                                    .setProxyOptions(ProxyOptions.noProxy())
                                     .setComponentLoader(context)
                                     .build())
                             .build())
@@ -348,7 +350,10 @@ class OpenTelemetryConfigurationFactoryTest {
                     .setSampler(alwaysOn())
                     .addSpanProcessor(
                         BatchSpanProcessor.builder(
-                                OtlpHttpSpanExporter.builder().setComponentLoader(context).build())
+                                OtlpHttpSpanExporter.builder()
+                                    .setProxy(ProxyOptions.noProxy())
+                                    .setComponentLoader(context)
+                                    .build())
                             .build())
                     .build())
             .setMeterProvider(
@@ -357,6 +362,7 @@ class OpenTelemetryConfigurationFactoryTest {
                     .registerMetricReader(
                         PeriodicMetricReader.builder(
                                 OtlpHttpMetricExporter.builder()
+                                    .setProxyOptions(ProxyOptions.noProxy())
                                     .setComponentLoader(context)
                                     .build())
                             .build())

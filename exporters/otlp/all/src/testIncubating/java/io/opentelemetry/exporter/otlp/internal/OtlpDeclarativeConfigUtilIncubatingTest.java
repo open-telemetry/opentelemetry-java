@@ -82,6 +82,7 @@ class OtlpDeclarativeConfigUtilIncubatingTest {
         retry -> {},
         memoryMode -> {},
         maxReqSize -> {},
+        proxy -> {},
         true,
         setVersion,
         setNoopMeterProvider);
