@@ -80,6 +80,9 @@ final class B3PropagatorExtractorSingleHeader implements B3PropagatorExtractor {
               .with(Span.wrap(Common.buildSpanContext(traceId, spanId, Common.TRUE_INT))));
     }
 
-    return Optional.of(context.with(Span.wrap(Common.buildSpanContext(traceId, spanId, sampled))));
+    return Optional.of(
+        context
+            .with(B3Propagator.DEBUG_CONTEXT_KEY, false)
+            .with(Span.wrap(Common.buildSpanContext(traceId, spanId, sampled))));
   }
 }
