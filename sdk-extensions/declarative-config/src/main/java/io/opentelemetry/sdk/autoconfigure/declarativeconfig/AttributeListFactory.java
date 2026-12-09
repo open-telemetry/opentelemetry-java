@@ -89,30 +89,21 @@ final class AttributeListFactory implements Factory<List<AttributeNameValueModel
         }
         break;
       case INT_ARRAY:
-        List<Long> longList = checkListOfType(value, Long.class);
-        if (longList != null) {
-          builder.put(AttributeKey.longArrayKey(name), longList);
-          return;
-        }
-        List<Integer> intList = checkListOfType(value, Integer.class);
-        if (intList != null) {
+        List<Number> intList = checkListOfType(value, Number.class);
+        if (intList != null
+            && intList.stream().allMatch(i -> (i instanceof Integer) || (i instanceof Long))) {
           builder.put(
               AttributeKey.longArrayKey(name),
-              intList.stream().map(i -> (long) i).collect(toList()));
+              intList.stream().map(Number::longValue).collect(toList()));
           return;
         }
         break;
       case DOUBLE_ARRAY:
-        List<Double> doubleList = checkListOfType(value, Double.class);
+        List<Number> doubleList = checkListOfType(value, Number.class);
         if (doubleList != null) {
-          builder.put(AttributeKey.doubleArrayKey(name), doubleList);
-          return;
-        }
-        List<Float> floatList = checkListOfType(value, Float.class);
-        if (floatList != null) {
           builder.put(
               AttributeKey.doubleArrayKey(name),
-              floatList.stream().map(i -> (double) i).collect(toList()));
+              doubleList.stream().map(Number::doubleValue).collect(toList()));
           return;
         }
         break;

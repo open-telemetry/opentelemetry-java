@@ -412,9 +412,12 @@ public final class JdkHttpSender implements HttpSender {
     boolean decompress = "gzip".equalsIgnoreCase(contentEncoding);
 
     byte[] bodyBytes;
-    try (InputStream rawIs = response.body()) {
+    // The GZIPInputStream wrapper owns a native Inflater that must be released. Including it
+    // in the try-with-resources closes it on every path; closing the gzip stream also closes
+    // the underlying rawIs.
+    try (InputStream rawIs = response.body();
+        InputStream is = decompress ? new GZIPInputStream(rawIs) : rawIs) {
       // The limit is applied to the decompressed bytes.
-      InputStream is = decompress ? new GZIPInputStream(rawIs) : rawIs;
       ByteArrayOutputStream baos = new ByteArrayOutputStream();
       byte[] buf = new byte[4 * 0x400]; // 4KB
       int n;

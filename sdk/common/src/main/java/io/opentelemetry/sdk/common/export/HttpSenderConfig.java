@@ -122,9 +122,9 @@ public interface HttpSenderConfig {
 
   /**
    * The HTTP status codes that should be retried. Defaults to OTLP-defined retryable status codes
-   * (429, 502, 503, 504).
+   * (408, 429, 502, 503, 504).
    */
   default Set<Integer> getRetryableHttpResponseCodes() {
-    return Collections.unmodifiableSet(new HashSet<>(Arrays.asList(429, 502, 503, 504)));
+    return Collections.unmodifiableSet(new HashSet<>(Arrays.asList(408, 429, 502, 503, 504)));
   }
 }

@@ -214,6 +214,8 @@ public final class PeriodicMetricReader implements MetricReader {
         + intervalNanos
         + ", maxExportBatchSize="
         + maxExportBatchSize
+        + ", exporterTimeoutNanos="
+        + exporterTimeoutNanos
         + '}';
   }
 
