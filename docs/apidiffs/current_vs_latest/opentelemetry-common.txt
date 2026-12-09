@@ -1,2 +1,13 @@
 Comparing source compatibility of opentelemetry-common-1.69.0-SNAPSHOT.jar against opentelemetry-common-1.68.0.jar
-No changes.
++++  NEW CLASS: PUBLIC(+) FINAL(+) io.opentelemetry.common.impl.RateLimiter  (not serializable)
+	+++  CLASS FILE FORMAT VERSION: 52.0 <- n.a.
+	+++  NEW SUPERCLASS: java.lang.Object
+	+++  NEW METHOD: PUBLIC(+) STATIC(+) io.opentelemetry.common.impl.RateLimiter create(double, double, java.util.function.LongSupplier)
+	+++  NEW METHOD: PUBLIC(+) boolean trySpend(double)
++++  NEW CLASS: PUBLIC(+) FINAL(+) io.opentelemetry.common.impl.ThrottlingLogger  (not serializable)
+	+++  CLASS FILE FORMAT VERSION: 52.0 <- n.a.
+	+++  NEW SUPERCLASS: java.lang.Object
+	+++  NEW METHOD: PUBLIC(+) STATIC(+) io.opentelemetry.common.impl.ThrottlingLogger create(java.util.logging.Logger)
+	+++  NEW METHOD: PUBLIC(+) boolean isLoggable(java.util.logging.Level)
+	+++  NEW METHOD: PUBLIC(+) void log(java.util.logging.Level, java.lang.String)
+	+++  NEW METHOD: PUBLIC(+) void log(java.util.logging.Level, java.lang.String, java.lang.Throwable)

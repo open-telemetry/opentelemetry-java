@@ -3,16 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package io.opentelemetry.sdk.common.impl;
+package io.opentelemetry.common.impl;
 
 import static java.util.Objects.requireNonNull;
 import static java.util.concurrent.TimeUnit.MINUTES;
 
-import io.opentelemetry.sdk.common.Clock;
-import io.opentelemetry.sdk.common.internal.RateLimiter;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.LongSupplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.annotation.Nullable;
@@ -39,7 +38,7 @@ public final class ThrottlingLogger {
 
   private ThrottlingLogger(
       Logger delegate,
-      Clock clock,
+      LongSupplier nanoTime,
       double rateLimit,
       double throttledRateLimit,
       TimeUnit rateTimeUnit) {
@@ -48,12 +47,13 @@ public final class ThrottlingLogger {
     this.throttledRateLimit = throttledRateLimit;
     this.rateTimeUnit = rateTimeUnit;
     this.fastRateLimiter =
-        new RateLimiter(this.rateLimit / this.rateTimeUnit.toSeconds(1), this.rateLimit, clock);
+        RateLimiter.create(
+            this.rateLimit / this.rateTimeUnit.toSeconds(1), this.rateLimit, nanoTime);
     this.throttledRateLimiter =
-        new RateLimiter(
+        RateLimiter.create(
             this.throttledRateLimit / this.rateTimeUnit.toSeconds(1),
             this.throttledRateLimit,
-            clock);
+            nanoTime);
   }
 
   /**
@@ -63,32 +63,30 @@ public final class ThrottlingLogger {
    * @return the throttling logger
    */
   public static ThrottlingLogger create(Logger delegate) {
-    return create(delegate, Clock.getDefault());
+    return create(delegate, System::nanoTime);
   }
 
   // Visible for testing
-  static ThrottlingLogger create(
-      Logger delegate, double rateLimit, double throttledRateLimit, TimeUnit rateTimeUnit) {
-    return create(delegate, Clock.getDefault(), rateLimit, throttledRateLimit, rateTimeUnit);
-  }
-
-  // Visible for testing
-  static ThrottlingLogger create(Logger delegate, Clock clock) {
+  static ThrottlingLogger create(Logger delegate, LongSupplier nanoTime) {
     return create(
-        delegate, clock, DEFAULT_RATE_LIMIT, DEFAULT_THROTTLED_RATE_LIMIT, DEFAULT_RATE_TIME_UNIT);
+        delegate,
+        nanoTime,
+        DEFAULT_RATE_LIMIT,
+        DEFAULT_THROTTLED_RATE_LIMIT,
+        DEFAULT_RATE_TIME_UNIT);
   }
 
   // Visible for testing
   static ThrottlingLogger create(
       Logger delegate,
-      Clock clock,
+      LongSupplier nanoTime,
       double rateLimit,
       double throttledRateLimit,
       TimeUnit rateTimeUnit) {
     requireNonNull(delegate, "delegate");
-    requireNonNull(clock, "clock");
+    requireNonNull(nanoTime, "nanoTime");
     requireNonNull(rateTimeUnit, "rateTimeUnit");
-    return new ThrottlingLogger(delegate, clock, rateLimit, throttledRateLimit, rateTimeUnit);
+    return new ThrottlingLogger(delegate, nanoTime, rateLimit, throttledRateLimit, rateTimeUnit);
   }
 
   /**

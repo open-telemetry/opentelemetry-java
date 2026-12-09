@@ -16,10 +16,3 @@ Comparing source compatibility of opentelemetry-sdk-common-1.69.0-SNAPSHOT.jar a
 	+++  NEW METHOD: PUBLIC(+) STATIC(+) io.opentelemetry.sdk.common.impl.DaemonThreadFactory create(java.lang.String)
 	+++  NEW METHOD: PUBLIC(+) STATIC(+) io.opentelemetry.sdk.common.impl.DaemonThreadFactory createWithDelegate(java.lang.String, java.util.concurrent.ThreadFactory)
 	+++  NEW METHOD: PUBLIC(+) java.lang.Thread newThread(java.lang.Runnable)
-+++  NEW CLASS: PUBLIC(+) FINAL(+) io.opentelemetry.sdk.common.impl.ThrottlingLogger  (not serializable)
-	+++  CLASS FILE FORMAT VERSION: 52.0 <- n.a.
-	+++  NEW SUPERCLASS: java.lang.Object
-	+++  NEW METHOD: PUBLIC(+) STATIC(+) io.opentelemetry.sdk.common.impl.ThrottlingLogger create(java.util.logging.Logger)
-	+++  NEW METHOD: PUBLIC(+) boolean isLoggable(java.util.logging.Level)
-	+++  NEW METHOD: PUBLIC(+) void log(java.util.logging.Level, java.lang.String)
-	+++  NEW METHOD: PUBLIC(+) void log(java.util.logging.Level, java.lang.String, java.lang.Throwable)
