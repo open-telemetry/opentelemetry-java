@@ -8,6 +8,7 @@ package io.opentelemetry.sdk.autoconfigure.declarativeconfig;
 import static io.opentelemetry.sdk.autoconfigure.declarativeconfig.EnvironmentResource.ATTRIBUTE_PROPERTY;
 import static io.opentelemetry.sdk.autoconfigure.declarativeconfig.EnvironmentResource.createEnvironmentResource;
 
+import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.AttributeNameValueModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.IncludeExcludeModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.ResourceModel;
@@ -16,7 +17,6 @@ import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.Exper
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.ResourceModelAccessor;
 import io.opentelemetry.sdk.autoconfigure.spi.internal.DefaultConfigProperties;
 import io.opentelemetry.sdk.resources.Resource;
-import io.opentelemetry.sdk.resources.ResourceBuilder;
 import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import io.opentelemetry.sdk.resources.internal.SdkResourceProviderBuilder;
 import java.util.Collections;
@@ -35,38 +35,29 @@ final class ResourceFactory implements Factory<ResourceModel, SdkResourceProvide
 
   @Override
   public SdkResourceProvider create(ResourceModel model, DeclarativeConfigContext context) {
-    Resource defaultResource = Resource.getDefault();
     SdkResourceProviderBuilder builder =
-        SdkResourceProvider.builder().addConstantResource(defaultResource, "default");
+        SdkResourceProvider.builder().addConstantResource(Resource.getDefault(), "default");
 
     ExperimentalResourceDetectionModel detectionModel = ResourceModelAccessor.getDetection(model);
     if (detectionModel != null) {
       IncludeExcludeModel attributesIncludeExcludeModel = detectionModel.getAttributes();
+      Predicate<String> detectorAttributeFilter =
+          attributesIncludeExcludeModel == null
+              ? key -> true
+              : IncludeExcludeFactory.getInstance().create(attributesIncludeExcludeModel, context);
       List<ExperimentalResourceDetectorModel> detectorModels = detectionModel.getDetectors();
-      if (attributesIncludeExcludeModel == null) {
-        if (detectorModels != null) {
-          for (ExperimentalResourceDetectorModel detectorModel : detectorModels) {
-            ResourceAndName detected =
-                ResourceDetectorFactory.getInstance().create(detectorModel, context);
-            builder.addConstantResource(detected.getResource(), detected.getName());
+      if (detectorModels != null) {
+        for (ExperimentalResourceDetectorModel detectorModel : detectorModels) {
+          ResourceAndName detected =
+              ResourceDetectorFactory.getInstance().create(detectorModel, context);
+          Resource detectorResource = detected.getResource();
+          if (attributesIncludeExcludeModel != null) {
+            detectorResource =
+                detectorResource.toBuilder()
+                    .removeIf(key -> !detectorAttributeFilter.test(key.getKey()))
+                    .build();
           }
-        }
-      } else {
-        // Validate include/exclude config eagerly and merge detectors before filtering so entity
-        // replacement across detectors runs prior to attribute removal.
-        Predicate<String> detectorAttributeFilter =
-            IncludeExcludeFactory.getInstance().create(attributesIncludeExcludeModel, context);
-        if (detectorModels != null && !detectorModels.isEmpty()) {
-          ResourceBuilder detectedResourceBuilder = Resource.builder();
-          for (ExperimentalResourceDetectorModel detectorModel : detectorModels) {
-            detectedResourceBuilder.putAll(
-                ResourceDetectorFactory.getInstance().create(detectorModel, context).getResource());
-          }
-          Resource filteredDetectedResource =
-              detectedResourceBuilder
-                  .removeIf(attributeKey -> !detectorAttributeFilter.test(attributeKey.getKey()))
-                  .build();
-          builder.addConstantResource(filteredDetectedResource, "detection");
+          builder.addConstantResource(detectorResource, detected.getName());
         }
       }
     }
@@ -88,13 +79,13 @@ final class ResourceFactory implements Factory<ResourceModel, SdkResourceProvide
           "attributes");
     }
 
-    SdkResourceProvider provider = builder.build();
-    String targetSchemaUrl =
-        model.getSchemaUrl() != null ? model.getSchemaUrl() : defaultResource.getSchemaUrl();
-    Resource resource = provider.getResource();
-    if (targetSchemaUrl != null && !targetSchemaUrl.equals(resource.getSchemaUrl())) {
-      return SdkResourceProvider.create(resource.toBuilder().setSchemaUrl(targetSchemaUrl).build());
+    String schemaUrl = model.getSchemaUrl();
+    if (schemaUrl != null) {
+      Resource schemaResource = Resource.create(Attributes.empty(), schemaUrl);
+      builder
+          .addConstantResource(schemaResource, "schema_url")
+          .addConstantResource(schemaResource, "schema_url");
     }
-    return provider;
+    return builder.build();
   }
 }

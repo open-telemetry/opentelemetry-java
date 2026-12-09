@@ -107,6 +107,12 @@ class ResourceFactoryTest {
 
     SdkResourceProvider provider = ResourceFactory.getInstance().create(model, context);
 
+    assertThat(provider.toString())
+        .contains(
+            "ConstantResourceDetector{name=default",
+            "ConstantResourceDetector{name=order_first",
+            "ConstantResourceDetector{name=attributes",
+            "ConstantResourceDetector{name=schema_url");
     assertThat(provider.getResource())
         .isEqualTo(
             Resource.getDefault().toBuilder()
@@ -295,7 +301,7 @@ class ResourceFactoryTest {
 
   @Test
   @SuppressLogger(ResourceBuilder.class)
-  void entityFiltering_mergesBeforeFiltering() {
+  void entityFiltering_filtersBeforeMerging() {
     Entity hostA =
         Entity.builder("host", Attributes.of(AttributeKey.stringKey("host.id"), "A"))
             .setDescription(Attributes.of(AttributeKey.stringKey("host.old"), "old-val"))
@@ -326,11 +332,13 @@ class ResourceFactoryTest {
 
     assertThat(provider.toString())
         .contains(
-            "ConstantResourceDetector{name=default", "ConstantResourceDetector{name=detection");
+            "ConstantResourceDetector{name=default",
+            "ConstantResourceDetector{name=hostA",
+            "ConstantResourceDetector{name=hostB");
     assertThat(EntityUtil.getEntities(resource))
         .containsExactlyElementsOf(EntityUtil.getEntities(Resource.getDefault()));
     assertThat(resource.getAttribute(AttributeKey.stringKey("host.id"))).isNull();
-    assertThat(resource.getAttribute(AttributeKey.stringKey("host.old"))).isNull();
+    assertThat(resource.getAttribute(AttributeKey.stringKey("host.old"))).isEqualTo("old-val");
     assertThat(resource.getAttribute(AttributeKey.stringKey("host.new"))).isEqualTo("new-val");
   }
 
