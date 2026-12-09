@@ -41,6 +41,14 @@ class SdkLongHistogram extends AbstractInstrument implements LongHistogram {
 
   @Override
   public void record(long value, Attributes attributes, Context context) {
+    if (attributes == null) {
+      ApiUsageLogger.logNullParam(LongHistogram.class, "record", "attributes");
+      return;
+    }
+    if (context == null) {
+      ApiUsageLogger.logNullParam(LongHistogram.class, "record", "context");
+      return;
+    }
     if (!validateNonNegative(value)) {
       return;
     }
