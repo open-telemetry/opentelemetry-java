@@ -82,6 +82,7 @@ final class ResourceFactory implements Factory<ResourceModel, SdkResourceProvide
     String schemaUrl = model.getSchemaUrl();
     if (schemaUrl != null) {
       Resource schemaResource = Resource.create(Attributes.empty(), schemaUrl);
+      // A schema conflict clears the URL. Merging twice guarantees the configured value.
       builder
           .addConstantResource(schemaResource, "schema_url")
           .addConstantResource(schemaResource, "schema_url");
