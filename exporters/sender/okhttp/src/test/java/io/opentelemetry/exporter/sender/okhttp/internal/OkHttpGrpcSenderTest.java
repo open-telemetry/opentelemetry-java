@@ -36,6 +36,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.GZIPOutputStream;
 import javax.net.ssl.SSLContext;
@@ -46,6 +47,9 @@ import okhttp3.Protocol;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
+import okio.BufferedSource;
+import okio.ForwardingSource;
+import okio.Source;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -214,8 +218,7 @@ class OkHttpGrpcSenderTest {
    * {@code handleResponse}, {@link #gzipSourceClosed} stays {@code false}.
    */
   private static final class CloseTrackingSender extends OkHttpGrpcSender {
-    final java.util.concurrent.atomic.AtomicBoolean gzipSourceClosed =
-        new java.util.concurrent.atomic.AtomicBoolean(false);
+    final AtomicBoolean gzipSourceClosed = new AtomicBoolean(false);
 
     CloseTrackingSender(long maxResponseBodySize) {
       super(
@@ -233,9 +236,9 @@ class OkHttpGrpcSenderTest {
     }
 
     @Override
-    okio.Source openGzipSource(okio.BufferedSource source) {
-      okio.Source delegate = super.openGzipSource(source);
-      return new okio.ForwardingSource(delegate) {
+    Source openGzipSource(BufferedSource source) {
+      Source delegate = super.openGzipSource(source);
+      return new ForwardingSource(delegate) {
         @Override
         public void close() throws IOException {
           gzipSourceClosed.set(true);
