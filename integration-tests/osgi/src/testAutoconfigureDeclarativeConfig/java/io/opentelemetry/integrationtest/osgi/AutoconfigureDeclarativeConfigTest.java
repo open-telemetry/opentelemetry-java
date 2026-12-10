@@ -20,15 +20,20 @@ import io.opentelemetry.extension.trace.propagation.B3Propagator;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.autoconfigure.AutoConfiguredOpenTelemetrySdk;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.ServiceResourceDetector;
-import io.opentelemetry.sdk.internal.OpenTelemetrySdkBuilderUtil;
-import io.opentelemetry.sdk.internal.SdkConfigProvider;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
+import io.opentelemetry.sdk.logs.SdkLoggerProviderBuilder;
 import io.opentelemetry.sdk.logs.export.SimpleLogRecordProcessor;
+import io.opentelemetry.sdk.logs.internal.SdkLoggerProviderUtil;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.metrics.SdkMeterProviderBuilder;
 import io.opentelemetry.sdk.metrics.export.PeriodicMetricReader;
+import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
 import io.opentelemetry.sdk.resources.Resource;
+import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.SdkTracerProviderBuilder;
 import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
+import io.opentelemetry.sdk.trace.internal.SdkTracerProviderUtil;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -96,54 +101,60 @@ public class AutoconfigureDeclarativeConfigTest {
     // a JVM run, so the expected and actual resources match deterministically.
     Resource detectedResource =
         new ServiceResourceDetector().create(DeclarativeConfigProperties.empty());
-    Resource resource =
-        Resource.getDefault().toBuilder()
-            .putAll(detectedResource)
-            .put(AttributeKey.stringKey("service.name"), "test-osgi-declarative")
+    SdkResourceProvider resourceProvider =
+        SdkResourceProvider.builder()
+            .addConstantResource(Resource.getDefault(), "default")
+            .addConstantResource(detectedResource, "service")
+            .addConstantResource(
+                Resource.builder()
+                    .put(AttributeKey.stringKey("service.name"), "test-osgi-declarative")
+                    .build(),
+                "attributes")
             .build();
 
+    SdkTracerProviderBuilder tracerProviderBuilder =
+        SdkTracerProvider.builder()
+            .addSpanProcessor(
+                SimpleSpanProcessor.create(
+                    // TestDeclarativeConfigurationCustomizerProvider wraps
+                    // OtlpHttpSpanExporter — proves the SPI was invoked.
+                    new TestDeclarativeConfigurationCustomizerProvider.TestCustomizedSpanExporter(
+                        OtlpHttpSpanExporter.builder()
+                            .setComponentLoader(autoConfigureLoader)
+                            .build())));
+    SdkTracerProviderUtil.setSdkResourceProvider(tracerProviderBuilder, resourceProvider);
+
+    SdkMeterProviderBuilder meterProviderBuilder =
+        SdkMeterProvider.builder()
+            .registerMetricReader(
+                PeriodicMetricReader.create(
+                    OtlpHttpMetricExporter.builder()
+                        .setComponentLoader(autoConfigureLoader)
+                        .build()));
+    SdkMeterProviderUtil.setSdkResourceProvider(meterProviderBuilder, resourceProvider);
+
+    SdkLoggerProviderBuilder loggerProviderBuilder =
+        SdkLoggerProvider.builder()
+            .addLogRecordProcessor(
+                SimpleLogRecordProcessor.create(
+                    OtlpHttpLogRecordExporter.builder()
+                        .setComponentLoader(autoConfigureLoader)
+                        .build()));
+    SdkLoggerProviderUtil.setSdkResourceProvider(loggerProviderBuilder, resourceProvider);
+
     OpenTelemetrySdk expected =
-        OpenTelemetrySdkBuilderUtil.setConfigProvider(
-                OpenTelemetrySdk.builder()
-                    .setTracerProvider(
-                        SdkTracerProvider.builder()
-                            .setResource(resource)
-                            .addSpanProcessor(
-                                SimpleSpanProcessor.create(
-                                    // TestDeclarativeConfigurationCustomizerProvider wraps
-                                    // OtlpHttpSpanExporter — proves the SPI was invoked.
-                                    new TestDeclarativeConfigurationCustomizerProvider
-                                        .TestCustomizedSpanExporter(
-                                        OtlpHttpSpanExporter.builder()
-                                            .setComponentLoader(autoConfigureLoader)
-                                            .build())))
-                            .build())
-                    .setMeterProvider(
-                        SdkMeterProvider.builder()
-                            .setResource(resource)
-                            .registerMetricReader(
-                                PeriodicMetricReader.create(
-                                    OtlpHttpMetricExporter.builder()
-                                        .setComponentLoader(autoConfigureLoader)
-                                        .build()))
-                            .build())
-                    .setLoggerProvider(
-                        SdkLoggerProvider.builder()
-                            .setResource(resource)
-                            .addLogRecordProcessor(
-                                SimpleLogRecordProcessor.create(
-                                    OtlpHttpLogRecordExporter.builder()
-                                        .setComponentLoader(autoConfigureLoader)
-                                        .build()))
-                            .build())
-                    .setPropagators(
-                        ContextPropagators.create(
-                            TextMapPropagator.composite(
-                                W3CTraceContextPropagator.getInstance(),
-                                B3Propagator.injectingSingleHeader()))),
-                SdkConfigProvider.create(DeclarativeConfigProperties.empty()))
+        OpenTelemetrySdk.builder()
+            .setTracerProvider(tracerProviderBuilder.build())
+            .setMeterProvider(meterProviderBuilder.build())
+            .setLoggerProvider(loggerProviderBuilder.build())
+            .setPropagators(
+                ContextPropagators.create(
+                    TextMapPropagator.composite(
+                        W3CTraceContextPropagator.getInstance(),
+                        B3Propagator.injectingSingleHeader())))
             .build();
     try {
+      assertThat(autoConfigured.getOpenTelemetrySdk().getClass()).isEqualTo(OpenTelemetrySdk.class);
       assertThat(autoConfigured.getOpenTelemetrySdk().toString()).isEqualTo(expected.toString());
     } finally {
       autoConfigured.getOpenTelemetrySdk().close();

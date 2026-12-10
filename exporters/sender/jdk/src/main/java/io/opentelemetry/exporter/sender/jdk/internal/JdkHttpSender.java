@@ -15,6 +15,7 @@ import io.opentelemetry.sdk.common.export.MessageWriter;
 import io.opentelemetry.sdk.common.export.ProxyOptions;
 import io.opentelemetry.sdk.common.export.RetryPolicy;
 import io.opentelemetry.sdk.common.internal.DaemonThreadFactory;
+import io.opentelemetry.sdk.common.internal.ThrottlingLogger;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -68,6 +69,7 @@ public final class JdkHttpSender implements HttpSender {
 
   private static final Logger logger = Logger.getLogger(JdkHttpSender.class.getName());
 
+  private final ThrottlingLogger throttlingLogger = new ThrottlingLogger(logger);
   private final boolean managedExecutor;
   private final ExecutorService executorService;
   private final HttpClient client;
@@ -407,9 +409,12 @@ public final class JdkHttpSender implements HttpSender {
     boolean decompress = "gzip".equalsIgnoreCase(contentEncoding);
 
     byte[] bodyBytes;
-    try (InputStream rawIs = response.body()) {
+    // The GZIPInputStream wrapper owns a native Inflater that must be released. Including it
+    // in the try-with-resources closes it on every path; closing the gzip stream also closes
+    // the underlying rawIs.
+    try (InputStream rawIs = response.body();
+        InputStream is = decompress ? new GZIPInputStream(rawIs) : rawIs) {
       // The limit is applied to the decompressed bytes.
-      InputStream is = decompress ? new GZIPInputStream(rawIs) : rawIs;
       ByteArrayOutputStream baos = new ByteArrayOutputStream();
       byte[] buf = new byte[4 * 0x400]; // 4KB
       int n;
@@ -420,7 +425,12 @@ public final class JdkHttpSender implements HttpSender {
       bodyBytes = baos.toByteArray();
     } catch (IOException e) {
       bodyBytes = new byte[0];
-      logger.log(Level.WARNING, "Failed to read response body", e);
+      throttlingLogger.log(
+          Level.WARNING,
+          "Failed to read response body. Enable FINE logging for "
+              + JdkHttpSender.class.getName()
+              + " for details.");
+      logger.log(Level.FINE, "Failed to read response body", e);
     }
     if (bodyBytes.length > maxResponseBodySize) {
       throw new ResponseBodyTooLargeException(

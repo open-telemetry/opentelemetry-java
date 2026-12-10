@@ -18,6 +18,7 @@ import io.opentelemetry.api.config.DeclarativeConfigException;
 import io.opentelemetry.common.ComponentLoader;
 import io.opentelemetry.exporter.otlp.http.metrics.OtlpHttpMetricExporter;
 import io.opentelemetry.exporter.prometheus.PrometheusHttpServer;
+import io.opentelemetry.exporter.prometheus.PrometheusHttpServerBuilder;
 import io.opentelemetry.exporter.prometheus.TranslationStrategy;
 import io.opentelemetry.internal.testing.CleanupExtension;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.CardinalityLimitsModel;
@@ -42,7 +43,9 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
+import javax.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -124,12 +127,14 @@ class MetricReaderFactoryTest {
                                         new PushMetricExporterModel()
                                             .setOtlpHttp(new OtlpHttpMetricExporterModel()))
                                     .setInterval(1)
+                                    .setTimeout(2)
                                     .setCardinalityLimits(
                                         new CardinalityLimitsModel().setDefault(100)),
                                 200)),
                     PeriodicMetricReader.builder(
                             OtlpHttpMetricExporter.builder().setComponentLoader(context).build())
                         .setInterval(Duration.ofMillis(1))
+                        .setExporterTimeout(Duration.ofMillis(2))
                         .setMaxExportBatchSize(200)
                         .build(),
                     100,
@@ -221,6 +226,20 @@ class MetricReaderFactoryTest {
             null,
             true));
 
+    testCases.add(
+        prometheusResourceConstantLabelsTestCase(
+            "pull prometheus empty resource constant labels", new IncludeExcludeModel(), null));
+    testCases.add(
+        prometheusResourceConstantLabelsTestCase(
+            "pull prometheus included resource constant labels",
+            new IncludeExcludeModel().setIncluded(singletonList("foo")),
+            IncludeExcludePredicate.createPatternMatching(singletonList("foo"), null)));
+    testCases.add(
+        prometheusResourceConstantLabelsTestCase(
+            "pull prometheus excluded resource constant labels",
+            new IncludeExcludeModel().setExcluded(singletonList("bar")),
+            IncludeExcludePredicate.createPatternMatching(null, singletonList("bar"))));
+
     return testCases.stream();
   }
 
@@ -247,6 +266,35 @@ class MetricReaderFactoryTest {
             new MetricReaderModel()
                 .setPull(new PullMetricReaderModel().setExporter(new PullMetricExporterModel())),
             "metric reader must have exactly one entry but has 0"));
+  }
+
+  private static Arguments prometheusResourceConstantLabelsTestCase(
+      String name,
+      IncludeExcludeModel resourceConstantLabels,
+      @Nullable Predicate<String> expectedFilter)
+      throws IOException {
+    int port = randomAvailablePort();
+    PrometheusHttpServerBuilder expectedBuilder = PrometheusHttpServer.builder().setPort(port);
+    if (expectedFilter != null) {
+      expectedBuilder.setAllowedResourceAttributesFilter(expectedFilter);
+    }
+    PrometheusHttpServer expected = expectedBuilder.build();
+    // Close immediately to release the port before MetricReaderFactory creates a server on it
+    expected.close();
+    return Arguments.argumentSet(
+        name,
+        new MetricReaderModel()
+            .setPull(
+                new PullMetricReaderModel()
+                    .setExporter(
+                        PullMetricExporterModelAccessor.setPrometheus(
+                            new PullMetricExporterModel(),
+                            new ExperimentalPrometheusMetricExporterModel()
+                                .setPort(port)
+                                .setResourceConstantLabels(resourceConstantLabels)))),
+        expected,
+        null,
+        true);
   }
 
   private static int randomAvailablePort() throws IOException {

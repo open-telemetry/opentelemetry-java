@@ -13,6 +13,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.netmikey.logunit.api.LogCapturer;
 import io.opentelemetry.api.baggage.propagation.W3CBaggagePropagator;
 import io.opentelemetry.api.config.DeclarativeConfigException;
+import io.opentelemetry.api.metrics.MeterProvider;
 import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator;
 import io.opentelemetry.common.ComponentLoader;
 import io.opentelemetry.context.propagation.ContextPropagators;
@@ -53,26 +54,34 @@ import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.ViewStreamMode
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.ExperimentalResourceDetectionModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.ExperimentalResourceDetectorModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.ResourceModelAccessor;
-import io.opentelemetry.sdk.internal.ExtendedOpenTelemetrySdk;
-import io.opentelemetry.sdk.internal.OpenTelemetrySdkBuilderUtil;
-import io.opentelemetry.sdk.internal.SdkConfigProvider;
+import io.opentelemetry.sdk.common.InternalTelemetryVersion;
 import io.opentelemetry.sdk.logs.LogLimits;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
+import io.opentelemetry.sdk.logs.SdkLoggerProviderBuilder;
 import io.opentelemetry.sdk.logs.export.BatchLogRecordProcessor;
+import io.opentelemetry.sdk.logs.internal.SdkLoggerProviderUtil;
 import io.opentelemetry.sdk.metrics.InstrumentSelector;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.metrics.SdkMeterProviderBuilder;
 import io.opentelemetry.sdk.metrics.View;
 import io.opentelemetry.sdk.metrics.export.PeriodicMetricReader;
+import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
 import io.opentelemetry.sdk.resources.Resource;
+import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.SdkTracerProviderBuilder;
 import io.opentelemetry.sdk.trace.SpanLimits;
 import io.opentelemetry.sdk.trace.export.BatchSpanProcessor;
+import io.opentelemetry.sdk.trace.internal.SdkTracerProviderUtil;
+import java.io.ByteArrayInputStream;
 import java.io.Closeable;
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -147,7 +156,7 @@ class OpenTelemetryConfigurationFactoryTest {
     OpenTelemetryConfigurationModel model =
         new OpenTelemetryConfigurationModel().setFileFormat("1.0-rc.3");
 
-    ExtendedOpenTelemetrySdk sdk =
+    OpenTelemetrySdk sdk =
         OpenTelemetryConfigurationFactory.getInstance().create(model, context).getSdk();
     cleanup.addCloseable(sdk);
 
@@ -160,7 +169,7 @@ class OpenTelemetryConfigurationFactoryTest {
     OpenTelemetryConfigurationModel model =
         new OpenTelemetryConfigurationModel().setFileFormat("1.2");
 
-    ExtendedOpenTelemetrySdk sdk =
+    OpenTelemetrySdk sdk =
         OpenTelemetryConfigurationFactory.getInstance().create(model, context).getSdk();
     cleanup.addCloseable(sdk);
 
@@ -168,23 +177,39 @@ class OpenTelemetryConfigurationFactoryTest {
   }
 
   @Test
+  void incubatorIsAbsentFromClasspath() {
+    assertThatThrownBy(() -> Class.forName("io.opentelemetry.api.incubator.ExtendedOpenTelemetry"))
+        .isInstanceOf(ClassNotFoundException.class);
+  }
+
+  @Test
   void create_Defaults() {
     List<Closeable> closeables = new ArrayList<>();
     OpenTelemetryConfigurationModel model =
         new OpenTelemetryConfigurationModel().setFileFormat("1.2");
+    SdkResourceProvider expectedResourceProvider =
+        SdkResourceProvider.builder().addConstantResource(Resource.getDefault(), "default").build();
+    SdkMeterProviderBuilder expectedMeterBuilder = SdkMeterProvider.builder();
+    SdkMeterProviderUtil.setSdkResourceProvider(expectedMeterBuilder, expectedResourceProvider);
+    SdkLoggerProviderBuilder expectedLoggerBuilder = SdkLoggerProvider.builder();
+    SdkLoggerProviderUtil.setSdkResourceProvider(expectedLoggerBuilder, expectedResourceProvider);
+    SdkTracerProviderBuilder expectedTracerBuilder = SdkTracerProvider.builder();
+    SdkTracerProviderUtil.setSdkResourceProvider(expectedTracerBuilder, expectedResourceProvider);
     OpenTelemetrySdk expectedSdk =
-        OpenTelemetrySdkBuilderUtil.setConfigProvider(
-                OpenTelemetrySdk.builder(),
-                SdkConfigProvider.create(DeclarativeConfiguration.toConfigProperties(model)))
+        OpenTelemetrySdk.builder()
+            .setMeterProvider(expectedMeterBuilder.build())
+            .setLoggerProvider(expectedLoggerBuilder.build())
+            .setTracerProvider(expectedTracerBuilder.build())
             .build();
     cleanup.addCloseable(expectedSdk);
 
-    ExtendedOpenTelemetrySdk sdk =
+    OpenTelemetrySdk sdk =
         OpenTelemetryConfigurationFactory.getInstance().create(model, context).getSdk();
     cleanup.addCloseable(sdk);
     cleanup.addCloseables(closeables);
 
-    assertThat(sdk).hasToString(expectedSdk.toString());
+    assertThat(sdk).isExactlyInstanceOf(OpenTelemetrySdk.class).hasToString(expectedSdk.toString());
+    assertSharedSdkResourceProvider(sdk, Resource.getDefault());
   }
 
   @Test
@@ -205,19 +230,18 @@ class OpenTelemetryConfigurationFactoryTest {
                                         .setExporter(
                                             new LogRecordExporterModel()
                                                 .setOtlpHttp(new OtlpHttpExporterModel()))))));
-    OpenTelemetrySdk expectedSdk =
-        OpenTelemetrySdkBuilderUtil.setConfigProvider(
-                OpenTelemetrySdk.builder(),
-                SdkConfigProvider.create(DeclarativeConfiguration.toConfigProperties(model)))
-            .build();
+    OpenTelemetrySdk expectedSdk = OpenTelemetrySdk.builder().build();
     cleanup.addCloseable(expectedSdk);
 
-    ExtendedOpenTelemetrySdk sdk =
+    OpenTelemetrySdk sdk =
         OpenTelemetryConfigurationFactory.getInstance().create(model, context).getSdk();
     cleanup.addCloseable(sdk);
     cleanup.addCloseables(closeables);
 
     assertThat(sdk).hasToString(expectedSdk.toString());
+    assertThat(
+            SdkTracerProviderUtil.getSdkResourceProvider(sdk.getSdkTracerProvider()).getResource())
+        .isEqualTo(Resource.getDefault());
   }
 
   @Test
@@ -309,75 +333,81 @@ class OpenTelemetryConfigurationFactoryTest {
                                         .setName("stream-name")
                                         .setAttributeKeys(null)))));
 
+    SdkResourceProvider expectedResourceProvider =
+        SdkResourceProvider.builder()
+            .addConstantResource(Resource.getDefault(), "default")
+            .addConstantResource(Resource.builder().put("order", "first").build(), "order_first")
+            .addConstantResource(Resource.builder().put("order", "second").build(), "order_second")
+            .addConstantResource(
+                Resource.builder().put("color", "red").put("shape", "square").build(),
+                "shape_color")
+            .addConstantResource(
+                Resource.builder().put("service.name", "my-service").put("key", "val").build(),
+                "attributes")
+            .build();
+    SdkLoggerProviderBuilder expectedLoggerBuilder =
+        SdkLoggerProvider.builder()
+            .setLogLimits(() ->
+                LogLimits.builder()
+                    .setMaxAttributeValueLength(1)
+                    .setMaxNumberOfAttributes(2)
+                    .build())
+            .addLogRecordProcessor(
+                BatchLogRecordProcessor.builder(
+                        OtlpHttpLogRecordExporter.builder().setComponentLoader(context).build())
+                    .build());
+    SdkLoggerProviderUtil.setSdkResourceProvider(expectedLoggerBuilder, expectedResourceProvider);
+    SdkTracerProviderBuilder expectedTracerBuilder =
+        SdkTracerProvider.builder()
+            .setSpanLimits(
+                SpanLimits.builder()
+                    .setMaxNumberOfAttributes(1)
+                    .setMaxAttributeValueLength(2)
+                    .setMaxNumberOfEvents(3)
+                    .setMaxNumberOfLinks(4)
+                    .setMaxNumberOfAttributesPerEvent(5)
+                    .setMaxNumberOfAttributesPerLink(6)
+                    .build())
+            .setSampler(alwaysOn())
+            .addSpanProcessor(
+                BatchSpanProcessor.builder(
+                        OtlpHttpSpanExporter.builder().setComponentLoader(context).build())
+                    .build());
+    SdkTracerProviderUtil.setSdkResourceProvider(expectedTracerBuilder, expectedResourceProvider);
+    SdkMeterProviderBuilder expectedMeterBuilder =
+        SdkMeterProvider.builder()
+            .registerMetricReader(
+                PeriodicMetricReader.builder(
+                        OtlpHttpMetricExporter.builder().setComponentLoader(context).build())
+                    .build())
+            .registerView(
+                InstrumentSelector.builder().setName("instrument-name").build(),
+                View.builder().setName("stream-name").build());
+    SdkMeterProviderUtil.setSdkResourceProvider(expectedMeterBuilder, expectedResourceProvider);
+
     OpenTelemetrySdk expectedSdk =
-        OpenTelemetrySdkBuilderUtil.setConfigProvider(
-                OpenTelemetrySdk.builder()
-                    .setPropagators(
-                        ContextPropagators.create(
-                            TextMapPropagator.composite(
-                                W3CTraceContextPropagator.getInstance(),
-                                W3CBaggagePropagator.getInstance(),
-                                B3Propagator.injectingMultiHeaders(),
-                                B3Propagator.injectingSingleHeader())))
-                    .setLoggerProvider(
-                        SdkLoggerProvider.builder()
-                            .setResource(expectedResource)
-                            .setLogLimits(() ->
-                                LogLimits.builder()
-                                    .setMaxAttributeValueLength(1)
-                                    .setMaxNumberOfAttributes(2)
-                                    .build())
-                            .addLogRecordProcessor(
-                                BatchLogRecordProcessor.builder(
-                                        OtlpHttpLogRecordExporter.builder()
-                                            .setComponentLoader(context)
-                                            .build())
-                                    .build())
-                            .build())
-                    .setTracerProvider(
-                        SdkTracerProvider.builder()
-                            .setResource(expectedResource)
-                            .setSpanLimits(
-                                SpanLimits.builder()
-                                    .setMaxNumberOfAttributes(1)
-                                    .setMaxAttributeValueLength(2)
-                                    .setMaxNumberOfEvents(3)
-                                    .setMaxNumberOfLinks(4)
-                                    .setMaxNumberOfAttributesPerEvent(5)
-                                    .setMaxNumberOfAttributesPerLink(6)
-                                    .build())
-                            .setSampler(alwaysOn())
-                            .addSpanProcessor(
-                                BatchSpanProcessor.builder(
-                                        OtlpHttpSpanExporter.builder()
-                                            .setComponentLoader(context)
-                                            .build())
-                                    .build())
-                            .build())
-                    .setMeterProvider(
-                        SdkMeterProvider.builder()
-                            .setResource(expectedResource)
-                            .registerMetricReader(
-                                PeriodicMetricReader.builder(
-                                        OtlpHttpMetricExporter.builder()
-                                            .setComponentLoader(context)
-                                            .build())
-                                    .build())
-                            .registerView(
-                                InstrumentSelector.builder().setName("instrument-name").build(),
-                                View.builder().setName("stream-name").build())
-                            .build()),
-                SdkConfigProvider.create(DeclarativeConfiguration.toConfigProperties(model)))
+        OpenTelemetrySdk.builder()
+            .setPropagators(
+                ContextPropagators.create(
+                    TextMapPropagator.composite(
+                        W3CTraceContextPropagator.getInstance(),
+                        W3CBaggagePropagator.getInstance(),
+                        B3Propagator.injectingMultiHeaders(),
+                        B3Propagator.injectingSingleHeader())))
+            .setLoggerProvider(expectedLoggerBuilder.build())
+            .setTracerProvider(expectedTracerBuilder.build())
+            .setMeterProvider(expectedMeterBuilder.build())
             .build();
 
     cleanup.addCloseable(expectedSdk);
 
-    ExtendedOpenTelemetrySdk sdk =
+    OpenTelemetrySdk sdk =
         OpenTelemetryConfigurationFactory.getInstance().create(model, context).getSdk();
     cleanup.addCloseable(sdk);
     cleanup.addCloseables(closeables);
 
     assertThat(sdk).hasToString(expectedSdk.toString());
+    assertSharedSdkResourceProvider(sdk, expectedResource);
 
     // test that the meter provider is wired through to the tracer and logger providers
     Field field = SdkMeterProvider.class.getDeclaredField("sharedState");
@@ -404,5 +434,43 @@ class OpenTelemetryConfigurationFactoryTest {
         .extracting("spanProcessorInstrumentation")
         .extracting("processedSpans")
         .isNull();
+  }
+
+  private static void assertSharedSdkResourceProvider(
+      OpenTelemetrySdk sdk, Resource expectedResource) {
+    SdkResourceProvider tracerRp =
+        SdkTracerProviderUtil.getSdkResourceProvider(sdk.getSdkTracerProvider());
+    SdkResourceProvider meterRp =
+        SdkMeterProviderUtil.getSdkResourceProvider(sdk.getSdkMeterProvider());
+    SdkResourceProvider loggerRp =
+        SdkLoggerProviderUtil.getSdkResourceProvider(sdk.getSdkLoggerProvider());
+
+    assertThat(tracerRp).isSameAs(meterRp);
+    assertThat(tracerRp).isSameAs(loggerRp);
+    assertThat(tracerRp.getResource()).isEqualTo(expectedResource);
+  }
+
+  @Test
+  void create_InternalTelemetryWithoutIncubator() {
+    String yaml =
+        "file_format: \"1.2\"\n"
+            + "instrumentation/development:\n"
+            + "  java:\n"
+            + "    otel_sdk:\n"
+            + "      internal_telemetry_version: latest\n";
+    OpenTelemetryConfigurationModel model =
+        DeclarativeConfiguration.parse(
+            new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)));
+    OpenTelemetrySdk sdk =
+        OpenTelemetryConfigurationFactory.getInstance().create(model, context).getSdk();
+    cleanup.addCloseable(sdk);
+    AtomicReference<MeterProvider> meterProviderRef = new AtomicReference<>();
+    AtomicReference<InternalTelemetryVersion> versionRef = new AtomicReference<>();
+
+    context.setInternalTelemetry(supplier -> meterProviderRef.set(supplier.get()), versionRef::set);
+
+    assertThat(versionRef.get()).isEqualTo(InternalTelemetryVersion.LATEST);
+    assertThat(meterProviderRef.get()).isSameAs(sdk.getSdkMeterProvider());
+    assertThat(logCapturer.size()).isZero();
   }
 }
