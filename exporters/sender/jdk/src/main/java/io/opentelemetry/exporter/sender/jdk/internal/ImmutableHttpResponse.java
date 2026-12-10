@@ -15,6 +15,7 @@ abstract class ImmutableHttpResponse implements HttpResponse {
     return new AutoValue_ImmutableHttpResponse(statusCode, statusMessage, responseBody);
   }
 
+  // The sender hands off the response bytes, so copying the array would allocate for every reply.
   @SuppressWarnings("mutable")
   @Override
   public abstract byte[] getResponseBody();
