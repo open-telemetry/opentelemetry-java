@@ -34,10 +34,10 @@ import java.util.logging.Logger;
  * Implementation of the {@link LogRecordProcessor} that batches logs exported by the SDK then
  * pushes them to the exporter pipeline.
  *
- * <p>All logs reported by the SDK implementation are first added to a bounded queue. Logs are
- * dropped when the queue is full. Logs are exported either when there are {@code
- * maxExportBatchSize} pending logs or {@code scheduleDelayNanos} has passed since the last export
- * finished.
+ * <p>All logs reported by the SDK implementation are first added to a synchronized queue (with a
+ * {@code maxQueueSize} maximum size, if queue is full logs are dropped). Logs are exported either
+ * when there are {@code maxExportBatchSize} pending logs or {@code scheduleDelayNanos} has passed
+ * since the last export finished.
  *
  * @since 1.27.0
  */
