@@ -97,13 +97,11 @@ public final class BatchLogRecordProcessorBuilder {
   }
 
   /**
-   * Sets the maximum number of Logs that are kept in the queue before start dropping. More memory
-   * than this value may be allocated to optimize queue access.
+   * Sets the requested queue capacity. The actual capacity is rounded up to a power of two.
    *
    * <p>Default value is {@code 2048}.
    *
-   * @param maxQueueSize the maximum number of Logs that are kept in the queue before start
-   *     dropping.
+   * @param maxQueueSize the requested queue capacity.
    * @return this.
    * @throws IllegalArgumentException if {@code maxQueueSize} is not positive.
    * @see BatchLogRecordProcessorBuilder#DEFAULT_MAX_QUEUE_SIZE

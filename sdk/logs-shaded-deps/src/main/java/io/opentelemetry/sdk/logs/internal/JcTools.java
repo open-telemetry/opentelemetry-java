@@ -23,12 +23,5 @@ public final class JcTools {
     return new MpscAtomicArrayQueue<>(capacity);
   }
 
-  /**
-   * Offers an element while keeping the given limit even if the queue's capacity was rounded up.
-   */
-  public static <T> boolean offerIfBelowThreshold(Queue<T> queue, T element, int threshold) {
-    return ((MpscAtomicArrayQueue<T>) queue).offerIfBelowThreshold(element, threshold);
-  }
-
   private JcTools() {}
 }

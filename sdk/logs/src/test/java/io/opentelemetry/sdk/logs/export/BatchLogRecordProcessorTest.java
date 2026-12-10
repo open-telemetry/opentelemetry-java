@@ -279,8 +279,7 @@ class BatchLogRecordProcessorTest {
 
   @Test
   void emitMoreLogsThanTheMaximumLimit() {
-    // JCTools allocates an internal capacity of 8, but the configured limit is 7.
-    int maxQueuedLogs = 7;
+    int maxQueuedLogs = 8;
     BlockingLogRecordExporter blockingLogRecordExporter = new BlockingLogRecordExporter();
     WaitingLogRecordExporter waitingLogRecordExporter =
         new WaitingLogRecordExporter(maxQueuedLogs, CompletableResultCode.ofSuccess());
