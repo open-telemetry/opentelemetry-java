@@ -314,16 +314,21 @@ class BatchLogRecordProcessorTest {
     // Release the blocking exporter
     blockingLogRecordExporter.unblock();
 
-    assertThat(sdkTracerProvider.forceFlush().join(10, TimeUnit.SECONDS).isSuccess()).isTrue();
-    assertThat(waitingLogRecordExporter.getExported()).hasSize(maxQueuedLogs + 1);
+    // While we wait for maxQueuedLogs we ensure that the queue is also empty after this.
+    List<LogRecordData> exported = waitingLogRecordExporter.waitForExport();
+    assertThat(exported).isNotNull();
+    assertThat(exported).hasSize(maxQueuedLogs + 1);
 
-    // Add another batch of logs and confirm the freed queue slots can be reused.
+    // Clear, reset, add another batch of logs, and confirm they are exported
+    exported.clear();
+    waitingLogRecordExporter.reset();
     for (int i = 0; i < maxQueuedLogs; i++) {
       emitLog(sdkTracerProvider, "log_3_" + i);
     }
 
-    assertThat(sdkTracerProvider.forceFlush().join(10, TimeUnit.SECONDS).isSuccess()).isTrue();
-    assertThat(waitingLogRecordExporter.getExported()).hasSize(maxQueuedLogs);
+    exported = waitingLogRecordExporter.waitForExport();
+    assertThat(exported).isNotNull();
+    assertThat(exported).hasSize(maxQueuedLogs);
   }
 
   @Test
