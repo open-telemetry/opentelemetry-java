@@ -40,16 +40,15 @@ final class B3PropagatorInjectorMultipleHeaders implements B3PropagatorInjector 
       return;
     }
 
-    String sampled = spanContext.isSampled() ? Common.TRUE_INT : Common.FALSE_INT;
-
     if (Boolean.TRUE.equals(context.get(B3Propagator.DEBUG_CONTEXT_KEY))) {
       setter.set(carrier, B3Propagator.DEBUG_HEADER, Common.TRUE_INT);
-      sampled = Common.TRUE_INT;
+    } else {
+      String sampled = spanContext.isSampled() ? Common.TRUE_INT : Common.FALSE_INT;
+      setter.set(carrier, SAMPLED_HEADER, sampled);
     }
 
     setter.set(carrier, TRACE_ID_HEADER, spanContext.getTraceId());
     setter.set(carrier, SPAN_ID_HEADER, spanContext.getSpanId());
-    setter.set(carrier, SAMPLED_HEADER, sampled);
   }
 
   @Override
