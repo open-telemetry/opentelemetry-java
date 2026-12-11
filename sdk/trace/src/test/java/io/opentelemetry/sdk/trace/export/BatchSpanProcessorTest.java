@@ -688,6 +688,26 @@ class BatchSpanProcessorTest {
   }
 
   @Test
+  void forceFlushAfterShutdownCompletes() {
+    // forceFlush() invoked after shutdown used to install a flushRequested that no live worker
+    // could complete, so callers blocking on the returned future would hang until their own
+    // timeout. The processor should now return an already-successful result instead.
+    BatchSpanProcessor processor = BatchSpanProcessor.builder(mockSpanExporter).build();
+
+    CompletableResultCode shutdown = processor.shutdown();
+    shutdown.join(5, TimeUnit.SECONDS);
+    assertThat(shutdown.isDone()).isTrue();
+
+    CompletableResultCode flush = processor.forceFlush();
+    assertThat(flush.isDone())
+        .withFailMessage(
+            "forceFlush() after shutdown must return an already-completed result; otherwise"
+                + " callers block on a future the dead worker cannot complete")
+        .isTrue();
+    assertThat(flush.isSuccess()).isTrue();
+  }
+
+  @Test
   void getSpanExporter() {
     assertThat(BatchSpanProcessor.builder(mockSpanExporter).build().getSpanExporter())
         .isSameAs(mockSpanExporter);
