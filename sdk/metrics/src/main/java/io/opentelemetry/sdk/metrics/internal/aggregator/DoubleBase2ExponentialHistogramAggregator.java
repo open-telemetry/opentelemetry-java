@@ -226,12 +226,13 @@ public final class DoubleBase2ExponentialHistogramAggregator
     }
 
     @Override
-    protected synchronized void doRecordDouble(double value) {
-      // ignore NaN and infinity
-      if (!Double.isFinite(value)) {
-        return;
-      }
+    protected boolean shouldRecordDouble(double value) {
+      // Discard NaN and infinity so they cannot contaminate the sum, min, max, or exemplars.
+      return Double.isFinite(value);
+    }
 
+    @Override
+    protected synchronized void doRecordDouble(double value) {
       sum += value;
 
       if (recordMinMax) {
