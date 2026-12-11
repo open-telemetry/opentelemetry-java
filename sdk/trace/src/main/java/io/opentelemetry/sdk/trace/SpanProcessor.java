@@ -56,6 +56,8 @@ public interface SpanProcessor extends Closeable {
    * is retained. This processor does not export spans. This is <em>not</em> a way to disable
    * tracing. To disable tracing, register no span processors at all, or disable the tracer via
    * scope configuration.
+   *
+   * @since 1.69.0
    */
   static SpanProcessor noop() {
     return NoopSpanProcessor.getInstance();
