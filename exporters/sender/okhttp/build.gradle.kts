@@ -35,3 +35,42 @@ dependencies {
 
   testImplementation("com.linecorp.armeria:armeria-junit5")
 }
+
+testing {
+  suites {
+    register<JvmTestSuite>("testOkHttp4") {
+      sources {
+        java {
+          setSrcDirs(listOf("src/test/java"))
+        }
+      }
+      dependencies {
+        implementation(project(":exporters:common"))
+        implementation(project(":sdk:common"))
+
+        implementation(platform("com.squareup.okhttp3:okhttp-bom")) {
+          version {
+            strictly("4.12.0")
+          }
+        }
+
+        implementation("com.squareup.okhttp3:okhttp")
+        implementation("com.linecorp.armeria:armeria-junit5")
+      }
+      targets {
+        all {
+          testTask {
+            // Only enable test suite in GitHub CI (CI=true)
+            enabled = "true".equals(System.getenv("CI"))
+          }
+        }
+      }
+    }
+  }
+}
+
+tasks {
+  check {
+    dependsOn(testing.suites)
+  }
+}

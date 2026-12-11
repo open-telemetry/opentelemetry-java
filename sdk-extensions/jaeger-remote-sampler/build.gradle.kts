@@ -44,6 +44,43 @@ dependencies {
 
 testing {
   suites {
+    register<JvmTestSuite>("testOkHttp4") {
+      sources {
+        java {
+          setSrcDirs(listOf("src/test/java"))
+        }
+        resources.setSrcDirs(listOf("src/test/resources"))
+      }
+      dependencies {
+        implementation(project(":exporters:common"))
+        implementation(project(":exporters:sender:okhttp"))
+        implementation(project(":sdk:testing"))
+        implementation(project(":sdk-extensions:autoconfigure"))
+
+        implementation(platform("com.squareup.okhttp3:okhttp-bom")) {
+          version {
+            strictly("4.12.0")
+          }
+        }
+
+        implementation("com.squareup.okhttp3:okhttp")
+        implementation("com.google.guava:guava")
+        implementation("com.google.protobuf:protobuf-java")
+        implementation("com.linecorp.armeria:armeria-junit5")
+        implementation("com.linecorp.armeria:armeria-grpc")
+        implementation("com.linecorp.armeria:armeria-grpc-protocol")
+        implementation("org.testcontainers:testcontainers-junit-jupiter")
+      }
+      targets {
+        all {
+          testTask {
+            // Only enable test suite in GitHub CI (CI=true)
+            enabled = "true".equals(System.getenv("CI"))
+          }
+        }
+      }
+    }
+
     register<JvmTestSuite>("testGrpcNetty") {
       dependencies {
         implementation(project(":sdk:testing"))
