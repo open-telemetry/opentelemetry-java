@@ -418,7 +418,6 @@ class MetricsRequestMarshalerTest {
                 .setSum(15.3)
                 .setMin(3.3)
                 .setMax(12.0)
-                .addBucketCounts(7)
                 .addExemplars(
                     Exemplar.newBuilder()
                         .setTimeUnixNano(2)
@@ -996,7 +995,6 @@ class MetricsRequestMarshalerTest {
                                 .setSum(4.0)
                                 .setMin(1.0)
                                 .setMax(3.0)
-                                .addBucketCounts(33)
                                 .build())
                         .build())
                 .build());
