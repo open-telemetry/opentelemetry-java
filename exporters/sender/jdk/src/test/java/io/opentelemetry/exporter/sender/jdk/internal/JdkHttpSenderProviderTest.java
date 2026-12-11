@@ -55,6 +55,7 @@ class JdkHttpSenderProviderTest {
     when(config.getConnectTimeout()).thenReturn(Duration.ofSeconds(10));
     when(config.getHeadersSupplier()).thenReturn(Collections::emptyMap);
     when(config.getMaxResponseBodySize()).thenReturn(Long.MAX_VALUE);
+    when(config.getEnabledTlsNamedGroups()).thenReturn(null);
     return config;
   }
 }

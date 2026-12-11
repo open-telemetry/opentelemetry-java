@@ -19,6 +19,7 @@ import static org.mockito.Mockito.when;
 
 import io.opentelemetry.api.impl.InstrumentationUtil;
 import io.opentelemetry.context.Context;
+import io.opentelemetry.exporter.internal.TlsUtil;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.export.HttpResponse;
 import io.opentelemetry.sdk.common.export.MessageWriter;
@@ -50,6 +51,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import java.util.zip.GZIPOutputStream;
 import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLParameters;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -297,6 +299,7 @@ class JdkHttpSenderTest {
             null,
             null,
             Long.MAX_VALUE,
+            null,
             null);
 
     try {
@@ -315,6 +318,36 @@ class JdkHttpSenderTest {
   }
 
   @Test
+  @EnabledForJreRange(minVersion = 20)
+  void buildClient_rejectsDiscardedNamedGroups() throws Exception {
+    HttpClient.Builder builder = mock(HttpClient.Builder.class);
+    when(builder.build()).thenReturn(mockHttpClient);
+    when(mockHttpClient.sslParameters()).thenReturn(new SSLParameters());
+
+    assertThatThrownBy(
+            () -> JdkHttpSender.buildClient(builder, Collections.singletonList("secp256r1")))
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("did not retain configured named groups")
+        .hasMessageContaining("secp256r1");
+    if (AutoCloseable.class.isInstance(mockHttpClient)) {
+      HttpClient.class.getMethod("close").invoke(verify(mockHttpClient));
+    }
+  }
+
+  @Test
+  @EnabledForJreRange(minVersion = 20)
+  void buildClient_retainsNamedGroups() {
+    HttpClient.Builder builder = mock(HttpClient.Builder.class);
+    when(builder.build()).thenReturn(mockHttpClient);
+    SSLParameters params = new SSLParameters();
+    TlsUtil.applyNamedGroups(params, Collections.singletonList("secp256r1"));
+    when(mockHttpClient.sslParameters()).thenReturn(params);
+
+    assertThat(JdkHttpSender.buildClient(builder, Collections.singletonList("secp256r1")))
+        .isSameAs(mockHttpClient);
+  }
+
+  @Test
   void connectTimeout() {
     sender =
         new JdkHttpSender(
@@ -329,6 +362,7 @@ class JdkHttpSenderTest {
             null,
             null,
             Long.MAX_VALUE,
+            null,
             null);
 
     assertThat(sender)
