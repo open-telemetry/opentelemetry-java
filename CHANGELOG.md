@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## Version 1.69.0 (2026-12-11)
 
 ### API
 
