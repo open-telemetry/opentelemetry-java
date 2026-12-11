@@ -8,6 +8,7 @@ package io.opentelemetry.api.baggage.propagation;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import javax.annotation.Nullable;
 
 /**
  * Note: This class is based on code from Apache Commons Codec. It is comprised of code from these
@@ -37,8 +38,9 @@ class BaggageCodec {
    * characters are converted back to their original representation.
    *
    * @param bytes array of URL safe characters
-   * @return array of original bytes
+   * @return array of original bytes, or {@code null} if a hexadecimal digit is invalid
    */
+  @Nullable
   private static byte[] decode(byte[] bytes) {
     ByteArrayOutputStream buffer = new ByteArrayOutputStream();
     for (int i = 0; i < bytes.length; i++) {
@@ -48,11 +50,17 @@ class BaggageCodec {
           return buffer.toByteArray();
         }
         int u = digit16(bytes[++i]);
+        if (u == -1) {
+          return null;
+        }
 
         if (i + 1 >= bytes.length) {
           return buffer.toByteArray();
         }
         int l = digit16(bytes[++i]);
+        if (l == -1) {
+          return null;
+        }
 
         buffer.write((char) ((u << 4) + l));
       } else {
@@ -68,31 +76,21 @@ class BaggageCodec {
    *
    * @param value string of URL safe characters
    * @param charset encoding of given string
-   * @return decoded value
+   * @return decoded value, or {@code null} if a hexadecimal digit is invalid
    */
+  @Nullable
   static String decode(String value, Charset charset) {
     byte[] bytes = decode(value.getBytes(StandardCharsets.US_ASCII));
-    return new String(bytes, charset);
+    return bytes == null ? null : new String(bytes, charset);
   }
 
   /**
    * Returns the numeric value of the character {@code b} in radix 16.
    *
    * @param b The byte to be converted.
-   * @return The numeric value represented by the character in radix 16.
+   * @return The numeric value represented by the character in radix 16, or -1 if invalid.
    */
   private static int digit16(byte b) {
-    int i = Character.digit((char) b, RADIX);
-    if (i == -1) {
-      throw new NumberFormatException(
-          "Invalid URL encoding: not a valid digit (radix "
-              + RADIX
-              + "): byte="
-              + b
-              + ", char='"
-              + (char) (b & 0xff)
-              + "'");
-    }
-    return i;
+    return Character.digit((char) b, RADIX);
   }
 }
