@@ -151,6 +151,7 @@ public class LogsBenchmarks {
       if (attempted == 0 || exported > attempted) {
         throw new IllegalStateException("Invalid batch log counts");
       }
+      // Print the attempted and exported record counts, in that order.
       System.out.printf("COUNTS %d %d%n", attempted, exported);
     }
   }
