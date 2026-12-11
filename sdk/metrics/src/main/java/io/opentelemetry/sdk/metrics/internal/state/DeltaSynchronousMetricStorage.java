@@ -403,6 +403,12 @@ class DeltaSynchronousMetricStorage<T extends PointData>
 
     /** Returns true and acquires the gate if not locked for collection. */
     boolean tryAcquireForNewSeries() {
+      // The low bit means the collector is collecting. A caller that already read an even value may
+      // add and subtract once. Once the bit is visible, further retries only read. Adding on every
+      // retry keeps the gate above 1, and lockForCollectAndAwait() never returns.
+      if (isLockedForCollect()) {
+        return false;
+      }
       int s = newSeriesGate.addAndGet(2);
       if ((s & 1) != 0) {
         newSeriesGate.addAndGet(-2);
@@ -534,6 +540,12 @@ class DeltaSynchronousMetricStorage<T extends PointData>
      * state); the caller should retry with a fresh holder.
      */
     boolean tryAcquireForRecord() {
+      // The low bit means the collector is collecting. A recorder that already read an even value
+      // may add and subtract once. Once the bit is visible, further retries only read. Adding on
+      // every retry keeps the counter above 1, and awaitRecorders() never returns.
+      if ((state.get() & 1) != 0) {
+        return false;
+      }
       int s = state.addAndGet(2);
       if ((s & 1) != 0) {
         state.addAndGet(-2);
