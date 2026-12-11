@@ -403,6 +403,12 @@ class DeltaSynchronousMetricStorage<T extends PointData>
 
     /** Returns true and acquires the gate if not locked for collection. */
     boolean tryAcquireForNewSeries() {
+      // Check before incrementing: callers retry until the collector installs the next holder, and
+      // retries that increment and decrement keep the gate above 1, so lockForCollectAndAwait()
+      // may never observe 1.
+      if (isLockedForCollect()) {
+        return false;
+      }
       int s = newSeriesGate.addAndGet(2);
       if ((s & 1) != 0) {
         newSeriesGate.addAndGet(-2);
@@ -458,7 +464,8 @@ class DeltaSynchronousMetricStorage<T extends PointData>
     }
   }
 
-  private static final class DeltaAggregatorHandle<T extends PointData> {
+  // Visible for testing
+  static final class DeltaAggregatorHandle<T extends PointData> {
     // The storage this handle belongs to. Used by the bound record path (via DeltaBoundHandle) to
     // reach the storage-level enabled / NaN checks. Kept as an explicit back-reference rather than
     // making this a non-static inner class, which would force AggregatorHolder to be non-static
@@ -486,7 +493,8 @@ class DeltaSynchronousMetricStorage<T extends PointData>
     //     handle is being collected; recorders that observe an odd count release and retry.
     //   - Once all in-flight recordings finish the count returns to 1, and the collect
     //     thread decrements by 1 to restore it to even for the next cycle.
-    private final AtomicInteger state = new AtomicInteger(0);
+    // Visible for testing
+    final AtomicInteger state = new AtomicInteger(0);
 
     DeltaAggregatorHandle(DeltaSynchronousMetricStorage<T> storage, AggregatorHandle<T> handle) {
       this.storage = storage;
@@ -534,6 +542,12 @@ class DeltaSynchronousMetricStorage<T extends PointData>
      * state); the caller should retry with a fresh holder.
      */
     boolean tryAcquireForRecord() {
+      // Check before incrementing: a bound handle is carried into the next holder, so bound
+      // recorders retry this same handle until the collector unlocks it. Retries that increment
+      // and decrement keep state above 1, so awaitRecorders() may never observe 1.
+      if ((state.get() & 1) != 0) {
+        return false;
+      }
       int s = state.addAndGet(2);
       if ((s & 1) != 0) {
         state.addAndGet(-2);
