@@ -9,7 +9,9 @@
 * Stabilize `DeclarativeConfigProperties` and `DeclarativeConfigException` in
   `io.opentelemetry.api.config`
   ([#8981](https://github.com/open-telemetry/opentelemetry-java/pull/8981))
-* Avoid excessive logging and exception allocation when extracting malformed baggage headers
+* Fix
+  [GHSA-rhhp-9w3f-775](https://github.com/open-telemetry/opentelemetry-java/security/advisories/GHSA-rhhp-9w3f-775x):
+  Avoid excessive logging and exception allocation when extracting malformed baggage headers
   ([#9125](https://github.com/open-telemetry/opentelemetry-java/pull/9125))
 
 #### Incubating
