@@ -142,8 +142,6 @@ class AttributesAdviceTest {
   void instrumentWithAdviceAndDescriptionViews(
       InstrumentFactory instrumentFactory, PointsAssert<AbstractPointAssert<?, ?>> pointsAssert) {
     InMemoryMetricReader reader = InMemoryMetricReader.create();
-    // Register a view which sets a description. Since any matching view supersedes any instrument
-    // advice, the attribute advice is ignored and all attributes are recorded.
     meterProvider =
         SdkMeterProvider.builder()
             .registerMetricReader(reader)
@@ -158,14 +156,14 @@ class AttributesAdviceTest {
     instrument.record(1, ATTRIBUTES);
 
     assertThat(reader.collectAllMetrics())
-        .satisfiesExactly(metric ->
-            pointsAssert.hasPointSatisfying(
-                assertThat(metric),
-                point ->
-                    point.hasAttributesSatisfyingExactly(
-                        equalTo(stringKey("key1"), "1"),
-                        equalTo(stringKey("key2"), "2"),
-                        equalTo(stringKey("key3"), "3"))));
+        .satisfiesExactly(metric -> {
+          assertThat(metric).hasDescription("description");
+          pointsAssert.hasPointSatisfying(
+              assertThat(metric),
+              point ->
+                  point.hasAttributesSatisfyingExactly(
+                      equalTo(stringKey("key1"), "1"), equalTo(stringKey("key2"), "2")));
+        });
   }
 
   static final class InstrumentsProvider implements ArgumentsProvider {
