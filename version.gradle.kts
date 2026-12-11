@@ -1,4 +1,4 @@
-val snapshot = true
+val snapshot = false
 val apidiffBaselineVersion = "1.68.0"
 
 allprojects {
