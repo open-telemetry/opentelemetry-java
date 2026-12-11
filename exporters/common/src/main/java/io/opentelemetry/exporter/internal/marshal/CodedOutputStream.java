@@ -62,10 +62,10 @@ import java.nio.ByteBuffer;
 // - No support for Unsafe
 // - No support for Java String, only UTF-8 bytes
 // - No support for writing fields with tag, we alway write tags separately
-// - Allow resetting and use a ThreadLocal instance
+// - Reuse the output buffer across serializations on the same thread
 //
 @SuppressWarnings({"UnnecessaryFinal", "UngroupedOverloads", "InlineMeSuggester", "UnusedVariable"})
-public abstract class CodedOutputStream {
+public abstract class CodedOutputStream implements AutoCloseable {
 
   /** The buffer size used in {@link #newInstance(OutputStream)}. */
   private static final int DEFAULT_BUFFER_SIZE;
@@ -83,8 +83,9 @@ public abstract class CodedOutputStream {
     DEFAULT_BUFFER_SIZE = bufferSize;
   }
 
-  private static final ThreadLocal<OutputStreamEncoder> THREAD_LOCAL_CODED_OUTPUT_STREAM =
-      new ThreadLocal<>();
+  // Only retain primitive arrays in thread-local storage so an application class loader can be
+  // collected while the threads that encoded its telemetry are still running.
+  private static final ThreadLocal<byte[][]> THREAD_LOCAL_BUFFER = new ThreadLocal<>();
 
   /**
    * Create a new {@code CodedOutputStream} wrapping the given {@code OutputStream}.
@@ -94,15 +95,19 @@ public abstract class CodedOutputStream {
    * debug.
    */
   static CodedOutputStream newInstance(final OutputStream output) {
-    OutputStreamEncoder cos = THREAD_LOCAL_CODED_OUTPUT_STREAM.get();
-    if (cos == null) {
-      cos = new OutputStreamEncoder(output);
-      THREAD_LOCAL_CODED_OUTPUT_STREAM.set(cos);
-    } else {
-      cos.reset(output);
+    byte[][] cache = THREAD_LOCAL_BUFFER.get();
+    if (cache == null) {
+      cache = new byte[1][];
+      THREAD_LOCAL_BUFFER.set(cache);
     }
-    return cos;
+    byte[] buffer = cache[0];
+    cache[0] = null;
+    return new OutputStreamEncoder(
+        output, buffer == null ? new byte[DEFAULT_BUFFER_SIZE] : buffer, cache);
   }
+
+  @Override
+  public abstract void close() throws IOException;
 
   // Disallow construction outside of this class.
   private CodedOutputStream() {}
@@ -392,8 +397,8 @@ public abstract class CodedOutputStream {
     int position;
     int totalBytesWritten;
 
-    AbstractBufferedEncoder(int bufferSize) {
-      this.buffer = new byte[bufferSize];
+    AbstractBufferedEncoder(byte[] buffer) {
+      this.buffer = buffer;
       this.limit = buffer.length;
     }
 
@@ -476,17 +481,22 @@ public abstract class CodedOutputStream {
    * buffering to optimize writes to the {@link OutputStream}.
    */
   private static final class OutputStreamEncoder extends AbstractBufferedEncoder {
-    private OutputStream out;
+    private final OutputStream out;
+    private final byte[][] cache;
 
-    OutputStreamEncoder(OutputStream out) {
-      super(DEFAULT_BUFFER_SIZE);
+    OutputStreamEncoder(OutputStream out, byte[] buffer, byte[][] cache) {
+      super(buffer);
       this.out = out;
+      this.cache = cache;
     }
 
-    void reset(OutputStream out) {
-      this.out = out;
-      position = 0;
-      totalBytesWritten = 0;
+    @Override
+    public void close() throws IOException {
+      try {
+        flush();
+      } finally {
+        cache[0] = buffer;
+      }
     }
 
     @Override
