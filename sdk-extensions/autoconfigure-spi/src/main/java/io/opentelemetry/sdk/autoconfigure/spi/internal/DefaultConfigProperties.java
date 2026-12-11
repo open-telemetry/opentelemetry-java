@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.logging.Logger;
 import java.util.stream.Collectors;
 import javax.annotation.Nullable;
 
@@ -36,6 +37,8 @@ import javax.annotation.Nullable;
  * at any time.
  */
 public final class DefaultConfigProperties implements ConfigProperties {
+
+  private static final Logger logger = Logger.getLogger(DefaultConfigProperties.class.getName());
 
   private final Map<String, String> config;
   private final ComponentLoader componentLoader;
@@ -103,6 +106,10 @@ public final class DefaultConfigProperties implements ConfigProperties {
     String value = config.get(normalizeKey(name));
     if (value == null || value.isEmpty()) {
       return null;
+    }
+    if (!value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false")) {
+      logger.warning(
+          "Invalid value for property " + name + ". Must be true or false. Interpreting as false.");
     }
     return Boolean.parseBoolean(value);
   }
