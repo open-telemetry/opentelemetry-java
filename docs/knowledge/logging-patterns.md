@@ -51,7 +51,8 @@ Detailed opt-in logs may intentionally be verbose and unthrottled. For example,
 [`RetryInterceptor.intercept()`](../../exporters/sender/okhttp/src/main/java/io/opentelemetry/exporter/sender/okhttp/internal/RetryInterceptor.java)
 logs individual attempts at `FINER`, including the attempt number and whether the failure is
 retryable. Suppressing these records can hide a sequence needed for troubleshooting. Avoid duplicate
-records for the same event.
+records for the same event. The [Logs SDK hot path](#logs-sdk-hot-path) requires recursion
+protection even at opt-in levels.
 
 ## Including exceptions
 
@@ -96,6 +97,20 @@ For example,
 caps fallback response-body text at 1,024 bytes. A bounded prefix can likewise identify an invalid
 instrument name without echoing an arbitrarily long argument.
 
+## Logs SDK hot path
+
+Use
+[`GuardedLogger`](../../sdk/logs/src/main/java/io/opentelemetry/sdk/logs/internal/GuardedLogger.java)
+for diagnostics on the Logs SDK hot path, including synchronous processor and exporter callbacks, at
+every log level. It suppresses synchronous reentrant diagnostics across its instances on the same
+thread. Bridges can forward SDK diagnostics back into the pipeline and cause a `StackOverflowError`.
+Do not assume they prevent this.
+
+```java
+private static final GuardedLogger logger =
+    new GuardedLogger(Logger.getLogger(MyClass.class.getName()));
+```
+
 ## Preserving behavior
 
 A logging-only change should preserve retries, exception handling, fallback behavior, and
@@ -112,7 +127,7 @@ Aggregation limits repetition within an operation. Rate limiting limits repetiti
 operations. Use
 [`ThrottlingLogger`](../../sdk/common/src/main/java/io/opentelemetry/sdk/common/internal/ThrottlingLogger.java)
 for frequently recurring messages at normally enabled levels. Detailed opt-in troubleshooting logs
-may remain unthrottled.
+may remain unthrottled, subject to the [Logs SDK hot-path protection](#logs-sdk-hot-path).
 
 A per-request limiter bounds each request independently. Use a longer-lived limiter when the
 combined log rate across requests must be bounded. For example, `HttpExporter` owns a
