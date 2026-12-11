@@ -27,7 +27,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -67,11 +66,7 @@ class LoggerProviderConfigurationTest {
                         .extracting("exporterTimeoutNanos")
                         .isEqualTo(TimeUnit.MILLISECONDS.toNanos(30000));
                     assertThat(worker).extracting("maxExportBatchSize").isEqualTo(512);
-                    assertThat(worker)
-                        .extracting("queue")
-                        .isInstanceOfSatisfying(
-                            ArrayBlockingQueue.class,
-                            queue -> assertThat(queue.remainingCapacity()).isEqualTo(2048));
+                    assertThat(worker).extracting("maxQueueSize").isEqualTo(2048L);
                   }));
       assertThat(closeables)
           .hasExactlyElementsOfTypes(
@@ -135,11 +130,7 @@ class LoggerProviderConfigurationTest {
                 .extracting("exporterTimeoutNanos")
                 .isEqualTo(TimeUnit.MILLISECONDS.toNanos(4));
             assertThat(worker).extracting("maxExportBatchSize").isEqualTo(2);
-            assertThat(worker)
-                .extracting("queue")
-                .isInstanceOfSatisfying(
-                    ArrayBlockingQueue.class,
-                    queue -> assertThat(queue.remainingCapacity()).isEqualTo(2));
+            assertThat(worker).extracting("maxQueueSize").isEqualTo(2L);
             assertThat(worker)
                 .extracting("logRecordExporter")
                 .isInstanceOf(SystemOutLogRecordExporter.class);
