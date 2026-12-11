@@ -67,7 +67,9 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 import okhttp3.TlsVersion;
 import okio.Buffer;
+import okio.BufferedSource;
 import okio.GzipSource;
+import okio.Source;
 
 /**
  * A {@link GrpcSender} which uses OkHttp instead of grpc-java.
@@ -75,7 +77,7 @@ import okio.GzipSource;
  * <p>This class is internal and is hence not for public use. Its APIs are unstable and can change
  * at any time.
  */
-public final class OkHttpGrpcSender implements GrpcSender {
+public class OkHttpGrpcSender implements GrpcSender {
 
   private static final Logger logger = Logger.getLogger(OkHttpGrpcSender.class.getName());
 
@@ -375,8 +377,7 @@ public final class OkHttpGrpcSender implements GrpcSender {
           onResponse.accept(responseUnsupportedGrpcEncoding(encoding), false);
           return;
         }
-        try {
-          GzipSource gzipSource = new GzipSource(wireBuffer);
+        try (Source gzipSource = openGzipSource(wireBuffer)) {
           Buffer decompressedBuffer = new Buffer();
           while (decompressedBuffer.size() <= maxResponseBodySize) {
             long n = gzipSource.read(decompressedBuffer, readUpTo - decompressedBuffer.size());
@@ -397,6 +398,11 @@ public final class OkHttpGrpcSender implements GrpcSender {
           ImmutableGrpcResponse.create(grpcStatus(response), grpcMessage(response), bodyBytes),
           true);
     }
+  }
+
+  // VisibleForTesting
+  Source openGzipSource(BufferedSource source) {
+    return new GzipSource(source);
   }
 
   private static GrpcResponse responseMessageTooLarge(long maxResponseBodySize) {
