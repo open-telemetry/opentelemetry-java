@@ -30,11 +30,15 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Method;
 import java.net.ConnectException;
+import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpHeaders;
+import java.net.http.HttpTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.concurrent.CountDownLatch;
@@ -53,6 +57,7 @@ import javax.net.ssl.SSLException;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledForJreRange;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -613,6 +618,227 @@ class JdkHttpSenderTest {
           .isGreaterThanOrEqualTo(2);
     } finally {
       testSender.shutdown();
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("stalledResponseBodyArgs")
+  @Timeout(10)
+  void sendInternal_stalledResponseBody_failsWhenTimeoutElapses(boolean gzipEncoded)
+      throws Exception {
+    try (StallingCollector collector = new StallingCollector(gzipEncoded)) {
+      JdkHttpSender testSender =
+          new JdkHttpSender(
+              collector.endpoint(),
+              "text/plain",
+              null,
+              Duration.ofSeconds(1),
+              Duration.ofSeconds(10),
+              Collections::emptyMap,
+              RetryPolicy.builder()
+                  .setMaxAttempts(2)
+                  .setInitialBackoff(Duration.ofMillis(1))
+                  .build(),
+              null,
+              null,
+              null,
+              Long.MAX_VALUE,
+              null);
+
+      try {
+        assertThatThrownBy(() -> testSender.sendInternal(new NoOpRequestBodyWriter()))
+            .isInstanceOf(HttpTimeoutException.class)
+            // Not the JDK's own "request timed out", which never reaches the body read.
+            .hasMessageContaining("response body read timed out");
+        // The timeout bounds the whole export, so the stalled read is not attempted again.
+        assertThat(collector.connections()).isEqualTo(1);
+      } finally {
+        testSender.shutdown().join(10, TimeUnit.SECONDS);
+      }
+    }
+  }
+
+  private static Stream<Arguments> stalledResponseBodyArgs() {
+    return Stream.of(
+        Arguments.argumentSet("identity response", false),
+        Arguments.argumentSet("gzip response", true));
+  }
+
+  @Test
+  @Timeout(30)
+  void send_stalledResponseBody_givesTheSenderThreadBack() throws Exception {
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    try (StallingCollector collector = new StallingCollector(/* gzipEncoded= */ false)) {
+      JdkHttpSender testSender =
+          new JdkHttpSender(
+              collector.endpoint(),
+              "text/plain",
+              null,
+              Duration.ofSeconds(1),
+              Duration.ofSeconds(10),
+              Collections::emptyMap,
+              null,
+              null,
+              null,
+              executor,
+              Long.MAX_VALUE,
+              null);
+
+      try {
+        // Both exports share one thread, so the second can only run once the first hands it back.
+        CountDownLatch completed = new CountDownLatch(2);
+        AtomicInteger timeouts = new AtomicInteger();
+        for (int i = 0; i < 2; i++) {
+          testSender.send(
+              new NoOpRequestBodyWriter(),
+              response -> completed.countDown(),
+              error -> {
+                if (error instanceof HttpTimeoutException) {
+                  timeouts.incrementAndGet();
+                }
+                completed.countDown();
+              });
+        }
+
+        assertThat(completed.await(20, TimeUnit.SECONDS)).isTrue();
+        assertThat(timeouts.get()).isEqualTo(2);
+      } finally {
+        testSender.shutdown().join(10, TimeUnit.SECONDS);
+        executor.shutdownNow();
+      }
+    }
+  }
+
+  @SuppressWarnings("unchecked") // Mockito uses a raw class token for HttpResponse<InputStream>.
+  @Test
+  @Timeout(30)
+  void sendInternal_slowButCompleteResponseBody_isNotDiscarded() throws Exception {
+    // A body that delivers everything, but whose last read returns after the timeout has passed.
+    // Closing it does not interrupt that read, so the deadline expires without cutting it short.
+    java.net.http.HttpResponse<InputStream> mockJdkResponse =
+        mock(java.net.http.HttpResponse.class);
+    when(mockJdkResponse.statusCode()).thenReturn(200);
+    when(mockJdkResponse.body())
+        .thenReturn(
+            new InputStream() {
+              private boolean delivered;
+
+              @Override
+              public int read() {
+                throw new UnsupportedOperationException();
+              }
+
+              @Override
+              public int read(byte[] b, int off, int len) throws IOException {
+                if (!delivered) {
+                  delivered = true;
+                  b[off] = 'o';
+                  b[off + 1] = 'k';
+                  return 2;
+                }
+                try {
+                  TimeUnit.MILLISECONDS.sleep(300);
+                } catch (InterruptedException e) {
+                  Thread.currentThread().interrupt();
+                  throw new IOException(e);
+                }
+                return -1;
+              }
+            });
+    when(mockJdkResponse.headers())
+        .thenReturn(HttpHeaders.of(Collections.emptyMap(), (a, b) -> true));
+    doReturn(mockJdkResponse).when(mockHttpClient).send(any(), any());
+
+    JdkHttpSender testSender =
+        new JdkHttpSender(
+            mockHttpClient,
+            URI.create("http://localhost"),
+            "text/plain",
+            null,
+            Duration.ofMillis(100),
+            Collections::emptyMap,
+            null,
+            null,
+            Long.MAX_VALUE);
+
+    try {
+      HttpResponse response = testSender.sendInternal(new NoOpRequestBodyWriter());
+      assertThat(response.getStatusCode()).isEqualTo(200);
+    } finally {
+      testSender.shutdown();
+    }
+  }
+
+  /**
+   * An endpoint that answers with response headers and then never sends the body they promise,
+   * holding every connection open until the collector is closed. Each connection is answered on its
+   * own thread so that a repeat attempt is accepted and counted rather than left in the backlog.
+   */
+  private static final class StallingCollector implements AutoCloseable {
+
+    private final ServerSocket collector;
+    private final CountDownLatch done = new CountDownLatch(1);
+    private final AtomicInteger connections = new AtomicInteger();
+
+    StallingCollector(boolean gzipEncoded) throws IOException {
+      collector = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+      Thread acceptor =
+          new Thread(() -> {
+            while (true) {
+              Socket connection;
+              try {
+                connection = collector.accept();
+              } catch (IOException e) {
+                return; // the collector was closed
+              }
+              connections.incrementAndGet();
+              Thread responder = new Thread(() -> respond(connection, gzipEncoded));
+              responder.setDaemon(true);
+              responder.start();
+            }
+          });
+      acceptor.setDaemon(true);
+      acceptor.start();
+    }
+
+    private void respond(Socket connection, boolean gzipEncoded) {
+      try (connection) {
+        InputStream in = connection.getInputStream();
+        StringBuilder request = new StringBuilder();
+        while (request.indexOf("\r\n\r\n") < 0) {
+          int read = in.read();
+          if (read < 0) {
+            return;
+          }
+          request.append((char) read);
+        }
+        OutputStream out = connection.getOutputStream();
+        out.write(
+            ("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n"
+                    + (gzipEncoded ? "Content-Encoding: gzip\r\n" : "")
+                    + "\r\n")
+                .getBytes(StandardCharsets.US_ASCII));
+        out.flush();
+        done.await(); // close() always releases this
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      } catch (IOException e) {
+        // the test ended
+      }
+    }
+
+    URI endpoint() {
+      return URI.create("http://127.0.0.1:" + collector.getLocalPort() + "/v1/traces");
+    }
+
+    int connections() {
+      return connections.get();
+    }
+
+    @Override
+    public void close() throws IOException {
+      done.countDown();
+      collector.close();
     }
   }
 }

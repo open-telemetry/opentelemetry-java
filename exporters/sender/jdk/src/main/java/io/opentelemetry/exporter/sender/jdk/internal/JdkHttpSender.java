@@ -25,6 +25,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.net.http.HttpTimeoutException;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.List;
@@ -37,10 +38,14 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -68,6 +73,10 @@ public final class JdkHttpSender implements HttpSender {
       ThreadLocal.withInitial(ByteBufferPool::new);
 
   private static final Logger logger = Logger.getLogger(JdkHttpSender.class.getName());
+
+  // One daemon thread shared by every sender, started with the first response body read. It only
+  // closes bodies that ran out of time, so it has no work to finish and needs no shutdown.
+  private static final ScheduledExecutorService readDeadlineScheduler = newReadDeadlineScheduler();
 
   private final ThrottlingLogger throttlingLogger = new ThrottlingLogger(logger);
   private final boolean managedExecutor;
@@ -147,6 +156,15 @@ public final class JdkHttpSender implements HttpSender {
         TimeUnit.SECONDS,
         new SynchronousQueue<>(),
         new DaemonThreadFactory("jdkhttp-executor"));
+  }
+
+  private static ScheduledExecutorService newReadDeadlineScheduler() {
+    ScheduledThreadPoolExecutor scheduler =
+        new ScheduledThreadPoolExecutor(1, new DaemonThreadFactory("jdkhttp-read-deadline"));
+    // Drop a deadline from the queue as soon as its read completes, so it stops referencing the
+    // response body.
+    scheduler.setRemoveOnCancelPolicy(true);
+    return scheduler;
   }
 
   private static HttpClient configureClient(
@@ -245,7 +263,7 @@ public final class JdkHttpSender implements HttpSender {
 
     // If no retry policy, short circuit
     if (retryPolicy == null) {
-      return toHttpResponse(sendRequest(requestBuilder, byteBufferPool));
+      return toHttpResponse(sendRequest(requestBuilder, byteBufferPool), startTimeNanos);
     }
 
     long attempt = 0;
@@ -287,7 +305,7 @@ public final class JdkHttpSender implements HttpSender {
       try {
         java.net.http.HttpResponse<InputStream> rawResponse =
             sendRequest(requestBuilder, byteBufferPool);
-        httpResponse = toHttpResponse(rawResponse);
+        httpResponse = toHttpResponse(rawResponse, startTimeNanos);
         boolean retryable = retryableStatusCodes.contains(rawResponse.statusCode());
         if (logger.isLoggable(Level.FINER)) {
           logger.log(
@@ -383,8 +401,8 @@ public final class JdkHttpSender implements HttpSender {
     }
   }
 
-  private HttpResponse toHttpResponse(java.net.http.HttpResponse<InputStream> response)
-      throws IOException {
+  private HttpResponse toHttpResponse(
+      java.net.http.HttpResponse<InputStream> response, long startTimeNanos) throws IOException {
     int statusCode = response.statusCode();
     // Read up to maxResponseBodySize + 1 bytes. Reading exactly one byte more than the limit
     // lets us detect overflow: if we read more than maxResponseBodySize bytes, the body exceeded
@@ -409,11 +427,20 @@ public final class JdkHttpSender implements HttpSender {
     boolean decompress = "gzip".equalsIgnoreCase(contentEncoding);
 
     byte[] bodyBytes;
+    IOException readFailure;
+    boolean timedOut;
+    InputStream body = response.body();
+    // HttpRequest#timeout ends once the response headers arrive, and BodyHandlers#ofInputStream
+    // hands the body over at that point, so nothing below bounds the read. Close the body when
+    // what is left of the timeout runs out, which releases a read waiting for bytes that never
+    // come.
+    ReadDeadline readDeadline =
+        new ReadDeadline(body, timeout.toNanos() - (System.nanoTime() - startTimeNanos));
     // The GZIPInputStream wrapper owns a native Inflater that must be released. Including it
     // in the try-with-resources closes it on every path; closing the gzip stream also closes
-    // the underlying rawIs.
-    try (InputStream rawIs = response.body();
-        InputStream is = decompress ? new GZIPInputStream(rawIs) : rawIs) {
+    // the underlying body.
+    try (body;
+        InputStream is = decompress ? new GZIPInputStream(body) : body) {
       // The limit is applied to the decompressed bytes.
       ByteArrayOutputStream baos = new ByteArrayOutputStream();
       byte[] buf = new byte[4 * 0x400]; // 4KB
@@ -423,20 +450,75 @@ public final class JdkHttpSender implements HttpSender {
         baos.write(buf, 0, n);
       }
       bodyBytes = baos.toByteArray();
+      readFailure = null;
     } catch (IOException e) {
       bodyBytes = new byte[0];
+      readFailure = e;
+    } finally {
+      timedOut = readDeadline.finish();
+    }
+    // Report a timeout only when the deadline actually cut the read short. Closing the body makes
+    // a blocked read throw, so a read that finished without failing delivered the whole body even
+    // if the clock ran out as it did so, and returning it beats discarding it. A read stopped at
+    // readUpTo also lands here, and falls through to the size limit below as it did before.
+    if (timedOut && readFailure != null) {
+      throw new HttpTimeoutException("response body read timed out after " + timeout);
+    }
+    if (readFailure != null) {
       throttlingLogger.log(
           Level.WARNING,
           "Failed to read response body. Enable FINE logging for "
               + JdkHttpSender.class.getName()
               + " for details.");
-      logger.log(Level.FINE, "Failed to read response body", e);
+      logger.log(Level.FINE, "Failed to read response body", readFailure);
     }
     if (bodyBytes.length > maxResponseBodySize) {
       throw new ResponseBodyTooLargeException(
           "HTTP response body exceeded limit of " + maxResponseBodySize + " bytes");
     }
     return ImmutableHttpResponse.create(statusCode, String.valueOf(statusCode), bodyBytes);
+  }
+
+  /**
+   * Closes a response body once a deadline passes, so that reading it cannot outlive the export
+   * timeout. Closing is what releases a read blocked on a body that never arrives; the sender
+   * thread stays in {@code read} until then.
+   */
+  private static final class ReadDeadline {
+
+    private final AtomicBoolean reading = new AtomicBoolean(true);
+    private final ScheduledFuture<?> deadline;
+
+    ReadDeadline(InputStream body, long remainingNanos) {
+      deadline =
+          readDeadlineScheduler.schedule(
+              () -> {
+                if (reading.compareAndSet(true, false)) {
+                  closeQuietly(body);
+                }
+              },
+              Math.max(remainingNanos, 0),
+              TimeUnit.NANOSECONDS);
+    }
+
+    /**
+     * Ends the deadline, returning whether it is the deadline that ended the read. Whichever of the
+     * two happens first wins, so a {@code false} result guarantees the body is never closed from
+     * underneath a read that completed on its own.
+     */
+    boolean finish() {
+      boolean timedOut = !reading.compareAndSet(true, false);
+      deadline.cancel(false);
+      return timedOut;
+    }
+  }
+
+  private static void closeQuietly(InputStream body) {
+    try {
+      body.close();
+    } catch (IOException e) {
+      logger.log(Level.FINE, "Failed to close a response body that ran out of time", e);
+    }
   }
 
   private static class ByteBufferPool {
