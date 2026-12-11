@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package io.opentelemetry.sdk.common.internal;
+package io.opentelemetry.sdk.common.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.clearInvocations;
@@ -33,7 +33,8 @@ class DaemonThreadFactoryTest {
           return thread;
         };
     ExecutorService service =
-        Executors.newSingleThreadExecutor(new DaemonThreadFactory("test", delegateFactory));
+        Executors.newSingleThreadExecutor(
+            DaemonThreadFactory.createWithDelegate("test", delegateFactory));
     Callable<Boolean> callable =
         () -> {
           Thread.UncaughtExceptionHandler uncaughtExceptionHandler =
@@ -58,5 +59,13 @@ class DaemonThreadFactoryTest {
         };
 
     assertThat(service.submit(callable).get(5, TimeUnit.SECONDS)).isTrue();
+  }
+
+  @Test
+  void create() {
+    DaemonThreadFactory factory = DaemonThreadFactory.create("my-thread");
+    Thread thread = factory.newThread(() -> {});
+    assertThat(thread.isDaemon()).isTrue();
+    assertThat(thread.getName()).startsWith("my-thread-");
   }
 }

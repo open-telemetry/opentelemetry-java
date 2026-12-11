@@ -8,7 +8,7 @@ package io.opentelemetry.sdk.metrics.internal.state;
 import static io.opentelemetry.sdk.common.internal.ThrowableUtil.propagateIfFatal;
 import static java.util.stream.Collectors.toList;
 
-import io.opentelemetry.sdk.common.internal.ThrottlingLogger;
+import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.sdk.metrics.internal.descriptor.InstrumentDescriptor;
 import io.opentelemetry.sdk.metrics.internal.export.RegisteredReader;
 import java.lang.ref.WeakReference;
@@ -25,7 +25,7 @@ import java.util.logging.Logger;
 public final class CallbackRegistration {
   private static final Logger logger = Logger.getLogger(CallbackRegistration.class.getName());
 
-  private final ThrottlingLogger throttlingLogger = new ThrottlingLogger(logger);
+  private final ThrottlingLogger throttlingLogger = ThrottlingLogger.create(logger);
   private final List<SdkObservableMeasurement> observableMeasurements;
   private final Runnable callback;
   private final List<InstrumentDescriptor> instrumentDescriptors;

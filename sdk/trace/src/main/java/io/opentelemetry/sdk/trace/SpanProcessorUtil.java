@@ -5,8 +5,8 @@
 
 package io.opentelemetry.sdk.trace;
 
+import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.context.Context;
-import io.opentelemetry.sdk.common.internal.ThrottlingLogger;
 import io.opentelemetry.sdk.common.internal.ThrowableUtil;
 import io.opentelemetry.sdk.trace.internal.ExtendedSpanProcessor;
 import java.util.logging.Level;
@@ -15,7 +15,7 @@ import java.util.logging.Logger;
 /** Invokes span processor callbacks and logs nonfatal failures. */
 final class SpanProcessorUtil {
   private static final Logger logger = Logger.getLogger(SpanProcessorUtil.class.getName());
-  private static final ThrottlingLogger throttlingLogger = new ThrottlingLogger(logger);
+  private static final ThrottlingLogger throttlingLogger = ThrottlingLogger.create(logger);
 
   static void onStart(SpanProcessor processor, Context parentContext, ReadWriteSpan span) {
     try {
