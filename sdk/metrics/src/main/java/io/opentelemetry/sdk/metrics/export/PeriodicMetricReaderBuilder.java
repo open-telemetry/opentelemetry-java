@@ -90,7 +90,7 @@ public final class PeriodicMetricReaderBuilder {
     return setExporterTimeout(timeout.toNanos(), TimeUnit.NANOSECONDS);
   }
 
-  /** Sets the {@link ScheduledExecutorService} to schedule reads on. */
+  /** Sets the {@link ScheduledExecutorService} used to schedule, collect, and export metrics. */
   public PeriodicMetricReaderBuilder setExecutor(ScheduledExecutorService executor) {
     requireNonNull(executor, "executor");
     this.executor = executor;
