@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package io.opentelemetry.exporter.internal;
+package io.opentelemetry.sdk.common.export.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.params.provider.Arguments.argumentSet;
@@ -19,14 +19,14 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-class RetryUtilTest {
+class HttpExportUtilTest {
 
   private static final Instant NOW = Instant.parse("2026-07-17T00:00:00Z");
 
   @ParameterizedTest
   @MethodSource("retryAfterArgs")
   void retryAfterNanos(String retryAfter, Instant now, Long expectedNanos) {
-    OptionalLong delayNanos = RetryUtil.retryAfterNanos(retryAfter, now);
+    OptionalLong delayNanos = HttpExportUtil.retryAfterNanos(retryAfter, now);
 
     if (expectedNanos == null) {
       assertThat(delayNanos).isEmpty();

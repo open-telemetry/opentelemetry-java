@@ -118,7 +118,13 @@ class PeriodicMetricReaderTest {
   void collectsAndExportsOnConfiguredExecutor() throws Exception {
     ScheduledExecutorService scheduler =
         Executors.newSingleThreadScheduledExecutor(task -> new Thread(task, "managed-metrics"));
+    List<String> collectionThreads = new ArrayList<>();
     BlockingQueue<String> exportThreads = new LinkedBlockingQueue<>();
+    when(collectionRegistration.collectAllMetrics())
+        .thenAnswer(invocation -> {
+          collectionThreads.add(Thread.currentThread().getName());
+          return Collections.singletonList(METRIC_DATA);
+        });
     when(metricExporter.export(any()))
         .thenAnswer(invocation -> {
           exportThreads.add(Thread.currentThread().getName());
@@ -137,7 +143,11 @@ class PeriodicMetricReaderTest {
       assertThat(exportThreads.poll(5, TimeUnit.SECONDS)).isEqualTo("managed-metrics");
       assertThat(reader.forceFlush().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
       assertThat(reader.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
-      assertThat(exportThreads).isNotEmpty().containsOnly("managed-metrics");
+      // The first periodic export was removed by poll(). Flush and shutdown each export again.
+      assertThat(exportThreads).hasSizeGreaterThanOrEqualTo(2).containsOnly("managed-metrics");
+      assertThat(collectionThreads)
+          .hasSize(exportThreads.size() + 1)
+          .containsOnly("managed-metrics");
       assertThat(scheduler.isShutdown()).isTrue();
     } finally {
       reader.shutdown();

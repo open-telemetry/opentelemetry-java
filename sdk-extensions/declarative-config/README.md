@@ -35,11 +35,13 @@ Notes:
   * `Resource`
   * `SpanExporter`
   * `MetricExporter`
+  * `MetricReader`
   * `LogRecordExporter`
   * `SpanProcessor`
   * `LogRecordProcessor`
   * `TextMapPropagator`
   * `Sampler`
+  * `IdGenerator`
 * You can use declarative configuration with
   [autoconfigure](https://opentelemetry.io/docs/languages/java/configuration/#declarative-configuration)
   to specify a configuration file via environment variable, e.g.

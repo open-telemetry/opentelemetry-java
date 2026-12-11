@@ -2,6 +2,107 @@
 
 ## Unreleased
 
+## Version 1.69.0 (2026-12-11)
+
+### API
+
+* Stabilize `DeclarativeConfigProperties` and `DeclarativeConfigException` in
+  `io.opentelemetry.api.config`
+  ([#8981](https://github.com/open-telemetry/opentelemetry-java/pull/8981))
+* Fix
+  [GHSA-rhhp-9w3f-775](https://github.com/open-telemetry/opentelemetry-java/security/advisories/GHSA-rhhp-9w3f-775x):
+  Avoid excessive logging and exception allocation when extracting malformed baggage headers
+  ([#9125](https://github.com/open-telemetry/opentelemetry-java/pull/9125))
+
+#### Incubating
+
+* Add experimental context-scoped attributes with opt-in SDK support for spans, metrics, and logs
+  ([#8947](https://github.com/open-telemetry/opentelemetry-java/pull/8947))
+* Handle non-string keys in `CaseInsensitiveMap.get()`
+  ([#9003](https://github.com/open-telemetry/opentelemetry-java/pull/9003))
+
+#### Extensions
+
+* Trace propagators: Avoid logging malformed Jaeger header contents and allocating exceptions for
+  invalid flags ([#9063](https://github.com/open-telemetry/opentelemetry-java/pull/9063))
+* Trace propagators: Avoid unnecessary allocations in B3 multi-header extraction
+  ([#9069](https://github.com/open-telemetry/opentelemetry-java/pull/9069))
+
+### SDK
+
+* Use per-instance IDs for span processors, log record processors, and metric readers in SDK
+  self-observability metrics
+  ([#9017](https://github.com/open-telemetry/opentelemetry-java/pull/9017))
+* Add experimental process context sharing on Linux with Java 25+
+  ([#8718](https://github.com/open-telemetry/opentelemetry-java/pull/8718))
+* Include an experimental `telemetry.sdk` entity in the default resource
+  ([#8927](https://github.com/open-telemetry/opentelemetry-java/pull/8927))
+
+#### Traces
+
+* Add `SpanProcessor.noop()` to create and record spans without exporting them
+  ([#9004](https://github.com/open-telemetry/opentelemetry-java/pull/9004))
+* Isolate nonfatal failures in span processor callbacks
+  ([#9022](https://github.com/open-telemetry/opentelemetry-java/pull/9022))
+* Clarify that composite span processors select callbacks at creation time
+  ([#9079](https://github.com/open-telemetry/opentelemetry-java/pull/9079))
+* Preserve an invalid parent's `TraceState` when sampling a root span
+  ([#9071](https://github.com/open-telemetry/opentelemetry-java/pull/9071))
+
+#### Metrics
+
+* Fix start timestamps for dynamically created instruments so they do not predate instrument
+  creation ([#8992](https://github.com/open-telemetry/opentelemetry-java/pull/8992))
+* Avoid retaining context class loaders in callback registrations
+  ([#9045](https://github.com/open-telemetry/opentelemetry-java/pull/9045))
+* Add experimental opt-in instrument advice and view enabled configuration
+  ([#8979](https://github.com/open-telemetry/opentelemetry-java/pull/8979))
+* Use API usage logging for invalid instrument names and histogram bucket boundaries advice
+  ([#9063](https://github.com/open-telemetry/opentelemetry-java/pull/9063))
+
+#### Exporters
+
+* OTLP: Reject malformed numeric `Retry-After` values
+  ([#9019](https://github.com/open-telemetry/opentelemetry-java/pull/9019))
+* OTLP: Count data points instead of metric objects in metric exporter health metrics
+  ([#9016](https://github.com/open-telemetry/opentelemetry-java/pull/9016))
+* OTLP: Fail fast in JDK and managed-channel gRPC senders for endpoint hosts that `java.net.URI`
+  cannot parse ([#8856](https://github.com/open-telemetry/opentelemetry-java/pull/8856))
+* OTLP: Throttle HTTP response-body read warnings and move exception details to `FINE` logging
+  ([#9063](https://github.com/open-telemetry/opentelemetry-java/pull/9063))
+* Prometheus: Do not promote resource attributes when declarative `resource_constant_labels` is
+  empty ([#9015](https://github.com/open-telemetry/opentelemetry-java/pull/9015))
+* OTLP: Retry HTTP 408 responses
+  ([#9092](https://github.com/open-telemetry/opentelemetry-java/pull/9092))
+* OTLP: Cache UTF-8 encoded metric metadata
+  ([#9033](https://github.com/open-telemetry/opentelemetry-java/pull/9033))
+* OTLP: Close the `GZIPInputStream` wrapper when reading JDK HTTP sender responses
+  ([#9080](https://github.com/open-telemetry/opentelemetry-java/pull/9080))
+
+#### Extensions
+
+* **BREAKING** Declarative config: Change `DeclarativeConfigResult.getSdk()` to return
+  `OpenTelemetrySdk` instead of `ExtendedOpenTelemetrySdk`, and make the API incubator dependency
+  optional ([#9038](https://github.com/open-telemetry/opentelemetry-java/pull/9038))
+* Declarative config: Stabilize the `ComponentProvider` SPI and clarify resource detector lookup
+  ([#8981](https://github.com/open-telemetry/opentelemetry-java/pull/8981),
+  [#9101](https://github.com/open-telemetry/opentelemetry-java/pull/9101))
+* Declarative config: Make YAML parsing and model mapping pluggable, with default SnakeYAML Engine 2
+  and Jackson 2 adapters ([#8983](https://github.com/open-telemetry/opentelemetry-java/pull/8983))
+* Jaeger remote sampler: Keep the current sampler when the sampling strategy is unchanged
+  ([#8946](https://github.com/open-telemetry/opentelemetry-java/pull/8946))
+* Autoconfigure: Support `otel.traces.exporter=noop` and a declarative `noop` span processor to
+  create spans without exporting them
+  ([#9004](https://github.com/open-telemetry/opentelemetry-java/pull/9004))
+* Incubator: Reject invalid ratios in `ComposableSampler.probability()`
+  ([#9056](https://github.com/open-telemetry/opentelemetry-java/pull/9056))
+* Autoconfigure: Support `otel.metric.export.timeout` and declarative periodic metric reader export
+  timeouts ([#9090](https://github.com/open-telemetry/opentelemetry-java/pull/9090))
+* Declarative config: Fix numeric array attribute parsing
+  ([#9099](https://github.com/open-telemetry/opentelemetry-java/pull/9099))
+* Autoconfigure: Attach a shared `SdkResourceProvider` in autoconfigure and declarative
+  configuration ([#9060](https://github.com/open-telemetry/opentelemetry-java/pull/9060))
+
 ## Version 1.68.0 (2026-11-06)
 
 ### API

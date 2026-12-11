@@ -47,10 +47,13 @@ import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.logs.LogRecordProcessor;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
 import io.opentelemetry.sdk.logs.SdkLoggerProviderBuilder;
+import io.opentelemetry.sdk.logs.internal.SdkLoggerProviderUtil;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.metrics.SdkMeterProviderBuilder;
 import io.opentelemetry.sdk.metrics.export.MetricReader;
+import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
 import io.opentelemetry.sdk.resources.Resource;
+import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
 import io.opentelemetry.sdk.trace.IdGenerator;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
@@ -58,6 +61,7 @@ import io.opentelemetry.sdk.trace.SdkTracerProviderBuilder;
 import io.opentelemetry.sdk.trace.data.SpanData;
 import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
 import io.opentelemetry.sdk.trace.export.SpanExporter;
+import io.opentelemetry.sdk.trace.internal.SdkTracerProviderUtil;
 import io.opentelemetry.sdk.trace.samplers.Sampler;
 import java.io.IOException;
 import java.lang.reflect.Field;
@@ -79,15 +83,20 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.slf4j.event.Level;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -95,7 +104,7 @@ class AutoConfiguredOpenTelemetrySdkTest {
 
   @RegisterExtension
   LogCapturer logs =
-      LogCapturer.create().captureForType(AutoConfiguredOpenTelemetrySdkBuilder.class);
+      LogCapturer.create().captureForType(AutoConfiguredOpenTelemetrySdkBuilder.class, Level.DEBUG);
 
   @Mock private IdGenerator idGenerator;
   @Mock private TextMapPropagator propagator1;
@@ -546,8 +555,288 @@ class AutoConfiguredOpenTelemetrySdkTest {
     SpanData spanData = spanItems.get(0);
     assertThat(spanData.getResource().getAttribute(stringKey("cat"))).isEqualTo("meow");
 
+    SdkResourceProvider tracerRp =
+        SdkTracerProviderUtil.getSdkResourceProvider(sdk.getSdkTracerProvider());
+    SdkResourceProvider meterRp =
+        SdkMeterProviderUtil.getSdkResourceProvider(sdk.getSdkMeterProvider());
+    SdkResourceProvider loggerRp =
+        SdkLoggerProviderUtil.getSdkResourceProvider(sdk.getSdkLoggerProvider());
+    assertThat(meterRp).isSameAs(loggerRp);
+    assertThat(tracerRp).isNotSameAs(meterRp);
+    assertThat(meterRp.getResource()).isEqualTo(autoConfigured.getResource());
+
     // Ensures the export happened.
     sdk.shutdown().join(10, TimeUnit.SECONDS);
+  }
+
+  @Test
+  void sdkResourceProvider_sharedAcrossAllSignalsByDefault() {
+    AutoConfiguredOpenTelemetrySdk autoConfigured =
+        AutoConfiguredOpenTelemetrySdk.builder()
+            .addPropertiesSupplier(() -> singletonMap("otel.metrics.exporter", "none"))
+            .addPropertiesSupplier(() -> singletonMap("otel.traces.exporter", "none"))
+            .addPropertiesSupplier(() -> singletonMap("otel.logs.exporter", "none"))
+            .build();
+
+    OpenTelemetrySdk sdk = autoConfigured.getOpenTelemetrySdk();
+    SdkResourceProvider tracerRp =
+        SdkTracerProviderUtil.getSdkResourceProvider(sdk.getSdkTracerProvider());
+    SdkResourceProvider meterRp =
+        SdkMeterProviderUtil.getSdkResourceProvider(sdk.getSdkMeterProvider());
+    SdkResourceProvider loggerRp =
+        SdkLoggerProviderUtil.getSdkResourceProvider(sdk.getSdkLoggerProvider());
+
+    assertThat(tracerRp).isSameAs(meterRp);
+    assertThat(tracerRp).isSameAs(loggerRp);
+    assertThat(tracerRp.getResource()).isEqualTo(autoConfigured.getResource());
+    assertThat(tracerRp.toString())
+        .contains(
+            "ConstantResourceDetector{name=default",
+            "ConstantResourceDetector{name=" + ServiceInstanceIdResourceProvider.class.getName(),
+            "ConstantResourceDetector{name=" + EnvironmentResourceProvider.class.getName());
+
+    sdk.shutdown().join(10, TimeUnit.SECONDS);
+  }
+
+  @ParameterizedTest
+  @MethodSource("noOpResourceCustomizerArgs")
+  void sdkResourceProvider_noOpSignalCustomizerPreservesSharedProvider(
+      Consumer<AutoConfiguredOpenTelemetrySdkBuilder> customizerSetup) {
+    Map<String, String> props = new HashMap<>();
+    props.put("otel.metrics.exporter", "none");
+    props.put("otel.traces.exporter", "none");
+    props.put("otel.logs.exporter", "none");
+    props.put(
+        "otel.java.disabled.resource.providers", ServiceInstanceIdResourceProvider.class.getName());
+    props.put("otel.resource.attributes", "k=v");
+
+    AutoConfiguredOpenTelemetrySdkBuilder sdkBuilder =
+        AutoConfiguredOpenTelemetrySdk.builder().addPropertiesSupplier(() -> props);
+    customizerSetup.accept(sdkBuilder);
+
+    AutoConfiguredOpenTelemetrySdk autoConfigured = sdkBuilder.build();
+    OpenTelemetrySdk sdk = autoConfigured.getOpenTelemetrySdk();
+    SdkResourceProvider tracerRp =
+        SdkTracerProviderUtil.getSdkResourceProvider(sdk.getSdkTracerProvider());
+    SdkResourceProvider meterRp =
+        SdkMeterProviderUtil.getSdkResourceProvider(sdk.getSdkMeterProvider());
+    SdkResourceProvider loggerRp =
+        SdkLoggerProviderUtil.getSdkResourceProvider(sdk.getSdkLoggerProvider());
+
+    assertThat(tracerRp).isSameAs(meterRp);
+    assertThat(tracerRp).isSameAs(loggerRp);
+    assertThat(tracerRp.getResource()).isEqualTo(autoConfigured.getResource());
+
+    sdk.shutdown().join(10, TimeUnit.SECONDS);
+  }
+
+  private static Stream<Arguments> noOpResourceCustomizerArgs() {
+    Resource equivalentResource = Resource.getDefault().toBuilder().put("k", "v").build();
+    return Stream.of(
+        Arguments.argumentSet(
+            "tracer addResource(empty)",
+            (Consumer<AutoConfiguredOpenTelemetrySdkBuilder>)
+                b ->
+                    b.addTracerProviderCustomizer(
+                        (tracerBuilder, config) -> tracerBuilder.addResource(Resource.empty()))),
+        Arguments.argumentSet(
+            "meter addResource(empty)",
+            (Consumer<AutoConfiguredOpenTelemetrySdkBuilder>)
+                b ->
+                    b.addMeterProviderCustomizer(
+                        (meterBuilder, config) -> meterBuilder.addResource(Resource.empty()))),
+        Arguments.argumentSet(
+            "logger addResource(empty)",
+            (Consumer<AutoConfiguredOpenTelemetrySdkBuilder>)
+                b ->
+                    b.addLoggerProviderCustomizer(
+                        (loggerBuilder, config) -> loggerBuilder.addResource(Resource.empty()))),
+        Arguments.argumentSet(
+            "tracer setResource(equivalent)",
+            (Consumer<AutoConfiguredOpenTelemetrySdkBuilder>)
+                b ->
+                    b.addTracerProviderCustomizer(
+                        (tracerBuilder, config) -> tracerBuilder.setResource(equivalentResource))),
+        Arguments.argumentSet(
+            "meter setResource(equivalent)",
+            (Consumer<AutoConfiguredOpenTelemetrySdkBuilder>)
+                b ->
+                    b.addMeterProviderCustomizer(
+                        (meterBuilder, config) -> meterBuilder.setResource(equivalentResource))),
+        Arguments.argumentSet(
+            "logger setResource(equivalent)",
+            (Consumer<AutoConfiguredOpenTelemetrySdkBuilder>)
+                b ->
+                    b.addLoggerProviderCustomizer(
+                        (loggerBuilder, config) -> loggerBuilder.setResource(equivalentResource))));
+  }
+
+  @ParameterizedTest
+  @MethodSource("divergentResourceCustomizerArgs")
+  void sdkResourceProvider_divergentSignalCustomizerOptsSignalOut(
+      Consumer<AutoConfiguredOpenTelemetrySdkBuilder> customizerSetup,
+      String modifiedSignal,
+      Resource expectedModifiedResource) {
+    Map<String, String> props = new HashMap<>();
+    props.put("otel.metrics.exporter", "none");
+    props.put("otel.traces.exporter", "none");
+    props.put("otel.logs.exporter", "none");
+    props.put(
+        "otel.java.disabled.resource.providers", ServiceInstanceIdResourceProvider.class.getName());
+    props.put("otel.resource.attributes", "k=v");
+
+    AutoConfiguredOpenTelemetrySdkBuilder sdkBuilder =
+        AutoConfiguredOpenTelemetrySdk.builder().addPropertiesSupplier(() -> props);
+    customizerSetup.accept(sdkBuilder);
+
+    AutoConfiguredOpenTelemetrySdk autoConfigured = sdkBuilder.build();
+    OpenTelemetrySdk sdk = autoConfigured.getOpenTelemetrySdk();
+    SdkResourceProvider tracerRp =
+        SdkTracerProviderUtil.getSdkResourceProvider(sdk.getSdkTracerProvider());
+    SdkResourceProvider meterRp =
+        SdkMeterProviderUtil.getSdkResourceProvider(sdk.getSdkMeterProvider());
+    SdkResourceProvider loggerRp =
+        SdkLoggerProviderUtil.getSdkResourceProvider(sdk.getSdkLoggerProvider());
+
+    if ("tracer".equals(modifiedSignal)) {
+      assertThat(tracerRp.getResource()).isEqualTo(expectedModifiedResource);
+      assertThat(meterRp).isSameAs(loggerRp);
+      assertThat(tracerRp).isNotSameAs(meterRp);
+      assertThat(meterRp.getResource()).isEqualTo(autoConfigured.getResource());
+    } else if ("meter".equals(modifiedSignal)) {
+      assertThat(meterRp.getResource()).isEqualTo(expectedModifiedResource);
+      assertThat(tracerRp).isSameAs(loggerRp);
+      assertThat(meterRp).isNotSameAs(tracerRp);
+      assertThat(tracerRp.getResource()).isEqualTo(autoConfigured.getResource());
+    } else {
+      assertThat(loggerRp.getResource()).isEqualTo(expectedModifiedResource);
+      assertThat(tracerRp).isSameAs(meterRp);
+      assertThat(loggerRp).isNotSameAs(tracerRp);
+      assertThat(tracerRp.getResource()).isEqualTo(autoConfigured.getResource());
+    }
+
+    sdk.shutdown().join(10, TimeUnit.SECONDS);
+  }
+
+  private static Stream<Arguments> divergentResourceCustomizerArgs() {
+    Resource baseResource = Resource.getDefault().toBuilder().put("k", "v").build();
+    Resource customResource = Resource.builder().put("custom", "val").build();
+    Resource mergedResource = baseResource.merge(customResource);
+    return Stream.of(
+        Arguments.argumentSet(
+            "meter setResource(custom)",
+            (Consumer<AutoConfiguredOpenTelemetrySdkBuilder>)
+                b ->
+                    b.addMeterProviderCustomizer(
+                        (meterBuilder, config) -> meterBuilder.setResource(customResource)),
+            "meter",
+            customResource),
+        Arguments.argumentSet(
+            "logger setResource(custom)",
+            (Consumer<AutoConfiguredOpenTelemetrySdkBuilder>)
+                b ->
+                    b.addLoggerProviderCustomizer(
+                        (loggerBuilder, config) -> loggerBuilder.setResource(customResource)),
+            "logger",
+            customResource),
+        Arguments.argumentSet(
+            "tracer addResource(extra)",
+            (Consumer<AutoConfiguredOpenTelemetrySdkBuilder>)
+                b ->
+                    b.addTracerProviderCustomizer(
+                        (tracerBuilder, config) -> tracerBuilder.addResource(customResource)),
+            "tracer",
+            mergedResource),
+        Arguments.argumentSet(
+            "meter addResource(extra)",
+            (Consumer<AutoConfiguredOpenTelemetrySdkBuilder>)
+                b ->
+                    b.addMeterProviderCustomizer(
+                        (meterBuilder, config) -> meterBuilder.addResource(customResource)),
+            "meter",
+            mergedResource),
+        Arguments.argumentSet(
+            "logger addResource(extra)",
+            (Consumer<AutoConfiguredOpenTelemetrySdkBuilder>)
+                b ->
+                    b.addLoggerProviderCustomizer(
+                        (loggerBuilder, config) -> loggerBuilder.addResource(customResource)),
+            "logger",
+            mergedResource));
+  }
+
+  @Test
+  void sdkResourceProvider_customizerReturnsNewBuilderWithExplicitProvider() {
+    SdkResourceProvider explicitProvider =
+        SdkResourceProvider.create(Resource.builder().put("explicit", "val").build());
+
+    AutoConfiguredOpenTelemetrySdk autoConfigured =
+        AutoConfiguredOpenTelemetrySdk.builder()
+            .addPropertiesSupplier(() -> singletonMap("otel.metrics.exporter", "none"))
+            .addPropertiesSupplier(() -> singletonMap("otel.traces.exporter", "none"))
+            .addPropertiesSupplier(() -> singletonMap("otel.logs.exporter", "none"))
+            .addPropertiesSupplier(() -> singletonMap("otel.resource.attributes", "k=v"))
+            .addTracerProviderCustomizer((tracerBuilder, config) -> {
+              SdkTracerProviderBuilder newBuilder = SdkTracerProvider.builder();
+              SdkTracerProviderUtil.setSdkResourceProvider(newBuilder, explicitProvider);
+              return newBuilder;
+            })
+            .build();
+
+    OpenTelemetrySdk sdk = autoConfigured.getOpenTelemetrySdk();
+    SdkResourceProvider tracerRp =
+        SdkTracerProviderUtil.getSdkResourceProvider(sdk.getSdkTracerProvider());
+    SdkResourceProvider meterRp =
+        SdkMeterProviderUtil.getSdkResourceProvider(sdk.getSdkMeterProvider());
+    SdkResourceProvider loggerRp =
+        SdkLoggerProviderUtil.getSdkResourceProvider(sdk.getSdkLoggerProvider());
+
+    assertThat(tracerRp).isSameAs(explicitProvider);
+    assertThat(meterRp).isSameAs(loggerRp);
+    assertThat(meterRp.getResource()).isEqualTo(autoConfigured.getResource());
+
+    sdk.shutdown().join(10, TimeUnit.SECONDS);
+  }
+
+  @Test
+  void sdkResourceProvider_customizerReturnsFreshBuilder() {
+    AutoConfiguredOpenTelemetrySdk autoConfigured =
+        AutoConfiguredOpenTelemetrySdk.builder()
+            .addPropertiesSupplier(() -> singletonMap("otel.metrics.exporter", "none"))
+            .addPropertiesSupplier(() -> singletonMap("otel.traces.exporter", "none"))
+            .addPropertiesSupplier(() -> singletonMap("otel.logs.exporter", "none"))
+            .addPropertiesSupplier(() -> singletonMap("otel.resource.attributes", "k=v"))
+            .addTracerProviderCustomizer((tracerBuilder, config) -> SdkTracerProvider.builder())
+            .build();
+
+    OpenTelemetrySdk sdk = autoConfigured.getOpenTelemetrySdk();
+    SdkResourceProvider tracerRp =
+        SdkTracerProviderUtil.getSdkResourceProvider(sdk.getSdkTracerProvider());
+    SdkResourceProvider meterRp =
+        SdkMeterProviderUtil.getSdkResourceProvider(sdk.getSdkMeterProvider());
+    SdkResourceProvider loggerRp =
+        SdkLoggerProviderUtil.getSdkResourceProvider(sdk.getSdkLoggerProvider());
+
+    assertThat(tracerRp.getResource()).isEqualTo(Resource.getDefault());
+    assertThat(meterRp).isSameAs(loggerRp);
+    assertThat(tracerRp).isNotSameAs(meterRp);
+    assertThat(meterRp.getResource()).isEqualTo(autoConfigured.getResource());
+
+    sdk.shutdown().join(10, TimeUnit.SECONDS);
+  }
+
+  @Test
+  @SuppressLogger(AutoConfiguredOpenTelemetrySdkBuilder.class)
+  void sdkResourceProvider_reflectionFailureIsNonFatal() {
+    Resource resource = Resource.getDefault();
+    SdkResourceProvider provider = SdkResourceProvider.create(resource);
+
+    assertThatCode(() ->
+            AutoConfiguredOpenTelemetrySdkBuilder.maybeAttachSdkResourceProvider(
+                Object.class, new Object(), provider, resource))
+        .doesNotThrowAnyException();
+
+    logs.assertContains("Failed to attach SdkResourceProvider on java.lang.Object");
   }
 
   @Test

@@ -244,6 +244,7 @@ public final class HttpExporterBuilder {
         };
 
     boolean isPlainHttp = endpoint.getScheme().equals("http");
+    TlsConfigHelper.ResolvedTls resolvedTls = isPlainHttp ? null : tlsConfigHelper.resolve();
     HttpSenderProvider httpSenderProvider = SenderUtil.resolveHttpSenderProvider(componentLoader);
     HttpSender httpSender =
         httpSenderProvider.createSender(
@@ -256,8 +257,8 @@ public final class HttpExporterBuilder {
                 headerSupplier,
                 proxyOptions,
                 retryPolicy,
-                isPlainHttp ? null : tlsConfigHelper.getSslContext(),
-                isPlainHttp ? null : tlsConfigHelper.getTrustManager(),
+                resolvedTls == null ? null : resolvedTls.getSslContext(),
+                resolvedTls == null ? null : resolvedTls.getTrustManager(),
                 executorService,
                 // 4mb to align with spec guidance - even though we don't do anything with the
                 // response today, we will so better to have future-looking memory profile
