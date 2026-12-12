@@ -211,8 +211,11 @@ public final class OkHttpHttpSender implements HttpSender {
       long readUpTo =
           maxResponseBodySize == Long.MAX_VALUE ? Long.MAX_VALUE : maxResponseBodySize + 1;
       Buffer buffer = new Buffer();
+      // body.source() is owned by `body` (already in the outer try-with-resources), so only
+      // close it when we created the wrapper.
+      Source source = null;
       try {
-        Source source = decompress ? new GzipSource(body.source()) : body.source();
+        source = decompress ? new GzipSource(body.source()) : body.source();
         while (buffer.size() <= maxResponseBodySize) {
           long n = source.read(buffer, readUpTo - buffer.size());
           if (n == -1L) {
@@ -226,6 +229,14 @@ public final class OkHttpHttpSender implements HttpSender {
                 + OkHttpHttpSender.class.getName()
                 + " for details.");
         logger.log(Level.FINE, "Failed to read response body", e);
+      } finally {
+        if (decompress && source != null) {
+          try {
+            source.close();
+          } catch (IOException e) {
+            logger.log(Level.WARNING, "Failed to close gzip response source", e);
+          }
+        }
       }
 
       if (buffer.size() > maxResponseBodySize) {
@@ -306,10 +317,10 @@ public final class OkHttpHttpSender implements HttpSender {
     @Override
     public void writeTo(BufferedSink bufferedSink) throws IOException {
       if (compressor != null) {
-        BufferedSink compressedSink =
-            Okio.buffer(Okio.sink(compressor.compress(bufferedSink.outputStream())));
-        requestBodyWriter.writeMessage(compressedSink.outputStream());
-        compressedSink.close();
+        try (BufferedSink compressedSink =
+            Okio.buffer(Okio.sink(compressor.compress(bufferedSink.outputStream())))) {
+          requestBodyWriter.writeMessage(compressedSink.outputStream());
+        }
       } else {
         requestBodyWriter.writeMessage(bufferedSink.outputStream());
       }

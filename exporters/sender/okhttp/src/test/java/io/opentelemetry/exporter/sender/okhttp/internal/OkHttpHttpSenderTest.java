@@ -15,15 +15,22 @@ import io.opentelemetry.exporter.internal.TlsUtil;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.export.HttpResponse;
 import io.opentelemetry.sdk.common.export.MessageWriter;
+import io.opentelemetry.sdk.common.export.Compressor;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.reflect.Constructor;
 import java.net.ServerSocket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import okhttp3.MediaType;
+import okhttp3.RequestBody;
+import okio.Buffer;
 import java.security.cert.Certificate;
 import java.time.Duration;
 import java.util.Collections;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -363,5 +370,65 @@ class OkHttpHttpSenderTest {
                 Collections.emptySet()))
         .isInstanceOf(NullPointerException.class)
         .hasMessage("trustManager must be non-null when sslContext is non-null");
+  }
+
+  @Test
+  void requestBody_compressedWriterThrows_closesCompressedSink() throws Exception {
+    AtomicInteger streamCloseCount = new AtomicInteger();
+    Compressor trackingCompressor =
+        new Compressor() {
+          @Override
+          public String getEncoding() {
+            return "fake";
+          }
+
+          @Override
+          public OutputStream compress(OutputStream outputStream) {
+            return new OutputStream() {
+              @Override
+              public void write(int b) throws IOException {
+                outputStream.write(b);
+              }
+
+              @Override
+              public void close() throws IOException {
+                streamCloseCount.incrementAndGet();
+                outputStream.close();
+              }
+            };
+          }
+        };
+
+    MessageWriter throwingWriter =
+        new MessageWriter() {
+          @Override
+          public void writeMessage(OutputStream output) throws IOException {
+            throw new IOException("boom");
+          }
+
+          @Override
+          public int getContentLength() {
+            return 0;
+          }
+        };
+
+    Class<?> cls =
+        Class.forName(
+            "io.opentelemetry.exporter.sender.okhttp.internal.OkHttpHttpSender$RequestBodyImpl");
+    Constructor<?> ctor =
+        cls.getDeclaredConstructor(MessageWriter.class, Compressor.class, MediaType.class);
+    ctor.setAccessible(true);
+    RequestBody body =
+        (RequestBody)
+            ctor.newInstance(throwingWriter, trackingCompressor, MediaType.parse("text/plain"));
+
+    Buffer buffer = new Buffer();
+    assertThatThrownBy(() -> body.writeTo(buffer))
+        .isInstanceOf(IOException.class)
+        .hasMessage("boom");
+    assertThat(streamCloseCount.get())
+        .withFailMessage(
+            "compressed sink was not closed after writeMessage threw; native Deflater leaked")
+        .isEqualTo(1);
   }
 }
