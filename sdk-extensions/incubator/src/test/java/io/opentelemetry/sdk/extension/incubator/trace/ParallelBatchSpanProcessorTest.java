@@ -9,13 +9,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.trace.ReadableSpan;
 import io.opentelemetry.sdk.trace.data.SpanData;
 import io.opentelemetry.sdk.trace.export.SpanExporter;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.List;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -80,7 +88,7 @@ class ParallelBatchSpanProcessorTest {
   @Test
   void startEndRequirements() {
     ParallelBatchSpanProcessor processor =
-        ParallelBatchSpanProcessor.builder(new NoopSpanExporter()).build();
+        ParallelBatchSpanProcessor.builder(SpanExporter.noop()).build();
     assertThat(processor.isStartRequired()).isFalse();
     assertThat(processor.isEndRequired()).isTrue();
     processor.shutdown().join(10, TimeUnit.SECONDS);
@@ -102,48 +110,149 @@ class ParallelBatchSpanProcessorTest {
     }
   }
 
+  private static ReadableSpan span(boolean sampled) {
+    SpanContext context = mock(SpanContext.class);
+    when(context.isSampled()).thenReturn(sampled);
+    ReadableSpan span = mock(ReadableSpan.class);
+    when(span.getSpanContext()).thenReturn(context);
+    SpanData data = mock(SpanData.class);
+    when(span.toSpanData()).thenReturn(data);
+    return span;
+  }
+
   @Test
   void exportUnsampledSpans() {
-    AtomicInteger exportedCount = new AtomicInteger(0);
+    RecordingExporter exporter = new RecordingExporter();
+    ParallelBatchSpanProcessor processor =
+        ParallelBatchSpanProcessor.builder(exporter).setExportUnsampledSpans(true).build();
+    ReadableSpan first = span(false);
+    ReadableSpan second = span(false);
+    try {
+      processor.onEnd(first);
+      processor.onEnd(second);
+      assertThat(processor.forceFlush().join(10, TimeUnit.SECONDS).isSuccess()).isTrue();
+      assertThat(exporter.exported)
+          .containsExactlyInAnyOrder(first.toSpanData(), second.toSpanData());
+    } finally {
+      processor.shutdown().join(10, TimeUnit.SECONDS);
+    }
+  }
+
+  @Test
+  void distributesSampledSpansAcrossWorkersInFullBatches() throws InterruptedException {
+    CountDownLatch batches = new CountDownLatch(2);
+    Queue<List<SpanData>> exported = new ConcurrentLinkedQueue<>();
     SpanExporter exporter =
-        new SpanExporter() {
+        new RecordingExporter() {
           @Override
           public CompletableResultCode export(Collection<SpanData> spans) {
-            exportedCount.addAndGet(spans.size());
-            return CompletableResultCode.ofSuccess();
-          }
-
-          @Override
-          public CompletableResultCode flush() {
-            return CompletableResultCode.ofSuccess();
-          }
-
-          @Override
-          public CompletableResultCode shutdown() {
+            exported.add(new ArrayList<>(spans));
+            batches.countDown();
             return CompletableResultCode.ofSuccess();
           }
         };
-
+    ReadableSpan first = span(true);
+    ReadableSpan second = span(true);
     ParallelBatchSpanProcessor processor =
         ParallelBatchSpanProcessor.builder(exporter)
-            .setExportUnsampledSpans(true)
-            .setScheduleDelay(Duration.ofMillis(100))
+            .setNumWorkers(2)
+            .setMaxExportBatchSize(2)
+            .setScheduleDelay(Duration.ofMinutes(1))
             .build();
-
-    // Process spans - the actual export happens asynchronously
-    processor.onEnd(mock(ReadableSpan.class));
-    processor.onEnd(mock(ReadableSpan.class));
-
-    // Give time for export
     try {
-      Thread.sleep(200);
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
+      processor.onEnd(span(false));
+      processor.onEnd(first);
+      processor.onEnd(second);
+      processor.onEnd(first);
+      processor.onEnd(second);
+      assertThat(batches.await(10, TimeUnit.SECONDS)).isTrue();
+    } finally {
+      processor.shutdown().join(10, TimeUnit.SECONDS);
     }
+    assertThat(exported)
+        .containsExactlyInAnyOrder(
+            Arrays.asList(first.toSpanData(), first.toSpanData()),
+            Arrays.asList(second.toSpanData(), second.toSpanData()));
+  }
 
-    processor.forceFlush().join(10, TimeUnit.SECONDS);
-    // At least some spans should have been exported
-    assertThat(exportedCount.get()).isGreaterThanOrEqualTo(0);
+  @Test
+  void dropsOverflowWhileExportIsPending() throws InterruptedException {
+    CountDownLatch started = new CountDownLatch(1);
+    CompletableResultCode pending = new CompletableResultCode();
+    RecordingExporter exporter =
+        new RecordingExporter() {
+          @Override
+          public CompletableResultCode export(Collection<SpanData> spans) {
+            super.export(spans);
+            started.countDown();
+            return pending;
+          }
+        };
+    ReadableSpan first = span(true);
+    ReadableSpan queued = span(true);
+    ReadableSpan dropped = span(true);
+    ParallelBatchSpanProcessor processor =
+        ParallelBatchSpanProcessor.builder(exporter)
+            .setNumWorkers(1)
+            .setMaxQueueSize(1)
+            .setMaxExportBatchSize(1)
+            .setExporterTimeout(Duration.ZERO)
+            .build();
+    try {
+      processor.onEnd(first);
+      assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
+      processor.onEnd(queued);
+      processor.onEnd(dropped);
+    } finally {
+      pending.succeed();
+      assertThat(processor.shutdown().join(10, TimeUnit.SECONDS).isSuccess()).isTrue();
+    }
+    assertThat(exporter.exported).containsExactly(first.toSpanData(), queued.toSpanData());
+    assertThat(processor.shutdown().join(10, TimeUnit.SECONDS).isSuccess()).isTrue();
+  }
+
+  @Test
+  void continuesAfterFailureExceptionAndTimeout() {
+    AtomicInteger attempts = new AtomicInteger();
+    RecordingExporter exporter =
+        new RecordingExporter() {
+          @Override
+          public CompletableResultCode export(Collection<SpanData> spans) {
+            switch (attempts.incrementAndGet()) {
+              case 1:
+                return CompletableResultCode.ofFailure();
+              case 2:
+                throw new IllegalStateException("export failed");
+              case 3:
+                return new CompletableResultCode();
+              default:
+                return super.export(spans);
+            }
+          }
+        };
+    ParallelBatchSpanProcessor processor =
+        ParallelBatchSpanProcessor.builder(exporter)
+            .setNumWorkers(1)
+            .setMaxExportBatchSize(1)
+            .setExporterTimeout(Duration.ofMillis(10))
+            .build();
+    ReadableSpan last = span(true);
+    processor.onEnd(span(true));
+    processor.onEnd(span(true));
+    processor.onEnd(span(true));
+    processor.onEnd(last);
+    assertThat(processor.shutdown().join(10, TimeUnit.SECONDS).isSuccess()).isTrue();
+    assertThat(attempts.get()).isEqualTo(4);
+    assertThat(exporter.exported).containsExactly(last.toSpanData());
+  }
+
+  @Test
+  void shutdownPropagatesExporterFailure() {
+    SpanExporter exporter = mock(SpanExporter.class);
+    when(exporter.shutdown()).thenReturn(CompletableResultCode.ofFailure());
+    CompletableResultCode result = ParallelBatchSpanProcessor.create(exporter).shutdown();
+    assertThat(result.join(10, TimeUnit.SECONDS).isDone()).isTrue();
+    assertThat(result.isSuccess()).isFalse();
   }
 
   @Test
@@ -159,14 +268,19 @@ class ParallelBatchSpanProcessorTest {
   void forceFlushPropagatesSuccess() {
     ParallelBatchSpanProcessor processor =
         ParallelBatchSpanProcessor.builder(SpanExporter.noop()).build();
-    CompletableResultCode result = processor.forceFlush();
-    result.join(1, TimeUnit.SECONDS);
-    assertThat(result.isSuccess()).isTrue();
+    try {
+      assertThat(processor.forceFlush().join(10, TimeUnit.SECONDS).isSuccess()).isTrue();
+    } finally {
+      processor.shutdown().join(10, TimeUnit.SECONDS);
+    }
   }
 
-  private static class NoopSpanExporter implements SpanExporter {
+  private static class RecordingExporter implements SpanExporter {
+    private final Queue<SpanData> exported = new ConcurrentLinkedQueue<>();
+
     @Override
     public CompletableResultCode export(Collection<SpanData> spans) {
+      exported.addAll(spans);
       return CompletableResultCode.ofSuccess();
     }
 
