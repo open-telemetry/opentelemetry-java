@@ -91,6 +91,22 @@ class HttpExporterBuilderTest {
   }
 
   @Test
+  void encodingJson() {
+    builder.setEncoding("json");
+
+    assertThat(builder).extracting("exportAsJson").isEqualTo(true);
+    assertThat(builder.toString()).contains("exporterType=OTLP_HTTP_JSON_SPAN_EXPORTER");
+  }
+
+  @Test
+  void encodingJsonAndProtobuf() {
+    builder.setEncoding("json").setEncoding("protobuf");
+
+    assertThat(builder).extracting("exportAsJson").isEqualTo(false);
+    assertThat(builder.toString()).contains("exporterType=OTLP_HTTP_SPAN_EXPORTER");
+  }
+
+  @Test
   void maxRequestBodySize() {
     builder.setMaxRequestBodySize(1234);
 

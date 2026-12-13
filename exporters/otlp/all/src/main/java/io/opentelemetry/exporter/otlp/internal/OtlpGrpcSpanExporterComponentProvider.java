@@ -6,6 +6,7 @@
 package io.opentelemetry.exporter.otlp.internal;
 
 import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.DATA_TYPE_TRACES;
+import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.PROTOCOL_GRPC;
 
 import io.opentelemetry.api.config.DeclarativeConfigProperties;
 import io.opentelemetry.api.metrics.MeterProvider;
@@ -49,7 +50,7 @@ public class OtlpGrpcSpanExporterComponentProvider implements ComponentProvider 
         builder::setRetryPolicy,
         builder::setMemoryMode,
         builder::setMaxRequestMessageSize,
-        /* isHttpProtobuf= */ false,
+        PROTOCOL_GRPC,
         builder::setInternalTelemetryVersion,
         () -> builder.setMeterProvider(MeterProvider::noop));
 

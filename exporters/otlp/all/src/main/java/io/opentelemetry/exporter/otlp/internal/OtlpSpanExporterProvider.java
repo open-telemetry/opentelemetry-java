@@ -7,7 +7,6 @@ package io.opentelemetry.exporter.otlp.internal;
 
 import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.DATA_TYPE_TRACES;
 import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.PROTOCOL_GRPC;
-import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.PROTOCOL_HTTP_PROTOBUF;
 
 import io.opentelemetry.api.metrics.MeterProvider;
 import io.opentelemetry.exporter.otlp.http.trace.OtlpHttpSpanExporter;
@@ -38,7 +37,7 @@ public class OtlpSpanExporterProvider
   @Override
   public SpanExporter createExporter(ConfigProperties config) {
     String protocol = OtlpConfigUtil.getOtlpProtocol(DATA_TYPE_TRACES, config);
-    if (protocol.equals(PROTOCOL_HTTP_PROTOBUF)) {
+    if (OtlpConfigUtil.isHttpProtocol(protocol)) {
       OtlpHttpSpanExporterBuilder builder = httpBuilder();
 
       OtlpConfigUtil.configureOtlpExporterBuilder(
@@ -54,6 +53,7 @@ public class OtlpSpanExporterProvider
           builder::setRetryPolicy,
           builder::setMemoryMode,
           builder::setInternalTelemetryVersion);
+      OtlpConfigUtil.configureOtlpHttpEncoding(protocol, builder::setEncoding);
       builder.setMeterProvider(meterProviderRef::get);
 
       return builder.build();

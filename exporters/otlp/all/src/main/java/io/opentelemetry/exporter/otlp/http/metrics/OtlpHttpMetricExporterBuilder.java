@@ -153,6 +153,16 @@ public final class OtlpHttpMetricExporterBuilder {
   }
 
   /**
+   * Sets the encoding of exported payloads. Supported values are "protobuf" for the binary protobuf
+   * encoding and "json" for the JSON protobuf encoding. If unset, defaults to "protobuf".
+   */
+  public OtlpHttpMetricExporterBuilder setEncoding(String encoding) {
+    requireNonNull(encoding, "encoding");
+    delegate.setEncoding(encoding);
+    return this;
+  }
+
+  /**
    * Add a constant header to requests. If the {@code key} collides with another constant header
    * name or a one from {@link #setHeaders(Supplier)}, the values from both are included.
    */
@@ -362,11 +372,6 @@ public final class OtlpHttpMetricExporterBuilder {
     requireNonNull(enabledProtocols, "enabledProtocols");
     checkArgument(!enabledProtocols.isEmpty(), "enabledProtocols must not be empty");
     delegate.setEnabledProtocols(enabledProtocols);
-    return this;
-  }
-
-  OtlpHttpMetricExporterBuilder exportAsJson() {
-    delegate.exportAsJson();
     return this;
   }
 

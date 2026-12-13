@@ -5,6 +5,7 @@
 
 package io.opentelemetry.exporter.otlp.internal;
 
+import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.PROTOCOL_HTTP_JSON;
 import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.PROTOCOL_HTTP_PROTOBUF;
 import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.configureOtlpHeaders;
 import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.readFileBytes;
@@ -57,6 +58,13 @@ public final class OtlpDeclarativeConfigUtil {
     return config.getString("protocol", PROTOCOL_HTTP_PROTOBUF);
   }
 
+  /** Determine the OTLP protocol from the configured OTLP/HTTP encoding. */
+  public static String getOtlpHttpProtocol(DeclarativeConfigProperties config) {
+    return "json".equals(config.getString("encoding"))
+        ? PROTOCOL_HTTP_JSON
+        : PROTOCOL_HTTP_PROTOBUF;
+  }
+
   /** Invoke the setters with the OTLP configuration for the {@code dataType}. */
   @SuppressWarnings("TooManyParameters")
   public static void configureOtlpExporterBuilder(
@@ -72,7 +80,7 @@ public final class OtlpDeclarativeConfigUtil {
       Consumer<RetryPolicy> setRetryPolicy,
       Consumer<MemoryMode> setMemoryMode,
       Consumer<Long> setMaxRequestSize,
-      boolean isHttpProtobuf,
+      String protocol,
       Consumer<InternalTelemetryVersion> internalTelemetryVersionConsumer,
       Runnable setNoopMeterProvider) {
     // Evaluate before mutating builder so argument validation fails fast when incubator is present.
@@ -83,7 +91,7 @@ public final class OtlpDeclarativeConfigUtil {
 
     setComponentLoader.accept(config.getComponentLoader());
 
-    URL endpoint = validateEndpoint(config.getString("endpoint"), isHttpProtobuf);
+    URL endpoint = validateEndpoint(config.getString("endpoint"), protocol);
     if (endpoint != null) {
       setEndpoint.accept(endpoint.toString());
     }

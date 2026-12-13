@@ -73,6 +73,12 @@ public class HttpMetricExporterBuilderWrapper implements TelemetryExporterBuilde
   }
 
   @Override
+  public TelemetryExporterBuilder<MetricData> setEncoding(String encoding) {
+    builder.setEncoding(encoding);
+    return this;
+  }
+
+  @Override
   public TelemetryExporterBuilder<MetricData> addHeader(String key, String value) {
     builder.addHeader(key, value);
     return this;

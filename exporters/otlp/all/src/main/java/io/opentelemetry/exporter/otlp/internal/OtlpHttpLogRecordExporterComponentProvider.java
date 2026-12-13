@@ -35,6 +35,7 @@ public class OtlpHttpLogRecordExporterComponentProvider implements ComponentProv
   @Override
   public LogRecordExporter create(DeclarativeConfigProperties config) {
     OtlpHttpLogRecordExporterBuilder builder = httpBuilder();
+    String protocol = OtlpDeclarativeConfigUtil.getOtlpHttpProtocol(config);
 
     OtlpDeclarativeConfigUtil.configureOtlpExporterBuilder(
         DATA_TYPE_LOGS,
@@ -49,9 +50,10 @@ public class OtlpHttpLogRecordExporterComponentProvider implements ComponentProv
         builder::setRetryPolicy,
         builder::setMemoryMode,
         builder::setMaxRequestBodySize,
-        /* isHttpProtobuf= */ true,
+        protocol,
         builder::setInternalTelemetryVersion,
         () -> builder.setMeterProvider(MeterProvider::noop));
+    OtlpConfigUtil.configureOtlpHttpEncoding(protocol, builder::setEncoding);
 
     return builder.build();
   }

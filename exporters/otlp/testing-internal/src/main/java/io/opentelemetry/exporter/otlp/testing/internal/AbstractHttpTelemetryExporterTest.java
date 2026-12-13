@@ -16,6 +16,7 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 import com.google.protobuf.AbstractMessageLite;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.google.protobuf.Message;
+import com.google.protobuf.util.JsonFormat;
 import com.linecorp.armeria.common.HttpData;
 import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.HttpResponse;
@@ -71,6 +72,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.zip.GZIPOutputStream;
@@ -140,16 +142,19 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
               "/v1/traces",
               new CollectorService<>(
                   ExportTraceServiceRequest::parseFrom,
+                  ExportTraceServiceRequest::newBuilder,
                   ExportTraceServiceRequest::getResourceSpansList));
           sb.service(
               "/v1/metrics",
               new CollectorService<>(
                   ExportMetricsServiceRequest::parseFrom,
+                  ExportMetricsServiceRequest::newBuilder,
                   ExportMetricsServiceRequest::getResourceMetricsList));
           sb.service(
               "/v1/logs",
               new CollectorService<>(
                   ExportLogsServiceRequest::parseFrom,
+                  ExportLogsServiceRequest::newBuilder,
                   ExportLogsServiceRequest::getResourceLogsList));
 
           sb.http(0);
@@ -163,12 +168,15 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
 
   private static class CollectorService<T> implements HttpService {
     private final ThrowingExtractor<byte[], T, InvalidProtocolBufferException> parse;
+    private final Supplier<Message.Builder> jsonBuilder;
     private final Function<T, List<? extends Object>> getResourceTelemetry;
 
     private CollectorService(
         ThrowingExtractor<byte[], T, InvalidProtocolBufferException> parse,
+        Supplier<Message.Builder> jsonBuilder,
         Function<T, List<? extends Object>> getResourceTelemetry) {
       this.parse = parse;
+      this.jsonBuilder = jsonBuilder;
       this.getResourceTelemetry = getResourceTelemetry;
     }
 
@@ -182,7 +190,10 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
                 T request;
                 try {
                   byte[] requestBody = maybeInflate(aggReq.headers(), aggReq.content().array());
-                  request = parse.extractThrows(requestBody);
+                  request =
+                      aggReq.headers().contains("content-type", "application/json")
+                          ? parseJson(requestBody)
+                          : parse.extractThrows(requestBody);
                 } catch (IOException e) {
                   throw new UncheckedIOException(e);
                 }
@@ -196,6 +207,13 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
                         successResponseBytes);
               });
       return HttpResponse.of(responseFuture);
+    }
+
+    @SuppressWarnings("unchecked")
+    private T parseJson(byte[] requestBody) throws InvalidProtocolBufferException {
+      Message.Builder builder = jsonBuilder.get();
+      JsonFormat.parser().merge(new String(requestBody, StandardCharsets.UTF_8), builder);
+      return (T) builder.build();
     }
 
     private static byte[] maybeInflate(RequestHeaders requestHeaders, byte[] content)
@@ -283,7 +301,7 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
   void export() {
     List<T> telemetry = Collections.singletonList(generateFakeTelemetry());
     assertThat(exporter.export(telemetry).join(10, TimeUnit.SECONDS).isSuccess()).isTrue();
-    List<U> expectedResourceTelemetry = toProto(telemetry);
+    List<U> expectedResourceTelemetry = toProto(telemetry, "protobuf");
     assertThat(exportedResourceTelemetry).containsExactlyElementsOf(expectedResourceTelemetry);
 
     // Assert request contains OTLP spec compliant User-Agent header
@@ -300,7 +318,7 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
       telemetry.add(generateFakeTelemetry());
     }
     assertThat(exporter.export(telemetry).join(10, TimeUnit.SECONDS).isSuccess()).isTrue();
-    List<U> expectedResourceTelemetry = toProto(telemetry);
+    List<U> expectedResourceTelemetry = toProto(telemetry, "protobuf");
     assertThat(exportedResourceTelemetry).containsExactlyElementsOf(expectedResourceTelemetry);
   }
 
@@ -343,6 +361,20 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
       assertThat(httpRequests)
           .singleElement()
           .satisfies(req -> assertThat(req.headers().get("content-encoding")).isEqualTo("base64"));
+    }
+  }
+
+  @Test
+  void encodingWithJson() {
+    try (TelemetryExporter<T> exporter =
+        exporterBuilder().setEndpoint(server.httpUri() + path).setEncoding("json").build()) {
+      List<T> telemetry = Collections.singletonList(generateFakeTelemetry());
+      assertThat(exporter.export(telemetry).join(10, TimeUnit.SECONDS).isSuccess()).isTrue();
+      assertThat(exportedResourceTelemetry).containsExactlyElementsOf(toProto(telemetry, "json"));
+      assertThat(httpRequests)
+          .singleElement()
+          .satisfies(
+              req -> assertThat(req.headers().get("content-type")).isEqualTo("application/json"));
     }
   }
 
@@ -806,7 +838,7 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
       assertThat(clientAndServer.retrieveRecordedRequests(new org.mockserver.model.HttpRequest()))
           .hasSize(1);
       // assert that server received telemetry from proxy, and is as expected
-      List<U> expectedResourceTelemetry = toProto(telemetry);
+      List<U> expectedResourceTelemetry = toProto(telemetry, "protobuf");
       assertThat(exportedResourceTelemetry).containsExactlyElementsOf(expectedResourceTelemetry);
     }
   }
@@ -887,6 +919,9 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
     assertThatCode(() -> exporterBuilder().setCompression("base64")).doesNotThrowAnyException();
     assertThatCode(() -> exporterBuilder().setCompression("none")).doesNotThrowAnyException();
 
+    assertThatCode(() -> exporterBuilder().setEncoding("protobuf")).doesNotThrowAnyException();
+    assertThatCode(() -> exporterBuilder().setEncoding("json")).doesNotThrowAnyException();
+
     assertThatCode(() -> exporterBuilder().addHeader("foo", "bar").addHeader("baz", "qux"))
         .doesNotThrowAnyException();
 
@@ -953,6 +988,12 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
             "Unsupported compressionMethod. Compression method must be \"none\" or one of: [base64,gzip]");
+    assertThatThrownBy(() -> exporterBuilder().setEncoding(null))
+        .isInstanceOf(NullPointerException.class)
+        .hasMessage("encoding");
+    assertThatThrownBy(() -> exporterBuilder().setEncoding("foo"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Unsupported encoding. Encoding must be \"protobuf\" or \"json\"");
     assertThatThrownBy(() -> exporterBuilder().setMaxRequestSize(-1))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("maxRequestBodySizeBytes must be non-negative");
@@ -1003,6 +1044,7 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
             .setConnectTimeout(Duration.ofSeconds(4))
             .setEndpoint("http://localhost:4318")
             .setCompression("gzip")
+            .setEncoding("json")
             .addHeader("foo", "bar")
             .setTrustedCertificates(certificate.certificate().getEncoded())
             .setClientTls(
@@ -1110,6 +1152,7 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
             .setConnectTimeout(Duration.ofSeconds(4))
             .setEndpoint("http://example:4318/v1/logs")
             .setCompression("gzip")
+            .setEncoding("json")
             .addHeader("foo", "bar")
             .setTrustedCertificates(certificate.certificate().getEncoded())
             .setClientTls(
@@ -1136,7 +1179,7 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
                   + "connectTimeoutNanos="
                   + TimeUnit.SECONDS.toNanos(4)
                   + ", "
-                  + "exportAsJson=false, "
+                  + "exportAsJson=true, "
                   + "headers=Headers\\{.*foo=OBFUSCATED.*\\}, "
                   + "retryPolicy=RetryPolicy\\{maxAttempts=2, initialBackoff=PT0\\.05S, "
                   + "maxBackoff=PT3S, backoffMultiplier=1\\.3, "
@@ -1245,19 +1288,24 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
 
   protected abstract Marshaler[] toMarshalers(List<T> telemetry);
 
-  private List<U> toProto(List<T> telemetry) {
+  // JsonFormat reads the hex trace and span IDs of OTLP JSON as base64, so expected JSON values go
+  // through the same conversion as the requests parsed by the server.
+  private List<U> toProto(List<T> telemetry, String encoding) {
     return Arrays.stream(toMarshalers(telemetry))
         .map(marshaler -> {
           ByteArrayOutputStream bos = new ByteArrayOutputStream();
+          Message.Builder builder = resourceTelemetryInstance.newBuilderForType();
           try {
-            marshaler.writeBinaryTo(bos);
+            if (encoding.equals("json")) {
+              marshaler.writeJsonTo(bos);
+              JsonFormat.parser()
+                  .merge(new String(bos.toByteArray(), StandardCharsets.UTF_8), builder);
+            } else {
+              marshaler.writeBinaryTo(bos);
+              builder.mergeFrom(bos.toByteArray());
+            }
             @SuppressWarnings("unchecked")
-            U result =
-                (U)
-                    resourceTelemetryInstance
-                        .newBuilderForType()
-                        .mergeFrom(bos.toByteArray())
-                        .build();
+            U result = (U) builder.build();
             return result;
           } catch (IOException e) {
             throw new UncheckedIOException(e);

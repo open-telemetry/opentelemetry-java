@@ -74,6 +74,12 @@ public class HttpLogRecordExporterBuilderWrapper
   }
 
   @Override
+  public TelemetryExporterBuilder<LogRecordData> setEncoding(String encoding) {
+    builder.setEncoding(encoding);
+    return this;
+  }
+
+  @Override
   public TelemetryExporterBuilder<LogRecordData> addHeader(String key, String value) {
     builder.addHeader(key, value);
     return this;

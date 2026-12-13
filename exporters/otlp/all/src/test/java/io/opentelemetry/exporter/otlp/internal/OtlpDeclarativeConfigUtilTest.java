@@ -5,6 +5,7 @@
 
 package io.opentelemetry.exporter.otlp.internal;
 
+import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.PROTOCOL_HTTP_PROTOBUF;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -42,7 +43,7 @@ class OtlpDeclarativeConfigUtilTest {
         retry -> {},
         memoryMode -> {},
         maxReqSize -> {},
-        true,
+        PROTOCOL_HTTP_PROTOBUF,
         version -> internalTelemetryVersionSet.set(true),
         () -> noopMeterProviderSet.set(true));
 
