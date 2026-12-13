@@ -9,6 +9,7 @@ import static java.util.Objects.requireNonNull;
 
 import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.sdk.common.Clock;
+import io.opentelemetry.sdk.common.internal.ThrowableUtil;
 import io.opentelemetry.sdk.resources.Resource;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -193,12 +194,13 @@ public final class SdkResourceProvider {
             Level.WARNING, "ResourceDetector [" + slot.detector.getName() + "] returned null.");
       }
       return result;
-    } catch (RuntimeException e) {
+    } catch (Throwable t) {
+      ThrowableUtil.propagateIfFatal(t);
       if (throttlingLogger.isLoggable(Level.WARNING)) {
         throttlingLogger.log(
             Level.WARNING,
             "ResourceDetector [" + slot.detector.getName() + "] threw an exception.",
-            e);
+            t);
       }
       return null;
     }

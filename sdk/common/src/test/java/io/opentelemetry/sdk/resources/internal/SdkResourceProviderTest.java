@@ -525,7 +525,35 @@ class SdkResourceProviderTest {
   }
 
   @Test
-  void getResource_detectorError_preservesSlotsAndRecovers() {
+  @SuppressLogger(SdkResourceProvider.class)
+  void getResource_nonFatalSlotFailure_commitsHealthySiblingSlot() {
+    TestClock clock = TestClock.create();
+    AtomicReference<String> firstVal = new AtomicReference<>("v1");
+    AtomicReference<Supplier<Resource>> secondSupplier = new AtomicReference<>(() -> RESOURCE_B);
+
+    SdkResourceProvider provider =
+        SdkResourceProvider.builder()
+            .setClock(clock)
+            .addDetector(
+                () -> Resource.create(Attributes.of(AttributeKey.stringKey("a"), firstVal.get())),
+                Duration.ofSeconds(10),
+                "first")
+            .addDetector(() -> secondSupplier.get().get(), Duration.ofSeconds(10), "second")
+            .build();
+
+    firstVal.set("v2");
+    secondSupplier.set(() -> {
+      throw new AssertionError("non-fatal");
+    });
+    clock.advance(Duration.ofSeconds(10));
+
+    Resource updated = provider.getResource();
+    assertThat(updated.getAttribute(AttributeKey.stringKey("a"))).isEqualTo("v2");
+    assertThat(updated.getAttribute(AttributeKey.stringKey("b"))).isEqualTo("2");
+  }
+
+  @Test
+  void getResource_fatalError_preservesSlotsAndRecovers() {
     TestClock clock = TestClock.create();
     AtomicReference<String> firstVal = new AtomicReference<>("v1");
     AtomicReference<Supplier<Resource>> secondSupplier = new AtomicReference<>(() -> RESOURCE_B);
@@ -545,11 +573,11 @@ class SdkResourceProviderTest {
 
     firstVal.set("v2");
     secondSupplier.set(() -> {
-      throw new AssertionError("boom");
+      throw new LinkageError("fatal");
     });
     clock.advance(Duration.ofSeconds(10));
 
-    assertThatThrownBy(provider::getResource).isInstanceOf(AssertionError.class);
+    assertThatThrownBy(provider::getResource).isInstanceOf(LinkageError.class);
 
     // Recovering on the next read must still apply firstVal="v2" cleanly instead of leaving
     // slots[0] committed ahead of snapshot.resource.
@@ -592,10 +620,16 @@ class SdkResourceProviderTest {
   private static Stream<Arguments> runtimeFailureModes() {
     return Stream.of(
         Arguments.argumentSet(
-            "throws exception",
+            "throws runtime exception",
             (Supplier<Resource>)
                 () -> {
                   throw new IllegalStateException("temporary failure");
+                }),
+        Arguments.argumentSet(
+            "throws non-fatal error",
+            (Supplier<Resource>)
+                () -> {
+                  throw new AssertionError("non-fatal error");
                 }),
         Arguments.argumentSet("returns null", (Supplier<Resource>) () -> null));
   }
