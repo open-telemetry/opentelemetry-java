@@ -25,6 +25,8 @@ import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -195,6 +197,7 @@ public final class BatchSpanProcessor implements SpanProcessor {
     private final AtomicReference<CompletableResultCode> flushRequested = new AtomicReference<>();
     private final AtomicBoolean isShutdown = new AtomicBoolean(false);
     private volatile boolean continueWork = true;
+    private final ExecutorService exportExecutor;
     private final ArrayList<SpanData> batch;
     private final long maxQueueSize;
     private final AtomicInteger droppedSpanCount = new AtomicInteger(0);
@@ -214,6 +217,8 @@ public final class BatchSpanProcessor implements SpanProcessor {
       this.exporterTimeoutNanos = exporterTimeoutNanos;
       this.queue = queue;
       this.signal = new ArrayBlockingQueue<>(1);
+      this.exportExecutor =
+          Executors.newSingleThreadExecutor(DaemonThreadFactory.create("bsp-export"));
 
       spanProcessorInstrumentation =
           SpanProcessorInstrumentation.get(
@@ -348,14 +353,31 @@ public final class BatchSpanProcessor implements SpanProcessor {
                 + ")");
       }
 
+      // Copy the batch for the export task since we clear the batch immediately
+      List<SpanData> spansToExport = Collections.unmodifiableList(new ArrayList<>(batch));
+
       try {
         // We always increment for every export invocation, so we increment before the export call
         // to make sure thrown errors don't affect it.
         spanProcessorInstrumentation.finishSpans(batch.size());
-        CompletableResultCode result = spanExporter.export(Collections.unmodifiableList(batch));
+
+        // Run export on a separate thread so the timeout can be enforced
+        CompletableResultCode result = new CompletableResultCode();
+        exportExecutor.execute(() -> {
+          try {
+            CompletableResultCode exportResult = spanExporter.export(spansToExport);
+            exportResult.whenComplete(result::succeed);
+          } catch (Throwable t) {
+            result.fail();
+            ThrowableUtil.propagateIfFatal(t);
+            logger.log(Level.WARNING, "Exporter threw an Exception", t);
+          }
+        });
+
+        // Wait for the export to complete with timeout
         result.join(exporterTimeoutNanos, TimeUnit.NANOSECONDS);
         if (!result.isSuccess()) {
-          logger.log(Level.FINE, "Exporter failed");
+          logger.log(Level.FINE, "Exporter failed or timed out");
         }
       } catch (Throwable t) {
         ThrowableUtil.propagateIfFatal(t);
