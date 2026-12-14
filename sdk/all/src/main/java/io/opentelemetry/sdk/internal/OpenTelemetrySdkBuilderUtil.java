@@ -6,6 +6,7 @@
 package io.opentelemetry.sdk.internal;
 
 import io.opentelemetry.sdk.OpenTelemetrySdkBuilder;
+import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 
@@ -26,13 +27,31 @@ public final class OpenTelemetrySdkBuilderUtil {
       OpenTelemetrySdkBuilder builder, SdkConfigProvider configProvider) {
     try {
       Method method =
-          OpenTelemetrySdkBuilder.class.getDeclaredMethod(
-              "setConfigProvider", SdkConfigProvider.class);
+          OpenTelemetrySdkBuilder.class.getDeclaredMethod("setConfigProvider", Object.class);
       method.setAccessible(true);
       method.invoke(builder, configProvider);
     } catch (NoSuchMethodException | IllegalAccessException | InvocationTargetException e) {
       throw new IllegalStateException(
           "Error calling setConfigProvider on OpenTelemetrySdkBuilder", e);
+    }
+    return builder;
+  }
+
+  /**
+   * Reflectively register an {@link SdkResourceProvider} on the {@link OpenTelemetrySdkBuilder} so
+   * its lifecycle is managed by the built {@link OpenTelemetrySdk}.
+   */
+  public static OpenTelemetrySdkBuilder addResourceProvider(
+      OpenTelemetrySdkBuilder builder, SdkResourceProvider resourceProvider) {
+    try {
+      Method method =
+          OpenTelemetrySdkBuilder.class.getDeclaredMethod(
+              "addResourceProvider", SdkResourceProvider.class);
+      method.setAccessible(true);
+      method.invoke(builder, resourceProvider);
+    } catch (NoSuchMethodException | IllegalAccessException | InvocationTargetException e) {
+      throw new IllegalStateException(
+          "Error calling addResourceProvider on OpenTelemetrySdkBuilder", e);
     }
     return builder;
   }

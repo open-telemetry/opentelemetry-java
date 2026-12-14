@@ -18,30 +18,41 @@ import io.github.netmikey.logunit.api.LogCapturer;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.context.propagation.ContextPropagators;
 import io.opentelemetry.context.propagation.TextMapPropagator;
 import io.opentelemetry.sdk.common.Clock;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
+import io.opentelemetry.sdk.logs.SdkLoggerProviderBuilder;
 import io.opentelemetry.sdk.logs.export.LogRecordExporter;
 import io.opentelemetry.sdk.logs.export.SimpleLogRecordProcessor;
+import io.opentelemetry.sdk.logs.internal.SdkLoggerProviderUtil;
 import io.opentelemetry.sdk.metrics.Aggregation;
 import io.opentelemetry.sdk.metrics.InstrumentSelector;
 import io.opentelemetry.sdk.metrics.InstrumentType;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.metrics.SdkMeterProviderBuilder;
 import io.opentelemetry.sdk.metrics.View;
 import io.opentelemetry.sdk.metrics.export.MetricExporter;
 import io.opentelemetry.sdk.metrics.export.PeriodicMetricReader;
+import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
 import io.opentelemetry.sdk.resources.Resource;
+import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import io.opentelemetry.sdk.trace.IdGenerator;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.SdkTracerProviderBuilder;
 import io.opentelemetry.sdk.trace.SpanLimits;
 import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
 import io.opentelemetry.sdk.trace.export.SpanExporter;
+import io.opentelemetry.sdk.trace.internal.SdkTracerProviderUtil;
 import io.opentelemetry.sdk.trace.samplers.Sampler;
 import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -450,5 +461,85 @@ class OpenTelemetrySdkTest {
 
     Span span = openTelemetry.getTracer("test").spanBuilder("test-span").startSpan();
     assertThat(span.isRecording()).isTrue();
+  }
+
+  @Test
+  void shutdown_stopsSharedAndDivergedResourceProviders_whileSignalShutdownDoesNot()
+      throws Exception {
+    AtomicBoolean sharedInterrupted = new AtomicBoolean();
+    AtomicBoolean registeredInterrupted = new AtomicBoolean();
+    CountDownLatch sharedStarted = new CountDownLatch(1);
+    CountDownLatch registeredStarted = new CountDownLatch(1);
+
+    SdkResourceProvider sharedRp =
+        blockingResourceProvider("shared", sharedStarted, sharedInterrupted);
+    SdkResourceProvider divergedRp =
+        SdkResourceProvider.create(
+            Resource.create(Attributes.of(AttributeKey.stringKey("diverged"), "yes")));
+    SdkResourceProvider registeredRp =
+        blockingResourceProvider("registered", registeredStarted, registeredInterrupted);
+
+    SdkTracerProviderBuilder tracerBuilder = SdkTracerProvider.builder();
+    SdkTracerProviderUtil.setSdkResourceProvider(tracerBuilder, sharedRp);
+    SdkMeterProviderBuilder meterBuilder = SdkMeterProvider.builder();
+    SdkMeterProviderUtil.setSdkResourceProvider(meterBuilder, sharedRp);
+    SdkLoggerProviderBuilder loggerBuilder = SdkLoggerProvider.builder();
+    SdkLoggerProviderUtil.setSdkResourceProvider(loggerBuilder, divergedRp);
+
+    SdkTracerProvider sdkTracerProvider = tracerBuilder.build();
+    SdkMeterProvider sdkMeterProvider = meterBuilder.build();
+    SdkLoggerProvider sdkLoggerProvider = loggerBuilder.build();
+
+    // Individual signal provider shutdown must not stop a borrowed SdkResourceProvider.
+    assertThat(sdkTracerProvider.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
+    triggerRefresh(sharedRp, sharedStarted);
+    triggerRefresh(registeredRp, registeredStarted);
+    assertThat(sharedStarted.await(5, TimeUnit.SECONDS)).isTrue();
+    assertThat(registeredStarted.await(5, TimeUnit.SECONDS)).isTrue();
+    assertThat(sharedInterrupted.get()).isFalse();
+    assertThat(registeredInterrupted.get()).isFalse();
+
+    OpenTelemetrySdk sdk =
+        OpenTelemetrySdk.builder()
+            .setTracerProvider(sdkTracerProvider)
+            .setMeterProvider(sdkMeterProvider)
+            .setLoggerProvider(sdkLoggerProvider)
+            .addResourceProvider(registeredRp)
+            .build();
+
+    assertThat(sdk.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
+    assertThat(sharedInterrupted.get()).isTrue();
+    assertThat(registeredInterrupted.get()).isTrue();
+    assertThat(divergedRp.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
+  }
+
+  private static void triggerRefresh(SdkResourceProvider provider, CountDownLatch started) {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (started.getCount() > 0 && System.nanoTime() < deadline) {
+      provider.getResource();
+    }
+  }
+
+  private static SdkResourceProvider blockingResourceProvider(
+      String key, CountDownLatch refreshStarted, AtomicBoolean interrupted) {
+    AtomicInteger calls = new AtomicInteger();
+    CountDownLatch release = new CountDownLatch(1);
+    return SdkResourceProvider.builder()
+        .addDetector(
+            () -> {
+              if (calls.incrementAndGet() > 1) {
+                refreshStarted.countDown();
+                try {
+                  release.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                  interrupted.set(true);
+                  Thread.currentThread().interrupt();
+                }
+              }
+              return Resource.create(Attributes.of(AttributeKey.stringKey(key), "v1"));
+            },
+            Duration.ofMillis(1),
+            key)
+        .build();
   }
 }

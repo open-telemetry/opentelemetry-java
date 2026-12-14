@@ -436,8 +436,7 @@ class OpenTelemetryConfigurationFactoryTest {
         .isNull();
   }
 
-  private static void assertSharedSdkResourceProvider(
-      OpenTelemetrySdk sdk, Resource expectedResource) {
+  private void assertSharedSdkResourceProvider(OpenTelemetrySdk sdk, Resource expectedResource) {
     SdkResourceProvider tracerRp =
         SdkTracerProviderUtil.getSdkResourceProvider(sdk.getSdkTracerProvider());
     SdkResourceProvider meterRp =
@@ -448,6 +447,7 @@ class OpenTelemetryConfigurationFactoryTest {
     assertThat(tracerRp).isSameAs(meterRp);
     assertThat(tracerRp).isSameAs(loggerRp);
     assertThat(tracerRp.getResource()).isEqualTo(expectedResource);
+    assertThat(context.getCloseables()).contains(tracerRp);
   }
 
   @Test

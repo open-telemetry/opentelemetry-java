@@ -10,12 +10,14 @@ import static java.util.Objects.requireNonNull;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.context.propagation.ContextPropagators;
 import io.opentelemetry.sdk.internal.OpenTelemetrySdkBuilderUtil;
-import io.opentelemetry.sdk.internal.SdkConfigProvider;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
 import io.opentelemetry.sdk.logs.SdkLoggerProviderBuilder;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.SdkTracerProviderBuilder;
+import java.util.ArrayList;
+import java.util.List;
 import javax.annotation.Nullable;
 
 /** A builder for configuring an {@link OpenTelemetrySdk}. */
@@ -26,6 +28,7 @@ public final class OpenTelemetrySdkBuilder {
   @Nullable private SdkMeterProvider meterProvider;
   @Nullable private SdkLoggerProvider loggerProvider;
   @Nullable private Object configProvider;
+  private final List<SdkResourceProvider> resourceProviders = new ArrayList<>();
 
   private static final boolean INCUBATOR_AVAILABLE;
 
@@ -94,8 +97,22 @@ public final class OpenTelemetrySdkBuilder {
    * <p>This method is experimental so not public. You may reflectively call it using {@link
    * OpenTelemetrySdkBuilderUtil#setConfigProvider(OpenTelemetrySdkBuilder, SdkConfigProvider)}.
    */
-  OpenTelemetrySdkBuilder setConfigProvider(SdkConfigProvider configProvider) {
+  // Typed as Object to avoid referencing api:incubator ConfigProvider via SdkConfigProvider
+  // when resolving declared methods on OpenTelemetrySdkBuilder without api:incubator on classpath.
+  OpenTelemetrySdkBuilder setConfigProvider(Object configProvider) {
     this.configProvider = requireNonNull(configProvider);
+    return this;
+  }
+
+  /**
+   * Registers an {@link SdkResourceProvider} whose lifecycle is tied to the built {@link
+   * OpenTelemetrySdk}.
+   *
+   * <p>This method is experimental so not public. You may reflectively call it using {@link
+   * OpenTelemetrySdkBuilderUtil#addResourceProvider(OpenTelemetrySdkBuilder, SdkResourceProvider)}.
+   */
+  OpenTelemetrySdkBuilder addResourceProvider(SdkResourceProvider resourceProvider) {
+    this.resourceProviders.add(requireNonNull(resourceProvider, "resourceProvider"));
     return this;
   }
 
@@ -141,7 +158,8 @@ public final class OpenTelemetrySdkBuilder {
     }
 
     OpenTelemetrySdk openTelemetrySdk =
-        new OpenTelemetrySdk(tracerProvider, meterProvider, loggerProvider, propagators);
+        new OpenTelemetrySdk(
+            tracerProvider, meterProvider, loggerProvider, propagators, resourceProviders);
     return INCUBATOR_AVAILABLE
         ? IncubatingUtil.createExtendedOpenTelemetrySdk(openTelemetrySdk, configProvider)
         : openTelemetrySdk;

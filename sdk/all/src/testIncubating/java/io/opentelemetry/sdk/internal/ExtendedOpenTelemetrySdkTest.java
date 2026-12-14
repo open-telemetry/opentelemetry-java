@@ -23,6 +23,11 @@ import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.SdkTracerProviderBuilder;
 import io.opentelemetry.sdk.trace.internal.SdkTracerProviderUtil;
+import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 
@@ -67,6 +72,46 @@ class ExtendedOpenTelemetrySdkTest {
     assertThatThrownBy(sdk::getSdkResourceProvider)
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("configured with different");
+  }
+
+  @Test
+  void shutdown_stopsRegisteredResourceProviderOnExtendedSdk() throws Exception {
+    AtomicInteger calls = new AtomicInteger();
+    CountDownLatch started = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    AtomicBoolean interrupted = new AtomicBoolean();
+    SdkResourceProvider registeredRp =
+        SdkResourceProvider.builder()
+            .addDetector(
+                () -> {
+                  if (calls.incrementAndGet() > 1) {
+                    started.countDown();
+                    try {
+                      release.await(10, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                      interrupted.set(true);
+                      Thread.currentThread().interrupt();
+                    }
+                  }
+                  return RESOURCE_A;
+                },
+                Duration.ofMillis(1),
+                "registered")
+            .build();
+
+    ExtendedOpenTelemetrySdk sdk =
+        (ExtendedOpenTelemetrySdk)
+            OpenTelemetrySdkBuilderUtil.addResourceProvider(
+                    OpenTelemetrySdk.builder(), registeredRp)
+                .build();
+
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (started.getCount() > 0 && System.nanoTime() < deadline) {
+      registeredRp.getResource();
+    }
+    assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+    assertThat(sdk.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
+    assertThat(interrupted.get()).isTrue();
   }
 
   private static ExtendedOpenTelemetrySdk buildExtended(

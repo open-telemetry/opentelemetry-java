@@ -25,6 +25,9 @@ final class IncubatingUtil {
         sdkConfigProvider == null
             ? SdkConfigProvider.create(DeclarativeConfigProperties.empty())
             : (SdkConfigProvider) sdkConfigProvider;
-    return ExtendedOpenTelemetrySdk.create(openTelemetrySdk, resolvedConfigProvider);
+    OpenTelemetrySdk extended =
+        ExtendedOpenTelemetrySdk.create(openTelemetrySdk, resolvedConfigProvider);
+    extended.addRegisteredResourceProviders(openTelemetrySdk);
+    return extended;
   }
 }

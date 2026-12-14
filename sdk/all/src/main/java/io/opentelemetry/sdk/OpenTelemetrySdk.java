@@ -16,14 +16,23 @@ import io.opentelemetry.api.trace.TracerProvider;
 import io.opentelemetry.context.propagation.ContextPropagators;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
+import io.opentelemetry.sdk.logs.internal.SdkLoggerProviderUtil;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
+import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.internal.SdkTracerProviderUtil;
 import java.io.Closeable;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Logger;
+import javax.annotation.Nullable;
 import javax.annotation.concurrent.ThreadSafe;
 
 /** The SDK implementation of {@link OpenTelemetry}. */
@@ -37,16 +46,31 @@ public class OpenTelemetrySdk implements OpenTelemetry, Closeable {
   private final ObfuscatedMeterProvider meterProvider;
   private final ObfuscatedLoggerProvider loggerProvider;
   private final ContextPropagators propagators;
+  private final CopyOnWriteArrayList<SdkResourceProvider> registeredResourceProviders;
 
   protected OpenTelemetrySdk(
       SdkTracerProvider tracerProvider,
       SdkMeterProvider meterProvider,
       SdkLoggerProvider loggerProvider,
       ContextPropagators propagators) {
+    this(tracerProvider, meterProvider, loggerProvider, propagators, Collections.emptyList());
+  }
+
+  OpenTelemetrySdk(
+      SdkTracerProvider tracerProvider,
+      SdkMeterProvider meterProvider,
+      SdkLoggerProvider loggerProvider,
+      ContextPropagators propagators,
+      List<SdkResourceProvider> registeredResourceProviders) {
     this.tracerProvider = new ObfuscatedTracerProvider(tracerProvider);
     this.meterProvider = new ObfuscatedMeterProvider(meterProvider);
     this.loggerProvider = new ObfuscatedLoggerProvider(loggerProvider);
     this.propagators = propagators;
+    this.registeredResourceProviders = new CopyOnWriteArrayList<>(registeredResourceProviders);
+  }
+
+  void addRegisteredResourceProviders(OpenTelemetrySdk source) {
+    registeredResourceProviders.addAll(source.registeredResourceProviders);
   }
 
   /**
@@ -111,7 +135,29 @@ public class OpenTelemetrySdk implements OpenTelemetry, Closeable {
     results.add(tracerProvider.unobfuscate().shutdown());
     results.add(meterProvider.unobfuscate().shutdown());
     results.add(loggerProvider.unobfuscate().shutdown());
+    for (SdkResourceProvider resourceProvider : collectResourceProviders()) {
+      results.add(resourceProvider.shutdown());
+    }
     return CompletableResultCode.ofAll(results);
+  }
+
+  private Set<SdkResourceProvider> collectResourceProviders() {
+    Set<SdkResourceProvider> providers = Collections.newSetFromMap(new IdentityHashMap<>());
+    providers.addAll(registeredResourceProviders);
+    addIfPresent(
+        providers, SdkTracerProviderUtil.getSdkResourceProvider(tracerProvider.unobfuscate()));
+    addIfPresent(
+        providers, SdkMeterProviderUtil.getSdkResourceProvider(meterProvider.unobfuscate()));
+    addIfPresent(
+        providers, SdkLoggerProviderUtil.getSdkResourceProvider(loggerProvider.unobfuscate()));
+    return providers;
+  }
+
+  private static void addIfPresent(
+      Set<SdkResourceProvider> providers, @Nullable SdkResourceProvider provider) {
+    if (provider != null) {
+      providers.add(provider);
+    }
   }
 
   @Override

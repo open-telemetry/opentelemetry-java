@@ -9,11 +9,19 @@ import static java.util.Objects.requireNonNull;
 
 import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.sdk.common.Clock;
+import io.opentelemetry.sdk.common.CompletableResultCode;
+import io.opentelemetry.sdk.common.impl.DaemonThreadFactory;
 import io.opentelemetry.sdk.common.internal.ThrowableUtil;
 import io.opentelemetry.sdk.resources.Resource;
+import java.io.Closeable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -24,14 +32,16 @@ import javax.annotation.Nullable;
  * list of {@link ResourceDetector}s.
  *
  * <p>All detectors are invoked once when the provider is built. Static resources are cached for the
- * lifetime of the provider; refreshable detectors are re-invoked lazily after their configured
- * refresh interval elapses while keeping hot-path reads lock-free.
+ * lifetime of the provider; when refreshable detectors are configured, an expired read triggers an
+ * asynchronous background refresh while continuing to return the cached {@link Resource} without
+ * blocking callers. Call {@link #shutdown()} or {@link #close()} to stop the background worker when
+ * this provider is no longer needed.
  *
  * <p>This class is internal and experimental. Its APIs are unstable and can change at any time. Its
  * APIs (or a version of them) may be promoted to the public stable API in the future, but no
  * guarantees are made.
  */
-public final class SdkResourceProvider {
+public final class SdkResourceProvider implements Closeable {
 
   private static final Logger logger = Logger.getLogger(SdkResourceProvider.class.getName());
   private static final ThrottlingLogger throttlingLogger = ThrottlingLogger.create(logger);
@@ -42,7 +52,12 @@ public final class SdkResourceProvider {
   @Nullable private final Resource staticResource;
   @Nullable private final Resource staticPrefix;
   private final DetectorSlot[] slots;
+  @Nullable private final Executor refreshExecutor;
+  @Nullable private final ExecutorService ownedExecutor;
+  private final Object lock = new Object();
   private final AtomicBoolean refreshing = new AtomicBoolean(false);
+  private final AtomicBoolean isShutdown = new AtomicBoolean(false);
+  private final CompletableResultCode shutdownResult = new CompletableResultCode();
   @Nullable private volatile Snapshot snapshot;
 
   private SdkResourceProvider(
@@ -51,16 +66,21 @@ public final class SdkResourceProvider {
       @Nullable Resource staticResource,
       @Nullable Resource staticPrefix,
       DetectorSlot[] slots,
-      @Nullable Snapshot snapshot) {
+      @Nullable Snapshot snapshot,
+      @Nullable Executor refreshExecutor,
+      @Nullable ExecutorService ownedExecutor) {
     this.detectors = detectors;
     this.clock = clock;
     this.staticResource = staticResource;
     this.staticPrefix = staticPrefix;
     this.slots = slots;
     this.snapshot = snapshot;
+    this.refreshExecutor = refreshExecutor;
+    this.ownedExecutor = ownedExecutor;
   }
 
-  static SdkResourceProvider createFromDetectors(List<ResourceDetector> detectors, Clock clock) {
+  static SdkResourceProvider createFromDetectors(
+      List<ResourceDetector> detectors, Clock clock, @Nullable Executor refreshExecutor) {
     List<ResourceDetector> detectorSnapshot =
         Collections.unmodifiableList(new ArrayList<>(detectors));
     int firstRefreshableIndex = -1;
@@ -77,6 +97,8 @@ public final class SdkResourceProvider {
           mergeStaticDetectors(detectorSnapshot, 0, detectorSnapshot.size()),
           null,
           EMPTY_SLOTS,
+          null,
+          null,
           null);
     }
 
@@ -103,8 +125,24 @@ public final class SdkResourceProvider {
     }
     Snapshot initialSnapshot =
         new Snapshot(mergeResources(staticPrefix, initialResources), minNextRefresh);
+    ExecutorService ownedExecutor = null;
+    Executor resolvedExecutor;
+    if (refreshExecutor != null) {
+      resolvedExecutor = refreshExecutor;
+    } else {
+      ownedExecutor =
+          Executors.newSingleThreadExecutor(DaemonThreadFactory.create("SdkResourceProvider"));
+      resolvedExecutor = ownedExecutor;
+    }
     return new SdkResourceProvider(
-        detectorSnapshot, clock, null, staticPrefix, slots, initialSnapshot);
+        detectorSnapshot,
+        clock,
+        null,
+        staticPrefix,
+        slots,
+        initialSnapshot,
+        resolvedExecutor,
+        ownedExecutor);
   }
 
   /** Returns a new {@link SdkResourceProviderBuilder}. */
@@ -122,87 +160,216 @@ public final class SdkResourceProvider {
    * Returns the merged {@link Resource}.
    *
    * <p>Providers with only static detectors return the pre-merged {@link Resource} directly. When
-   * refreshable detectors are configured, concurrent reads remain non-blocking, while the single
-   * caller whose read observes an expired refresh interval executes due detectors synchronously on
-   * its thread.
+   * refreshable detectors are configured, reads never block: upon observing an expired refresh
+   * interval, a single background refresh task is dispatched while the currently cached {@link
+   * Resource} is returned immediately.
    */
   public Resource getResource() {
     if (staticResource != null) {
       return staticResource;
     }
     Snapshot current = requireNonNull(this.snapshot);
+    if (isShutdown.get()) {
+      return current.resource;
+    }
     if (clock.nanoTime() - current.nextRefreshNanos < 0) {
       return current.resource;
     }
     if (!refreshing.compareAndSet(false, true)) {
       return current.resource;
     }
+    if (isShutdown.get()) {
+      refreshing.set(false);
+      completePendingShutdown();
+      return current.resource;
+    }
+    boolean submitted = false;
     try {
-      Snapshot latest = requireNonNull(this.snapshot);
-      long now = clock.nanoTime();
-      if (now - latest.nextRefreshNanos < 0) {
-        return latest.resource;
+      requireNonNull(refreshExecutor).execute(this::runRefresh);
+      submitted = true;
+    } catch (RejectedExecutionException e) {
+      logFailure("Async resource refresh rejected.", e);
+    } finally {
+      if (!submitted) {
+        refreshing.set(false);
+        completePendingShutdown();
       }
-      Resource[] updatedResources = new Resource[slots.length];
-      long[] updatedNextRefresh = new long[slots.length];
-      boolean changed = false;
-      long minNextRefresh = 0;
-      boolean initializedMin = false;
-      for (int i = 0; i < slots.length; i++) {
-        DetectorSlot slot = slots[i];
-        updatedResources[i] = slot.cachedResource;
-        updatedNextRefresh[i] = slot.nextRefreshNanos;
-        if (slot.refreshIntervalNanos <= 0) {
-          continue;
+    }
+    return current.resource;
+  }
+
+  /**
+   * Initiates an orderly shutdown of any background refresh worker owned by this provider. Has no
+   * effect if called more than once.
+   *
+   * @return a {@link CompletableResultCode} that completes once background refresh work has stopped
+   */
+  public CompletableResultCode shutdown() {
+    synchronized (lock) {
+      if (!isShutdown.compareAndSet(false, true)) {
+        logger.log(Level.INFO, "Multiple shutdown calls");
+        return shutdownResult;
+      }
+      if (ownedExecutor != null) {
+        List<Runnable> dropped = ownedExecutor.shutdownNow();
+        if (!dropped.isEmpty()) {
+          refreshing.set(false);
         }
-        if (now - slot.nextRefreshNanos >= 0) {
-          Resource refreshed = safeDetect(slot);
-          if (refreshed != null && !refreshed.equals(slot.cachedResource)) {
-            updatedResources[i] = refreshed;
-            changed = true;
-          }
-          now = clock.nanoTime();
-          updatedNextRefresh[i] = now + slot.refreshIntervalNanos;
-        }
-        if (!initializedMin || updatedNextRefresh[i] - minNextRefresh < 0) {
-          minNextRefresh = updatedNextRefresh[i];
-          initializedMin = true;
-        }
       }
-      Resource nextResource =
-          changed ? mergeResources(staticPrefix, updatedResources) : latest.resource;
-      if (changed && nextResource.equals(latest.resource)) {
-        nextResource = latest.resource;
+      completePendingShutdownLocked();
+      return shutdownResult;
+    }
+  }
+
+  /**
+   * Closes this {@link SdkResourceProvider}, waiting up to 10 seconds for background shutdown to
+   * complete.
+   */
+  @Override
+  public void close() {
+    shutdown().join(10, TimeUnit.SECONDS);
+  }
+
+  private void completePendingShutdown() {
+    if (!isShutdown.get()) {
+      return;
+    }
+    synchronized (lock) {
+      completePendingShutdownLocked();
+    }
+  }
+
+  private void completePendingShutdownLocked() {
+    if (isShutdown.get() && (ownedExecutor == null || !refreshing.get())) {
+      shutdownResult.succeed();
+    }
+  }
+
+  private void runRefresh() {
+    try {
+      refreshSlots();
+    } catch (Throwable t) {
+      if (t instanceof VirtualMachineError) {
+        throw (VirtualMachineError) t;
       }
-      for (int i = 0; i < slots.length; i++) {
-        slots[i].cachedResource = updatedResources[i];
-        slots[i].nextRefreshNanos = updatedNextRefresh[i];
+      if (t instanceof ThreadDeath) {
+        throw (ThreadDeath) t;
       }
-      this.snapshot = new Snapshot(nextResource, minNextRefresh);
-      return nextResource;
+      logFailure("Unexpected failure refreshing ResourceDetectors.", t);
+      advanceNextRefreshOnFailure();
     } finally {
       refreshing.set(false);
+      completePendingShutdown();
+    }
+  }
+
+  private void refreshSlots() {
+    if (isShutdown.get()) {
+      return;
+    }
+    Snapshot latest = requireNonNull(this.snapshot);
+    long now = clock.nanoTime();
+    if (now - latest.nextRefreshNanos < 0) {
+      return;
+    }
+    Resource[] updatedResources = new Resource[slots.length];
+    long[] updatedNextRefresh = new long[slots.length];
+    boolean changed = false;
+    long minNextRefresh = 0;
+    boolean initializedMin = false;
+    for (int i = 0; i < slots.length; i++) {
+      if (isShutdown.get()) {
+        return;
+      }
+      DetectorSlot slot = slots[i];
+      updatedResources[i] = slot.cachedResource;
+      updatedNextRefresh[i] = slot.nextRefreshNanos;
+      if (slot.refreshIntervalNanos <= 0) {
+        continue;
+      }
+      if (now - slot.nextRefreshNanos >= 0) {
+        Resource refreshed = safeDetect(slot);
+        if (refreshed != null && !refreshed.equals(slot.cachedResource)) {
+          updatedResources[i] = refreshed;
+          changed = true;
+        }
+        now = clock.nanoTime();
+        updatedNextRefresh[i] = now + slot.refreshIntervalNanos;
+      }
+      if (!initializedMin || updatedNextRefresh[i] - minNextRefresh < 0) {
+        minNextRefresh = updatedNextRefresh[i];
+        initializedMin = true;
+      }
+    }
+    if (isShutdown.get()) {
+      return;
+    }
+    Resource nextResource =
+        changed ? mergeResources(staticPrefix, updatedResources) : latest.resource;
+    if (changed && nextResource.equals(latest.resource)) {
+      nextResource = latest.resource;
+    }
+    for (int i = 0; i < slots.length; i++) {
+      slots[i].cachedResource = updatedResources[i];
+      slots[i].nextRefreshNanos = updatedNextRefresh[i];
+    }
+    this.snapshot = new Snapshot(nextResource, minNextRefresh);
+  }
+
+  private void advanceNextRefreshOnFailure() {
+    Snapshot current = this.snapshot;
+    if (current == null || isShutdown.get()) {
+      return;
+    }
+    long now = clock.nanoTime();
+    long minNextRefresh = 0;
+    boolean initializedMin = false;
+    for (DetectorSlot slot : slots) {
+      if (slot.refreshIntervalNanos <= 0) {
+        continue;
+      }
+      long candidate =
+          now - slot.nextRefreshNanos >= 0
+              ? now + slot.refreshIntervalNanos
+              : slot.nextRefreshNanos;
+      if (!initializedMin || candidate - minNextRefresh < 0) {
+        minNextRefresh = candidate;
+        initializedMin = true;
+      }
+    }
+    if (initializedMin) {
+      this.snapshot = new Snapshot(current.resource, minNextRefresh);
     }
   }
 
   @Nullable
-  private static Resource safeDetect(DetectorSlot slot) {
+  private Resource safeDetect(DetectorSlot slot) {
     try {
       Resource result = slot.detector.getResource();
-      if (result == null && throttlingLogger.isLoggable(Level.WARNING)) {
-        throttlingLogger.log(
-            Level.WARNING, "ResourceDetector [" + slot.detector.getName() + "] returned null.");
+      if (result == null) {
+        logNullResult(slot.detector.getName());
       }
       return result;
     } catch (Throwable t) {
       ThrowableUtil.propagateIfFatal(t);
-      if (throttlingLogger.isLoggable(Level.WARNING)) {
-        throttlingLogger.log(
-            Level.WARNING,
-            "ResourceDetector [" + slot.detector.getName() + "] threw an exception.",
-            t);
-      }
+      logFailure("ResourceDetector [" + slot.detector.getName() + "] threw an exception.", t);
       return null;
+    }
+  }
+
+  private void logNullResult(@Nullable String detectorName) {
+    if (isShutdown.get()) {
+      logger.log(Level.FINE, "ResourceDetector [" + detectorName + "] returned null.");
+    } else if (throttlingLogger.isLoggable(Level.WARNING)) {
+      throttlingLogger.log(Level.WARNING, "ResourceDetector [" + detectorName + "] returned null.");
+    }
+  }
+
+  private void logFailure(String message, Throwable t) {
+    if (isShutdown.get()) {
+      logger.log(Level.FINE, message, t);
+    } else if (throttlingLogger.isLoggable(Level.WARNING)) {
+      throttlingLogger.log(Level.WARNING, message, t);
     }
   }
 

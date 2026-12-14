@@ -7,6 +7,7 @@ package io.opentelemetry.sdk.resources.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 import io.github.netmikey.logunit.api.LogCapturer;
 import io.opentelemetry.api.common.AttributeKey;
@@ -20,10 +21,10 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -35,6 +36,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.slf4j.event.Level;
 
 class SdkResourceProviderTest {
 
@@ -149,30 +151,35 @@ class SdkResourceProviderTest {
   void getResource_allDetectorsResolvedOnceAtCreation() {
     CountingDetector first = new CountingDetector(RESOURCE_A);
     CountingDetector second = new CountingDetector(RESOURCE_B);
-    SdkResourceProvider provider =
-        SdkResourceProvider.createFromDetectors(Arrays.asList(first, second), Clock.getDefault());
+    try (SdkResourceProvider provider =
+        SdkResourceProvider.createFromDetectors(
+            Arrays.asList(first, second), Clock.getDefault(), null)) {
 
-    assertThat(first.invocations.get()).isEqualTo(1);
-    assertThat(second.invocations.get()).isEqualTo(1);
+      assertThat(first.invocations.get()).isEqualTo(1);
+      assertThat(second.invocations.get()).isEqualTo(1);
 
-    assertThat(provider.getResource()).isEqualTo(RESOURCE_A.merge(RESOURCE_B));
-    assertThat(provider.getResource()).isEqualTo(RESOURCE_A.merge(RESOURCE_B));
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_A.merge(RESOURCE_B));
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_A.merge(RESOURCE_B));
 
-    assertThat(first.invocations.get()).isEqualTo(1);
-    assertThat(second.invocations.get()).isEqualTo(1);
+      assertThat(first.invocations.get()).isEqualTo(1);
+      assertThat(second.invocations.get()).isEqualTo(1);
+      assertThat(provider.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
+    }
   }
 
   @Test
   void builder_addDetector_namedAndUnnamed() {
-    SdkResourceProvider provider =
+    try (SdkResourceProvider provider =
         SdkResourceProvider.builder()
             .addDetector(() -> RESOURCE_A, Duration.ofSeconds(10))
             .addDetector(() -> RESOURCE_B, Duration.ofSeconds(20), "dynamic-b")
-            .build();
+            .build()) {
 
-    assertThat(provider.getResource()).isEqualTo(RESOURCE_A.merge(RESOURCE_B));
-    assertThat(provider.toString())
-        .contains("SupplierResourceDetector{name=null", "SupplierResourceDetector{name=dynamic-b");
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_A.merge(RESOURCE_B));
+      assertThat(provider.toString())
+          .contains(
+              "SupplierResourceDetector{name=null", "SupplierResourceDetector{name=dynamic-b");
+    }
   }
 
   @ParameterizedTest
@@ -238,6 +245,7 @@ class SdkResourceProviderTest {
     SdkResourceProviderBuilder builder =
         SdkResourceProvider.builder()
             .setClock(clock)
+            .setRefreshExecutor(Runnable::run)
             .addDetector(
                 () ->
                     Resource.create(
@@ -245,17 +253,23 @@ class SdkResourceProviderTest {
                 Duration.ofSeconds(10),
                 "seq");
 
-    SdkResourceProvider first = builder.build();
-    SdkResourceProvider second = builder.addConstantResource(RESOURCE_B, "static-b").build();
+    try (SdkResourceProvider first = builder.build();
+        SdkResourceProvider second = builder.addConstantResource(RESOURCE_B, "static-b").build()) {
+      valueA.set(2);
+      clock.advance(Duration.ofSeconds(10));
 
-    valueA.set(2);
-    clock.advance(Duration.ofSeconds(10));
+      assertThat(first.getResource())
+          .isEqualTo(Resource.create(Attributes.of(AttributeKey.longKey("seq"), 1L)));
+      assertThat(first.getResource())
+          .isEqualTo(Resource.create(Attributes.of(AttributeKey.longKey("seq"), 2L)));
 
-    assertThat(first.getResource())
-        .isEqualTo(Resource.create(Attributes.of(AttributeKey.longKey("seq"), 2L)));
-    assertThat(second.getResource())
-        .isEqualTo(
-            Resource.create(Attributes.of(AttributeKey.longKey("seq"), 2L)).merge(RESOURCE_B));
+      assertThat(second.getResource())
+          .isEqualTo(
+              Resource.create(Attributes.of(AttributeKey.longKey("seq"), 1L)).merge(RESOURCE_B));
+      assertThat(second.getResource())
+          .isEqualTo(
+              Resource.create(Attributes.of(AttributeKey.longKey("seq"), 2L)).merge(RESOURCE_B));
+    }
   }
 
   @Test
@@ -264,9 +278,10 @@ class SdkResourceProviderTest {
     AtomicInteger invocations = new AtomicInteger();
     AtomicReference<Resource> current = new AtomicReference<>(RESOURCE_A);
 
-    SdkResourceProvider provider =
+    try (SdkResourceProvider provider =
         SdkResourceProvider.builder()
             .setClock(clock)
+            .setRefreshExecutor(Runnable::run)
             .addDetector(
                 () -> {
                   invocations.incrementAndGet();
@@ -274,28 +289,34 @@ class SdkResourceProviderTest {
                 },
                 Duration.ofSeconds(10),
                 "dynamic")
-            .build();
+            .build()) {
 
-    assertThat(invocations.get()).isEqualTo(1);
-    assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
+      assertThat(invocations.get()).isEqualTo(1);
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
 
-    current.set(RESOURCE_B);
-    clock.advance(Duration.ofSeconds(9));
-    clock.advance(Duration.ofNanos(999_999_999L));
-    assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
-    assertThat(invocations.get()).isEqualTo(1);
+      current.set(RESOURCE_B);
+      clock.advance(Duration.ofSeconds(9));
+      clock.advance(Duration.ofNanos(999_999_999L));
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
+      assertThat(invocations.get()).isEqualTo(1);
 
-    clock.advance(Duration.ofNanos(1));
-    assertThat(provider.getResource()).isEqualTo(RESOURCE_B);
-    assertThat(invocations.get()).isEqualTo(2);
+      clock.advance(Duration.ofNanos(1));
+      // Triggering read returns stale value immediately and completes refresh on worker.
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
+      assertThat(invocations.get()).isEqualTo(2);
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_B);
+      assertThat(invocations.get()).isEqualTo(2);
 
-    current.set(RESOURCE_A);
-    assertThat(provider.getResource()).isEqualTo(RESOURCE_B);
-    assertThat(invocations.get()).isEqualTo(2);
+      current.set(RESOURCE_A);
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_B);
+      assertThat(invocations.get()).isEqualTo(2);
 
-    clock.advance(Duration.ofSeconds(10));
-    assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
-    assertThat(invocations.get()).isEqualTo(3);
+      clock.advance(Duration.ofSeconds(10));
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_B);
+      assertThat(invocations.get()).isEqualTo(3);
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
+      assertThat(invocations.get()).isEqualTo(3);
+    }
   }
 
   @Test
@@ -307,7 +328,7 @@ class SdkResourceProviderTest {
     AtomicReference<String> fastVal = new AtomicReference<>("fast-1");
     AtomicReference<String> slowVal = new AtomicReference<>("slow-1");
 
-    SdkResourceProvider provider =
+    try (SdkResourceProvider provider =
         SdkResourceProvider.createFromDetectors(
             Arrays.asList(
                 staticDetector,
@@ -327,36 +348,44 @@ class SdkResourceProviderTest {
                           Attributes.of(AttributeKey.stringKey("slow"), slowVal.get()));
                     },
                     Duration.ofSeconds(30).toNanos())),
-            clock);
+            clock,
+            Runnable::run)) {
 
-    assertThat(staticDetector.invocations.get()).isEqualTo(1);
-    assertThat(fastInvocations.get()).isEqualTo(1);
-    assertThat(slowInvocations.get()).isEqualTo(1);
+      assertThat(staticDetector.invocations.get()).isEqualTo(1);
+      assertThat(fastInvocations.get()).isEqualTo(1);
+      assertThat(slowInvocations.get()).isEqualTo(1);
 
-    fastVal.set("fast-2");
-    slowVal.set("slow-2");
-    clock.advance(Duration.ofSeconds(10));
-    Resource at10s = provider.getResource();
-    assertThat(at10s.getAttribute(AttributeKey.stringKey("fast"))).isEqualTo("fast-2");
-    assertThat(at10s.getAttribute(AttributeKey.stringKey("slow"))).isEqualTo("slow-1");
-    assertThat(fastInvocations.get()).isEqualTo(2);
-    assertThat(slowInvocations.get()).isEqualTo(1);
+      fastVal.set("fast-2");
+      slowVal.set("slow-2");
+      clock.advance(Duration.ofSeconds(10));
+      assertThat(provider.getResource().getAttribute(AttributeKey.stringKey("fast")))
+          .isEqualTo("fast-1");
+      Resource at10s = provider.getResource();
+      assertThat(at10s.getAttribute(AttributeKey.stringKey("fast"))).isEqualTo("fast-2");
+      assertThat(at10s.getAttribute(AttributeKey.stringKey("slow"))).isEqualTo("slow-1");
+      assertThat(fastInvocations.get()).isEqualTo(2);
+      assertThat(slowInvocations.get()).isEqualTo(1);
 
-    fastVal.set("fast-3");
-    clock.advance(Duration.ofSeconds(10));
-    Resource at20s = provider.getResource();
-    assertThat(at20s.getAttribute(AttributeKey.stringKey("fast"))).isEqualTo("fast-3");
-    assertThat(at20s.getAttribute(AttributeKey.stringKey("slow"))).isEqualTo("slow-1");
-    assertThat(fastInvocations.get()).isEqualTo(3);
-    assertThat(slowInvocations.get()).isEqualTo(1);
+      fastVal.set("fast-3");
+      clock.advance(Duration.ofSeconds(10));
+      assertThat(provider.getResource().getAttribute(AttributeKey.stringKey("fast")))
+          .isEqualTo("fast-2");
+      Resource at20s = provider.getResource();
+      assertThat(at20s.getAttribute(AttributeKey.stringKey("fast"))).isEqualTo("fast-3");
+      assertThat(at20s.getAttribute(AttributeKey.stringKey("slow"))).isEqualTo("slow-1");
+      assertThat(fastInvocations.get()).isEqualTo(3);
+      assertThat(slowInvocations.get()).isEqualTo(1);
 
-    clock.advance(Duration.ofSeconds(10));
-    Resource at30s = provider.getResource();
-    assertThat(at30s.getAttribute(AttributeKey.stringKey("fast"))).isEqualTo("fast-3");
-    assertThat(at30s.getAttribute(AttributeKey.stringKey("slow"))).isEqualTo("slow-2");
-    assertThat(fastInvocations.get()).isEqualTo(4);
-    assertThat(slowInvocations.get()).isEqualTo(2);
-    assertThat(staticDetector.invocations.get()).isEqualTo(1);
+      clock.advance(Duration.ofSeconds(10));
+      assertThat(provider.getResource().getAttribute(AttributeKey.stringKey("slow")))
+          .isEqualTo("slow-1");
+      Resource at30s = provider.getResource();
+      assertThat(at30s.getAttribute(AttributeKey.stringKey("fast"))).isEqualTo("fast-3");
+      assertThat(at30s.getAttribute(AttributeKey.stringKey("slow"))).isEqualTo("slow-2");
+      assertThat(fastInvocations.get()).isEqualTo(4);
+      assertThat(slowInvocations.get()).isEqualTo(2);
+      assertThat(staticDetector.invocations.get()).isEqualTo(1);
+    }
   }
 
   @Test
@@ -364,9 +393,10 @@ class SdkResourceProviderTest {
     TestClock clock = TestClock.create();
     AtomicInteger invocations = new AtomicInteger();
 
-    SdkResourceProvider provider =
+    try (SdkResourceProvider provider =
         SdkResourceProvider.builder()
             .setClock(clock)
+            .setRefreshExecutor(Runnable::run)
             .addConstantResource(RESOURCE_A, "static")
             .addDetector(
                 () -> {
@@ -376,14 +406,17 @@ class SdkResourceProviderTest {
                 },
                 Duration.ofSeconds(10),
                 "dynamic")
-            .build();
+            .build()) {
 
-    Resource initial = provider.getResource();
-    clock.advance(Duration.ofSeconds(10));
-    Resource afterRefresh = provider.getResource();
+      Resource initial = provider.getResource();
+      clock.advance(Duration.ofSeconds(10));
+      Resource triggering = provider.getResource();
+      Resource afterRefresh = provider.getResource();
 
-    assertThat(invocations.get()).isEqualTo(2);
-    assertThat(afterRefresh).isSameAs(initial);
+      assertThat(invocations.get()).isEqualTo(2);
+      assertThat(triggering).isSameAs(initial);
+      assertThat(afterRefresh).isSameAs(initial);
+    }
   }
 
   @Test
@@ -423,37 +456,40 @@ class SdkResourceProviderTest {
                 .put("override.key", "from-detector")
                 .build());
 
-    SdkResourceProvider provider =
+    try (SdkResourceProvider provider =
         SdkResourceProvider.builder()
             .setClock(clock)
+            .setRefreshExecutor(Runnable::run)
             .addConstantResource(
                 EntityUtil.createResource(Collections.singletonList(hostBase)), "base-host")
             .addDetector(dynamic::get, Duration.ofSeconds(10), "dynamic-host")
             .addConstantResource(
                 Resource.create(Attributes.of(AttributeKey.stringKey("override.key"), "from-cfg")),
                 "cfg")
-            .build();
+            .build()) {
 
-    Resource first = provider.getResource();
-    assertThat(first.getAttribute(AttributeKey.stringKey("host.id"))).isEqualTo("H1");
-    assertThat(first.getAttribute(AttributeKey.stringKey("host.base"))).isEqualTo("keep");
-    assertThat(first.getAttribute(AttributeKey.stringKey("host.state"))).isEqualTo("warm");
-    assertThat(first.getAttribute(AttributeKey.stringKey("host.ephemeral"))).isEqualTo("tmp");
-    assertThat(first.getAttribute(AttributeKey.stringKey("override.key"))).isEqualTo("from-cfg");
+      Resource first = provider.getResource();
+      assertThat(first.getAttribute(AttributeKey.stringKey("host.id"))).isEqualTo("H1");
+      assertThat(first.getAttribute(AttributeKey.stringKey("host.base"))).isEqualTo("keep");
+      assertThat(first.getAttribute(AttributeKey.stringKey("host.state"))).isEqualTo("warm");
+      assertThat(first.getAttribute(AttributeKey.stringKey("host.ephemeral"))).isEqualTo("tmp");
+      assertThat(first.getAttribute(AttributeKey.stringKey("override.key"))).isEqualTo("from-cfg");
 
-    dynamic.set(
-        EntityUtil.createResource(Collections.singletonList(hostRefreshed)).toBuilder()
-            .put("override.key", "from-detector-2")
-            .build());
-    clock.advance(Duration.ofSeconds(10));
+      dynamic.set(
+          EntityUtil.createResource(Collections.singletonList(hostRefreshed)).toBuilder()
+              .put("override.key", "from-detector-2")
+              .build());
+      clock.advance(Duration.ofSeconds(10));
 
-    Resource second = provider.getResource();
-    assertThat(second.getAttribute(AttributeKey.stringKey("host.id"))).isEqualTo("H1");
-    assertThat(second.getAttribute(AttributeKey.stringKey("host.base"))).isEqualTo("keep");
-    assertThat(second.getAttribute(AttributeKey.stringKey("host.state"))).isEqualTo("ready");
-    assertThat(second.getAttribute(AttributeKey.stringKey("host.ephemeral"))).isNull();
-    assertThat(second.getAttribute(AttributeKey.stringKey("host.tier"))).isEqualTo("canary");
-    assertThat(second.getAttribute(AttributeKey.stringKey("override.key"))).isEqualTo("from-cfg");
+      assertThat(provider.getResource()).isSameAs(first);
+      Resource second = provider.getResource();
+      assertThat(second.getAttribute(AttributeKey.stringKey("host.id"))).isEqualTo("H1");
+      assertThat(second.getAttribute(AttributeKey.stringKey("host.base"))).isEqualTo("keep");
+      assertThat(second.getAttribute(AttributeKey.stringKey("host.state"))).isEqualTo("ready");
+      assertThat(second.getAttribute(AttributeKey.stringKey("host.ephemeral"))).isNull();
+      assertThat(second.getAttribute(AttributeKey.stringKey("host.tier"))).isEqualTo("canary");
+      assertThat(second.getAttribute(AttributeKey.stringKey("override.key"))).isEqualTo("from-cfg");
+    }
   }
 
   @Test
@@ -467,7 +503,7 @@ class SdkResourceProviderTest {
             Resource.create(Attributes.of(AttributeKey.stringKey("shared"), "from-second")));
     AtomicReference<String> dynamicVal = new AtomicReference<>("v1");
 
-    SdkResourceProvider provider =
+    try (SdkResourceProvider provider =
         SdkResourceProvider.createFromDetectors(
             Arrays.asList(
                 staticFirst,
@@ -481,21 +517,26 @@ class SdkResourceProviderTest {
                 new ConstantResourceDetector(
                     "trailing",
                     Resource.create(Attributes.of(AttributeKey.stringKey("shared"), "from-tail")))),
-            clock);
+            clock,
+            Runnable::run)) {
 
-    assertThat(staticFirst.invocations.get()).isEqualTo(1);
-    assertThat(staticSecond.invocations.get()).isEqualTo(1);
-    assertThat(provider.getResource().getAttribute(AttributeKey.stringKey("shared")))
-        .isEqualTo("from-tail");
-    assertThat(provider.getResource().getAttribute(AttributeKey.stringKey("dyn"))).isEqualTo("v1");
+      assertThat(staticFirst.invocations.get()).isEqualTo(1);
+      assertThat(staticSecond.invocations.get()).isEqualTo(1);
+      assertThat(provider.getResource().getAttribute(AttributeKey.stringKey("shared")))
+          .isEqualTo("from-tail");
+      assertThat(provider.getResource().getAttribute(AttributeKey.stringKey("dyn")))
+          .isEqualTo("v1");
 
-    dynamicVal.set("v2");
-    clock.advance(Duration.ofSeconds(10));
-    Resource refreshed = provider.getResource();
-    assertThat(refreshed.getAttribute(AttributeKey.stringKey("shared"))).isEqualTo("from-tail");
-    assertThat(refreshed.getAttribute(AttributeKey.stringKey("dyn"))).isEqualTo("v2");
-    assertThat(staticFirst.invocations.get()).isEqualTo(1);
-    assertThat(staticSecond.invocations.get()).isEqualTo(1);
+      dynamicVal.set("v2");
+      clock.advance(Duration.ofSeconds(10));
+      assertThat(provider.getResource().getAttribute(AttributeKey.stringKey("dyn")))
+          .isEqualTo("v1");
+      Resource refreshed = provider.getResource();
+      assertThat(refreshed.getAttribute(AttributeKey.stringKey("shared"))).isEqualTo("from-tail");
+      assertThat(refreshed.getAttribute(AttributeKey.stringKey("dyn"))).isEqualTo("v2");
+      assertThat(staticFirst.invocations.get()).isEqualTo(1);
+      assertThat(staticSecond.invocations.get()).isEqualTo(1);
+    }
   }
 
   @Test
@@ -503,9 +544,10 @@ class SdkResourceProviderTest {
     TestClock clock = TestClock.create();
     AtomicReference<String> overriddenVal = new AtomicReference<>("dynamic-1");
 
-    SdkResourceProvider provider =
+    try (SdkResourceProvider provider =
         SdkResourceProvider.builder()
             .setClock(clock)
+            .setRefreshExecutor(Runnable::run)
             .addDetector(
                 () ->
                     Resource.create(
@@ -514,14 +556,16 @@ class SdkResourceProviderTest {
                 "dynamic")
             .addConstantResource(
                 Resource.create(Attributes.of(AttributeKey.stringKey("k"), "constant")), "override")
-            .build();
+            .build()) {
 
-    Resource initial = provider.getResource();
-    overriddenVal.set("dynamic-2");
-    clock.advance(Duration.ofSeconds(10));
-    Resource afterRefresh = provider.getResource();
+      Resource initial = provider.getResource();
+      overriddenVal.set("dynamic-2");
+      clock.advance(Duration.ofSeconds(10));
+      assertThat(provider.getResource()).isSameAs(initial);
+      Resource afterRefresh = provider.getResource();
 
-    assertThat(afterRefresh).isSameAs(initial);
+      assertThat(afterRefresh).isSameAs(initial);
+    }
   }
 
   @Test
@@ -531,60 +575,121 @@ class SdkResourceProviderTest {
     AtomicReference<String> firstVal = new AtomicReference<>("v1");
     AtomicReference<Supplier<Resource>> secondSupplier = new AtomicReference<>(() -> RESOURCE_B);
 
-    SdkResourceProvider provider =
+    try (SdkResourceProvider provider =
         SdkResourceProvider.builder()
             .setClock(clock)
+            .setRefreshExecutor(Runnable::run)
             .addDetector(
                 () -> Resource.create(Attributes.of(AttributeKey.stringKey("a"), firstVal.get())),
                 Duration.ofSeconds(10),
                 "first")
             .addDetector(() -> secondSupplier.get().get(), Duration.ofSeconds(10), "second")
-            .build();
+            .build()) {
 
-    firstVal.set("v2");
-    secondSupplier.set(() -> {
-      throw new AssertionError("non-fatal");
-    });
-    clock.advance(Duration.ofSeconds(10));
+      firstVal.set("v2");
+      secondSupplier.set(() -> {
+        throw new AssertionError("non-fatal");
+      });
+      clock.advance(Duration.ofSeconds(10));
 
-    Resource updated = provider.getResource();
-    assertThat(updated.getAttribute(AttributeKey.stringKey("a"))).isEqualTo("v2");
-    assertThat(updated.getAttribute(AttributeKey.stringKey("b"))).isEqualTo("2");
+      assertThat(provider.getResource().getAttribute(AttributeKey.stringKey("a"))).isEqualTo("v1");
+      Resource updated = provider.getResource();
+      assertThat(updated.getAttribute(AttributeKey.stringKey("a"))).isEqualTo("v2");
+      assertThat(updated.getAttribute(AttributeKey.stringKey("b"))).isEqualTo("2");
+    }
   }
 
   @Test
-  void getResource_fatalError_preservesSlotsAndRecovers() {
+  @SuppressLogger(SdkResourceProvider.class)
+  void getResource_linkageErrorOnWorker_appliesCooldownPreservesSlotsAndRecovers() {
+    TestClock clock = TestClock.create();
+    AtomicInteger invocations = new AtomicInteger();
+    AtomicReference<String> firstVal = new AtomicReference<>("v1");
+    AtomicReference<Supplier<Resource>> secondSupplier = new AtomicReference<>(() -> RESOURCE_B);
+
+    try (SdkResourceProvider provider =
+        SdkResourceProvider.builder()
+            .setClock(clock)
+            .setRefreshExecutor(Runnable::run)
+            .addDetector(
+                () -> Resource.create(Attributes.of(AttributeKey.stringKey("a"), firstVal.get())),
+                Duration.ofSeconds(10),
+                "first")
+            .addDetector(
+                () -> {
+                  invocations.incrementAndGet();
+                  return secondSupplier.get().get();
+                },
+                Duration.ofSeconds(10),
+                "second")
+            .build()) {
+
+      Resource initial = provider.getResource();
+      assertThat(initial.getAttribute(AttributeKey.stringKey("a"))).isEqualTo("v1");
+      assertThat(invocations.get()).isEqualTo(1);
+
+      firstVal.set("v2");
+      secondSupplier.set(() -> {
+        throw new LinkageError("missing optional linkage");
+      });
+      clock.advance(Duration.ofSeconds(10));
+
+      // Triggering read returns stale without crashing; worker catches LinkageError and applies
+      // cooldown without leaving slot 0 partially committed ahead of snapshot.
+      assertThat(provider.getResource()).isSameAs(initial);
+      assertThat(invocations.get()).isEqualTo(2);
+      assertThat(logs.getEvents())
+          .anySatisfy(event ->
+              assertThat(event.getMessage())
+                  .contains("Unexpected failure refreshing ResourceDetectors."));
+
+      secondSupplier.set(() -> RESOURCE_B);
+      clock.advance(Duration.ofSeconds(5));
+      assertThat(provider.getResource()).isSameAs(initial);
+      assertThat(invocations.get()).isEqualTo(2);
+
+      // Recovering on the next TTL window still applies firstVal="v2" cleanly.
+      clock.advance(Duration.ofSeconds(5));
+      assertThat(provider.getResource()).isSameAs(initial);
+      assertThat(invocations.get()).isEqualTo(3);
+      Resource recovered = provider.getResource();
+      assertThat(recovered.getAttribute(AttributeKey.stringKey("a"))).isEqualTo("v2");
+      assertThat(recovered.getAttribute(AttributeKey.stringKey("b"))).isEqualTo("2");
+    }
+  }
+
+  @Test
+  void getResource_virtualMachineError_resetsRefreshingFlagAndPreservesSlots() {
     TestClock clock = TestClock.create();
     AtomicReference<String> firstVal = new AtomicReference<>("v1");
     AtomicReference<Supplier<Resource>> secondSupplier = new AtomicReference<>(() -> RESOURCE_B);
 
-    SdkResourceProvider provider =
+    try (SdkResourceProvider provider =
         SdkResourceProvider.builder()
             .setClock(clock)
+            .setRefreshExecutor(Runnable::run)
             .addDetector(
                 () -> Resource.create(Attributes.of(AttributeKey.stringKey("a"), firstVal.get())),
                 Duration.ofSeconds(10),
                 "first")
             .addDetector(() -> secondSupplier.get().get(), Duration.ofSeconds(10), "second")
-            .build();
+            .build()) {
 
-    Resource initial = provider.getResource();
-    assertThat(initial.getAttribute(AttributeKey.stringKey("a"))).isEqualTo("v1");
+      Resource initial = provider.getResource();
+      firstVal.set("v2");
+      secondSupplier.set(() -> {
+        throw new VirtualMachineError("fatal") {};
+      });
+      clock.advance(Duration.ofSeconds(10));
 
-    firstVal.set("v2");
-    secondSupplier.set(() -> {
-      throw new LinkageError("fatal");
-    });
-    clock.advance(Duration.ofSeconds(10));
+      assertThatThrownBy(provider::getResource).isInstanceOf(VirtualMachineError.class);
 
-    assertThatThrownBy(provider::getResource).isInstanceOf(LinkageError.class);
-
-    // Recovering on the next read must still apply firstVal="v2" cleanly instead of leaving
-    // slots[0] committed ahead of snapshot.resource.
-    secondSupplier.set(() -> RESOURCE_B);
-    Resource recovered = provider.getResource();
-    assertThat(recovered.getAttribute(AttributeKey.stringKey("a"))).isEqualTo("v2");
-    assertThat(recovered.getAttribute(AttributeKey.stringKey("b"))).isEqualTo("2");
+      secondSupplier.set(() -> RESOURCE_B);
+      assertThat(provider.getResource()).isSameAs(initial);
+      Resource recovered = provider.getResource();
+      assertThat(recovered.getAttribute(AttributeKey.stringKey("a"))).isEqualTo("v2");
+      assertThat(recovered.getAttribute(AttributeKey.stringKey("b"))).isEqualTo("2");
+    }
   }
 
   @ParameterizedTest
@@ -593,28 +698,32 @@ class SdkResourceProviderTest {
   void getResource_runtimeFailurePreservesPreviousResource(Supplier<Resource> failingSupplier) {
     TestClock clock = TestClock.create();
     AtomicReference<Supplier<Resource>> current = new AtomicReference<>(() -> RESOURCE_A);
-    SdkResourceProvider provider =
+    try (SdkResourceProvider provider =
         SdkResourceProvider.builder()
             .setClock(clock)
+            .setRefreshExecutor(Runnable::run)
             .addDetector(() -> current.get().get(), Duration.ofSeconds(10), "flaky")
-            .build();
+            .build()) {
 
-    assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
 
-    current.set(failingSupplier);
-    clock.advance(Duration.ofSeconds(10));
-    assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
-    assertThat(logs.getEvents())
-        .anySatisfy(event -> assertThat(event.getMessage()).contains("ResourceDetector [flaky]"));
+      current.set(failingSupplier);
+      clock.advance(Duration.ofSeconds(10));
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
+      assertThat(logs.getEvents())
+          .anySatisfy(event -> assertThat(event.getMessage()).contains("ResourceDetector [flaky]"));
 
-    // Cooldown prevents hot-looping retries before the next TTL window even if recovery is ready
-    current.set(() -> RESOURCE_B);
-    clock.advance(Duration.ofSeconds(5));
-    assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
+      // Cooldown prevents hot-looping retries before the next TTL window even if recovery is ready
+      current.set(() -> RESOURCE_B);
+      clock.advance(Duration.ofSeconds(5));
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
 
-    // Recovers cleanly once the next TTL window expires
-    clock.advance(Duration.ofSeconds(5));
-    assertThat(provider.getResource()).isEqualTo(RESOURCE_B);
+      // Recovers cleanly once the next TTL window expires (stale on trigger, updated next read)
+      clock.advance(Duration.ofSeconds(5));
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_B);
+    }
   }
 
   private static Stream<Arguments> runtimeFailureModes() {
@@ -635,52 +744,156 @@ class SdkResourceProviderTest {
   }
 
   @Test
-  void getResource_concurrentRefresh_nonBlockingSingleFlight() throws Exception {
+  void getResource_concurrentRefresh_nonBlockingSingleFlightOnWorker() throws Exception {
     TestClock clock = TestClock.create();
     AtomicInteger invocations = new AtomicInteger();
     CountDownLatch refreshStarted = new CountDownLatch(1);
     CountDownLatch allowRefreshFinish = new CountDownLatch(1);
-    ExecutorService executor = Executors.newSingleThreadExecutor();
-    try {
-      SdkResourceProvider provider =
-          SdkResourceProvider.builder()
-              .setClock(clock)
-              .addDetector(
-                  () -> {
-                    int call = invocations.incrementAndGet();
-                    if (call == 1) {
-                      return RESOURCE_A;
+    AtomicReference<Thread> workerThread = new AtomicReference<>();
+
+    try (SdkResourceProvider provider =
+        SdkResourceProvider.builder()
+            .setClock(clock)
+            .addDetector(
+                () -> {
+                  int call = invocations.incrementAndGet();
+                  if (call == 1) {
+                    return RESOURCE_A;
+                  }
+                  workerThread.set(Thread.currentThread());
+                  refreshStarted.countDown();
+                  try {
+                    if (!allowRefreshFinish.await(10, TimeUnit.SECONDS)) {
+                      throw new IllegalStateException("timed out waiting for test latch");
                     }
-                    refreshStarted.countDown();
-                    try {
-                      if (!allowRefreshFinish.await(10, TimeUnit.SECONDS)) {
-                        throw new IllegalStateException("timed out waiting for test latch");
-                      }
-                    } catch (InterruptedException e) {
-                      Thread.currentThread().interrupt();
-                      throw new IllegalStateException(e);
-                    }
-                    return RESOURCE_B;
-                  },
-                  Duration.ofSeconds(10),
-                  "blocking")
-              .build();
+                  } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                  }
+                  return RESOURCE_B;
+                },
+                Duration.ofSeconds(10),
+                "blocking")
+            .build()) {
 
       clock.advance(Duration.ofSeconds(10));
-      Future<Resource> refreshingFuture = executor.submit(provider::getResource);
+      // Triggering read must return immediately with stale resource while background worker runs.
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
       assertThat(refreshStarted.await(5, TimeUnit.SECONDS)).isTrue();
+      assertThat(workerThread.get()).isNotSameAs(Thread.currentThread());
+      assertThat(workerThread.get().isDaemon()).isTrue();
+      assertThat(workerThread.get().getName()).startsWith("SdkResourceProvider");
 
-      // Concurrent caller must return the stale resource immediately without blocking
+      // Concurrent reads must return the stale resource immediately without launching a second
+      // task.
       assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
       assertThat(invocations.get()).isEqualTo(2);
 
       allowRefreshFinish.countDown();
-      assertThat(refreshingFuture.get(5, TimeUnit.SECONDS)).isEqualTo(RESOURCE_B);
-      assertThat(provider.getResource()).isEqualTo(RESOURCE_B);
+      await().untilAsserted(() -> assertThat(provider.getResource()).isEqualTo(RESOURCE_B));
       assertThat(invocations.get()).isEqualTo(2);
-    } finally {
-      executor.shutdownNow();
     }
+  }
+
+  @Test
+  void shutdown_cancelsInFlightRefreshQuietlyAndIsIdempotent() throws Exception {
+    TestClock clock = TestClock.create();
+    AtomicInteger invocations = new AtomicInteger();
+    CountDownLatch refreshStarted = new CountDownLatch(1);
+    CountDownLatch releaseWait = new CountDownLatch(1);
+    AtomicBoolean interrupted = new AtomicBoolean();
+
+    SdkResourceProvider provider =
+        SdkResourceProvider.builder()
+            .setClock(clock)
+            .addDetector(
+                () -> {
+                  int call = invocations.incrementAndGet();
+                  if (call == 1) {
+                    return RESOURCE_A;
+                  }
+                  refreshStarted.countDown();
+                  try {
+                    releaseWait.await(10, TimeUnit.SECONDS);
+                  } catch (InterruptedException e) {
+                    interrupted.set(true);
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                  }
+                  return RESOURCE_B;
+                },
+                Duration.ofSeconds(10),
+                "slow")
+            .build();
+
+    clock.advance(Duration.ofSeconds(10));
+    assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
+    assertThat(refreshStarted.await(5, TimeUnit.SECONDS)).isTrue();
+
+    assertThat(provider.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
+    assertThat(interrupted.get()).isTrue();
+    assertThat(provider.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
+
+    clock.advance(Duration.ofSeconds(20));
+    assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
+    assertThat(invocations.get()).isEqualTo(2);
+    assertThat(logs.getEvents())
+        .noneSatisfy(event -> assertThat(event.getLevel()).isEqualTo(Level.WARN));
+  }
+
+  @Test
+  @SuppressLogger(SdkResourceProvider.class)
+  void getResource_executorRejection_recoversRefreshingFlagAndHandlesShutdownRace() {
+    TestClock clock = TestClock.create();
+    AtomicInteger execCalls = new AtomicInteger();
+    AtomicReference<String> value = new AtomicReference<>("v1");
+    Executor flakyExecutor =
+        task -> {
+          if (execCalls.incrementAndGet() == 1) {
+            throw new RejectedExecutionException("busy");
+          }
+          task.run();
+        };
+
+    try (SdkResourceProvider provider =
+        SdkResourceProvider.builder()
+            .setClock(clock)
+            .setRefreshExecutor(flakyExecutor)
+            .addDetector(
+                () -> Resource.create(Attributes.of(AttributeKey.stringKey("k"), value.get())),
+                Duration.ofSeconds(10),
+                "retryable")
+            .build()) {
+
+      value.set("v2");
+      clock.advance(Duration.ofSeconds(10));
+
+      assertThat(provider.getResource().getAttribute(AttributeKey.stringKey("k"))).isEqualTo("v1");
+      assertThat(logs.getEvents())
+          .anySatisfy(
+              event -> assertThat(event.getMessage()).contains("Async resource refresh rejected."));
+
+      // Refreshing flag must be cleared so subsequent read retries cleanly.
+      assertThat(provider.getResource().getAttribute(AttributeKey.stringKey("k"))).isEqualTo("v1");
+      assertThat(provider.getResource().getAttribute(AttributeKey.stringKey("k"))).isEqualTo("v2");
+    }
+
+    TestClock raceClock = TestClock.create();
+    AtomicReference<SdkResourceProvider> providerRef = new AtomicReference<>();
+    SdkResourceProvider racingProvider =
+        SdkResourceProvider.builder()
+            .setClock(raceClock)
+            .setRefreshExecutor(task -> {
+              providerRef.get().shutdown();
+              throw new RejectedExecutionException("shutting down");
+            })
+            .addDetector(() -> RESOURCE_A, Duration.ofSeconds(10), "race")
+            .build();
+    providerRef.set(racingProvider);
+    raceClock.advance(Duration.ofSeconds(10));
+
+    assertThat(racingProvider.getResource()).isEqualTo(RESOURCE_A);
+    assertThat(racingProvider.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
   }
 
   @Test
@@ -700,20 +913,23 @@ class SdkResourceProviderTest {
         };
     AtomicReference<Resource> current = new AtomicReference<>(RESOURCE_A);
 
-    SdkResourceProvider provider =
+    try (SdkResourceProvider provider =
         SdkResourceProvider.builder()
             .setClock(wrappingClock)
+            .setRefreshExecutor(Runnable::run)
             .addDetector(current::get, Duration.ofSeconds(10), "wrapping")
-            .build();
+            .build()) {
 
-    assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
 
-    current.set(RESOURCE_B);
-    nanoTime.addAndGet(Duration.ofSeconds(6).toNanos()); // Wraps past Long.MAX_VALUE
-    assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
+      current.set(RESOURCE_B);
+      nanoTime.addAndGet(Duration.ofSeconds(6).toNanos()); // Wraps past Long.MAX_VALUE
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
 
-    nanoTime.addAndGet(Duration.ofSeconds(4).toNanos());
-    assertThat(provider.getResource()).isEqualTo(RESOURCE_B);
+      nanoTime.addAndGet(Duration.ofSeconds(4).toNanos());
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_B);
+    }
   }
 
   private static final class CountingDetector implements ResourceDetector {

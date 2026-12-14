@@ -12,6 +12,7 @@ import io.opentelemetry.sdk.resources.Resource;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Executor;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
 
@@ -26,6 +27,7 @@ public final class SdkResourceProviderBuilder {
 
   private final List<ResourceDetector> detectors = new ArrayList<>();
   private Clock clock = Clock.getDefault();
+  @Nullable private Executor refreshExecutor;
 
   SdkResourceProviderBuilder() {}
 
@@ -57,10 +59,10 @@ public final class SdkResourceProviderBuilder {
   /**
    * Adds a refreshable {@link Resource} detector with no name.
    *
-   * <p>The supplier is invoked once during {@link #build()} and re-invoked synchronously on the
-   * triggering {@link SdkResourceProvider#getResource()} caller thread when {@code refreshInterval}
-   * elapses. Suppliers should return promptly from local state rather than performing blocking I/O
-   * directly inside {@link Supplier#get()}.
+   * <p>The supplier is invoked once during {@link #build()} and re-invoked asynchronously on a
+   * background worker thread after {@code refreshInterval} elapses when {@link
+   * SdkResourceProvider#getResource()} is called. Suppliers should return promptly rather than
+   * stalling refreshes indefinitely inside {@link Supplier#get()}.
    *
    * @param resourceSupplier supplier invoked to obtain the detector's {@link Resource}
    * @param refreshInterval minimum positive duration between refreshes
@@ -75,10 +77,10 @@ public final class SdkResourceProviderBuilder {
    * Adds a refreshable {@link Resource} detector. Resources are merged in the order detectors are
    * added, with later-added attributes winning on conflict (per {@link Resource#merge}).
    *
-   * <p>The supplier is invoked once during {@link #build()} and re-invoked synchronously on the
-   * triggering {@link SdkResourceProvider#getResource()} caller thread when {@code refreshInterval}
-   * elapses. Suppliers should return promptly from local state rather than performing blocking I/O
-   * directly inside {@link Supplier#get()}.
+   * <p>The supplier is invoked once during {@link #build()} and re-invoked asynchronously on a
+   * background worker thread after {@code refreshInterval} elapses when {@link
+   * SdkResourceProvider#getResource()} is called. Suppliers should return promptly rather than
+   * stalling refreshes indefinitely inside {@link Supplier#get()}.
    *
    * @param resourceSupplier supplier invoked to obtain the detector's {@link Resource}
    * @param refreshInterval minimum positive duration between refreshes
@@ -104,6 +106,12 @@ public final class SdkResourceProviderBuilder {
     return this;
   }
 
+  // Visible for testing
+  SdkResourceProviderBuilder setRefreshExecutor(Executor refreshExecutor) {
+    this.refreshExecutor = requireNonNull(refreshExecutor, "refreshExecutor");
+    return this;
+  }
+
   /**
    * Returns a new {@link SdkResourceProvider}.
    *
@@ -115,6 +123,6 @@ public final class SdkResourceProviderBuilder {
       throw new IllegalStateException(
           "At least one Resource must be added via addConstantResource or addDetector before calling build().");
     }
-    return SdkResourceProvider.createFromDetectors(detectors, clock);
+    return SdkResourceProvider.createFromDetectors(detectors, clock, refreshExecutor);
   }
 }
