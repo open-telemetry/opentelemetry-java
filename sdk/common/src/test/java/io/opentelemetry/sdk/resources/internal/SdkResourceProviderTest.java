@@ -601,24 +601,36 @@ class SdkResourceProviderTest {
 
   @ParameterizedTest
   @MethodSource("fatalErrors")
-  void getResource_fatalError_propagatesHaltsRefreshesAndCompletesShutdown(
-      Error fatalError, Class<? extends Throwable> expectedType) {
+  void getResource_fatalErrorOnWorker_propagatesHaltsRefreshesAndCompletesShutdown(
+      Supplier<Error> fatalErrorFactory, Class<? extends Throwable> expectedType) throws Exception {
     TestClock clock = TestClock.create();
     AtomicInteger invocations = new AtomicInteger();
     AtomicReference<String> firstVal = new AtomicReference<>("v1");
     AtomicReference<Supplier<Resource>> secondSupplier = new AtomicReference<>(() -> RESOURCE_B);
-
+    AtomicReference<Thread> workerThread = new AtomicReference<>();
+    AtomicReference<Throwable> caughtFatal = new AtomicReference<>();
+    CountDownLatch fatalUncaught = new CountDownLatch(1);
+    Thread.UncaughtExceptionHandler previousHandler = Thread.getDefaultUncaughtExceptionHandler();
+    Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+      if (thread.equals(workerThread.get())) {
+        caughtFatal.set(throwable);
+        fatalUncaught.countDown();
+      } else if (previousHandler != null) {
+        previousHandler.uncaughtException(thread, throwable);
+      }
+    });
     try (SdkResourceProvider provider =
         SdkResourceProvider.builder()
             .setClock(clock)
-            .setRefreshExecutor(Runnable::run)
             .addDetector(
                 () -> Resource.create(Attributes.of(AttributeKey.stringKey("a"), firstVal.get())),
                 Duration.ofSeconds(10),
                 "first")
             .addDetector(
                 () -> {
-                  invocations.incrementAndGet();
+                  if (invocations.incrementAndGet() > 1) {
+                    workerThread.set(Thread.currentThread());
+                  }
                   return secondSupplier.get().get();
                 },
                 Duration.ofSeconds(10),
@@ -629,14 +641,17 @@ class SdkResourceProviderTest {
       assertThat(initial.getAttribute(AttributeKey.stringKey("a"))).isEqualTo("v1");
       assertThat(invocations.get()).isEqualTo(1);
 
+      Error expectedFatal = fatalErrorFactory.get();
       firstVal.set("v2");
       secondSupplier.set(() -> {
-        throw fatalError;
+        throw expectedFatal;
       });
       clock.advance(Duration.ofSeconds(10));
 
-      assertThatThrownBy(provider::getResource).isInstanceOf(expectedType);
-      assertThat(invocations.get()).isEqualTo(2);
+      assertThat(provider.getResource()).isSameAs(initial);
+      assertThat(fatalUncaught.await(5, TimeUnit.SECONDS)).isTrue();
+      assertThat(caughtFatal.get()).isSameAs(expectedFatal).isInstanceOf(expectedType);
+      await().until(() -> !workerThread.get().isAlive());
 
       // Fatal worker termination must halt subsequent refresh scheduling rather than respawning,
       // while safely serving the cached resource and completing shutdown cleanly.
@@ -645,16 +660,184 @@ class SdkResourceProviderTest {
       assertThat(provider.getResource()).isSameAs(initial);
       assertThat(invocations.get()).isEqualTo(2);
       assertThat(provider.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
+    } finally {
+      Thread.setDefaultUncaughtExceptionHandler(previousHandler);
     }
   }
 
   private static Stream<Arguments> fatalErrors() {
     return Stream.of(
         Arguments.argumentSet(
-            "LinkageError", new LinkageError("missing optional linkage"), LinkageError.class),
+            "LinkageError",
+            (Supplier<Error>) () -> new LinkageError("missing optional linkage"),
+            LinkageError.class),
         Arguments.argumentSet(
-            "VirtualMachineError", new VirtualMachineError("fatal") {}, VirtualMachineError.class),
-        Arguments.argumentSet("ThreadDeath", new ThreadDeath(), ThreadDeath.class));
+            "VirtualMachineError",
+            (Supplier<Error>) () -> new VirtualMachineError("fatal") {},
+            VirtualMachineError.class),
+        Arguments.argumentSet(
+            "ThreadDeath", (Supplier<Error>) ThreadDeath::new, ThreadDeath.class));
+  }
+
+  @Test
+  @SuppressLogger(SdkResourceProvider.class)
+  void getResource_nonFatalErrorEscapingRefreshSlots_appliesCooldownAndRecovers() {
+    AtomicLong nanoTime = new AtomicLong(0);
+    AtomicBoolean armWorkerClockFailure = new AtomicBoolean(true);
+    AtomicBoolean failNextNanoTime = new AtomicBoolean(false);
+    Clock flakyClock =
+        new Clock() {
+          @Override
+          public long now() {
+            return nanoTime.get();
+          }
+
+          @Override
+          public long nanoTime() {
+            if (failNextNanoTime.compareAndSet(true, false)) {
+              throw new IllegalStateException("clock failure inside refreshSlots");
+            }
+            return nanoTime.get();
+          }
+        };
+    AtomicInteger invocations = new AtomicInteger();
+    AtomicReference<Resource> current = new AtomicReference<>(RESOURCE_A);
+
+    try (SdkResourceProvider provider =
+        SdkResourceProvider.builder()
+            .setClock(flakyClock)
+            .setRefreshExecutor(task -> {
+              if (armWorkerClockFailure.compareAndSet(true, false)) {
+                failNextNanoTime.set(true);
+              }
+              task.run();
+            })
+            .addDetector(
+                () -> {
+                  invocations.incrementAndGet();
+                  return current.get();
+                },
+                Duration.ofSeconds(10),
+                "recoverable")
+            .build()) {
+
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
+      assertThat(invocations.get()).isEqualTo(1);
+
+      // TTL expires: refreshSlots() fails with a non-fatal exception, logs, and schedules a 10s
+      // cooldown without halting future refreshes.
+      current.set(RESOURCE_B);
+      nanoTime.addAndGet(Duration.ofSeconds(10).toNanos());
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
+      assertThat(invocations.get()).isEqualTo(1);
+      assertThat(logs.getEvents())
+          .anySatisfy(event ->
+              assertThat(event.getMessage())
+                  .contains("Unexpected failure refreshing ResourceDetectors."));
+
+      // Within cooldown window (t=15s): no retry occurs.
+      nanoTime.addAndGet(Duration.ofSeconds(5).toNanos());
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
+      assertThat(invocations.get()).isEqualTo(1);
+
+      // Once cooldown elapses (t=20s): next refresh runs and updates the cached resource.
+      nanoTime.addAndGet(Duration.ofSeconds(5).toNanos());
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
+      assertThat(invocations.get()).isEqualTo(2);
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_B);
+    }
+  }
+
+  @Test
+  @SuppressLogger(SdkResourceProvider.class)
+  void getResource_nonFatalErrorEscapingRefreshSlots_updatesPerSlotCooldownIndependently() {
+    AtomicLong nanoTime = new AtomicLong(0);
+    AtomicBoolean armWorkerClockFailure = new AtomicBoolean(true);
+    AtomicBoolean failNextNanoTime = new AtomicBoolean(false);
+    Clock flakyClock =
+        new Clock() {
+          @Override
+          public long now() {
+            return nanoTime.get();
+          }
+
+          @Override
+          public long nanoTime() {
+            if (failNextNanoTime.compareAndSet(true, false)) {
+              throw new IllegalStateException("clock failure inside refreshSlots");
+            }
+            return nanoTime.get();
+          }
+        };
+    AtomicInteger fastInvocations = new AtomicInteger();
+    AtomicInteger slowInvocations = new AtomicInteger();
+    AtomicReference<String> fastVal = new AtomicReference<>("fast-1");
+    AtomicReference<String> slowVal = new AtomicReference<>("slow-1");
+
+    try (SdkResourceProvider provider =
+        SdkResourceProvider.builder()
+            .setClock(flakyClock)
+            .setRefreshExecutor(task -> {
+              if (armWorkerClockFailure.compareAndSet(true, false)) {
+                failNextNanoTime.set(true);
+              }
+              task.run();
+            })
+            .addDetector(
+                () -> {
+                  fastInvocations.incrementAndGet();
+                  return Resource.create(
+                      Attributes.of(AttributeKey.stringKey("fast"), fastVal.get()));
+                },
+                Duration.ofSeconds(10),
+                "fast")
+            .addDetector(
+                () -> {
+                  slowInvocations.incrementAndGet();
+                  return Resource.create(
+                      Attributes.of(AttributeKey.stringKey("slow"), slowVal.get()));
+                },
+                Duration.ofMinutes(60),
+                "slow")
+            .build()) {
+
+      // Advance to t=60m so both the 10s fast detector and 60m slow detector are due.
+      fastVal.set("fast-2");
+      slowVal.set("slow-2");
+      nanoTime.addAndGet(Duration.ofMinutes(60).toNanos());
+      assertThat(provider.getResource().getAttribute(AttributeKey.stringKey("fast")))
+          .isEqualTo("fast-1");
+      assertThat(fastInvocations.get()).isEqualTo(1);
+      assertThat(slowInvocations.get()).isEqualTo(1);
+
+      // Snapshot cooldown is min(10s, 60m) = 10s, and slow slot deadline is pushed to +60m.
+      nanoTime.addAndGet(Duration.ofSeconds(5).toNanos());
+      assertThat(provider.getResource().getAttribute(AttributeKey.stringKey("fast")))
+          .isEqualTo("fast-1");
+      assertThat(fastInvocations.get()).isEqualTo(1);
+      assertThat(slowInvocations.get()).isEqualTo(1);
+
+      // At t=60m+10s only the 10s fast detector runs; the 60m slow detector remains in cooldown.
+      nanoTime.addAndGet(Duration.ofSeconds(5).toNanos());
+      assertThat(provider.getResource().getAttribute(AttributeKey.stringKey("fast")))
+          .isEqualTo("fast-1");
+      Resource afterFastCooldown = provider.getResource();
+      assertThat(afterFastCooldown.getAttribute(AttributeKey.stringKey("fast")))
+          .isEqualTo("fast-2");
+      assertThat(afterFastCooldown.getAttribute(AttributeKey.stringKey("slow")))
+          .isEqualTo("slow-1");
+      assertThat(fastInvocations.get()).isEqualTo(2);
+      assertThat(slowInvocations.get()).isEqualTo(1);
+
+      // At t=120m the 60m slow detector cooldown expires and refreshes.
+      nanoTime.addAndGet(Duration.ofMinutes(59).plusSeconds(50).toNanos());
+      assertThat(provider.getResource().getAttribute(AttributeKey.stringKey("slow")))
+          .isEqualTo("slow-1");
+      Resource afterSlowCooldown = provider.getResource();
+      assertThat(afterSlowCooldown.getAttribute(AttributeKey.stringKey("slow")))
+          .isEqualTo("slow-2");
+      assertThat(slowInvocations.get()).isEqualTo(2);
+    }
   }
 
   @ParameterizedTest
