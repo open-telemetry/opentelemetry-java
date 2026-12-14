@@ -8,7 +8,10 @@ package io.opentelemetry.sdk.extension.incubator.trace;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.opentelemetry.api.trace.SpanContext;
@@ -244,6 +247,41 @@ class ParallelBatchSpanProcessorTest {
     assertThat(processor.shutdown().join(10, TimeUnit.SECONDS).isSuccess()).isTrue();
     assertThat(attempts.get()).isEqualTo(4);
     assertThat(exporter.exported).containsExactly(last.toSpanData());
+  }
+
+  @Test
+  void repeatedShutdownWaitsForPendingExport() throws InterruptedException {
+    SpanExporter exporter = mock(SpanExporter.class);
+    CountDownLatch started = new CountDownLatch(1);
+    CompletableResultCode pending = new CompletableResultCode();
+    when(exporter.export(anyCollection()))
+        .thenAnswer(invocation -> {
+          started.countDown();
+          return pending;
+        });
+    when(exporter.shutdown()).thenReturn(CompletableResultCode.ofSuccess());
+    ParallelBatchSpanProcessor processor =
+        ParallelBatchSpanProcessor.builder(exporter)
+            .setNumWorkers(1)
+            .setMaxExportBatchSize(1)
+            .setExporterTimeout(Duration.ZERO)
+            .build();
+    CompletableResultCode first;
+    try {
+      processor.onEnd(span(true));
+      assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
+      first = processor.shutdown();
+      CompletableResultCode second = processor.shutdown();
+      assertThat(first.isDone()).isFalse();
+      assertThat(second.isDone()).isFalse();
+      assertThat(second).isSameAs(first);
+      verify(exporter, never()).shutdown();
+    } finally {
+      pending.succeed();
+      processor.shutdown().join(10, TimeUnit.SECONDS);
+    }
+    assertThat(first.isSuccess()).isTrue();
+    verify(exporter).shutdown();
   }
 
   @Test

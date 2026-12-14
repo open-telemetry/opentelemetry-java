@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Experimental parallel batch span processor for high-throughput scenarios.
@@ -47,6 +48,7 @@ public final class ParallelBatchSpanProcessor implements SpanProcessor {
   private final List<Worker> workers;
   private final SpanExporter spanExporter;
   private final AtomicInteger workerIndex = new AtomicInteger(0);
+  private final AtomicReference<CompletableResultCode> shutdownResult = new AtomicReference<>();
 
   /**
    * Returns a new {@link ParallelBatchSpanProcessor} with default configuration.
@@ -106,6 +108,9 @@ public final class ParallelBatchSpanProcessor implements SpanProcessor {
   @Override
   public CompletableResultCode shutdown() {
     CompletableResultCode result = new CompletableResultCode();
+    if (!shutdownResult.compareAndSet(null, result)) {
+      return requireNonNull(shutdownResult.get());
+    }
     AtomicInteger pendingWorkers = new AtomicInteger(workers.size());
     AtomicBoolean hasFlushFailure = new AtomicBoolean(false);
 
