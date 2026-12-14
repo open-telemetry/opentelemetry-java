@@ -599,9 +599,10 @@ class SdkResourceProviderTest {
     }
   }
 
-  @Test
-  @SuppressLogger(SdkResourceProvider.class)
-  void getResource_linkageErrorOnWorker_appliesCooldownPreservesSlotsAndRecovers() {
+  @ParameterizedTest
+  @MethodSource("fatalErrors")
+  void getResource_fatalError_propagatesHaltsRefreshesAndCompletesShutdown(
+      Error fatalError, Class<? extends Throwable> expectedType) {
     TestClock clock = TestClock.create();
     AtomicInteger invocations = new AtomicInteger();
     AtomicReference<String> firstVal = new AtomicReference<>("v1");
@@ -630,66 +631,30 @@ class SdkResourceProviderTest {
 
       firstVal.set("v2");
       secondSupplier.set(() -> {
-        throw new LinkageError("missing optional linkage");
+        throw fatalError;
       });
       clock.advance(Duration.ofSeconds(10));
 
-      // Triggering read returns stale without crashing; worker catches LinkageError and applies
-      // cooldown without leaving slot 0 partially committed ahead of snapshot.
-      assertThat(provider.getResource()).isSameAs(initial);
+      assertThatThrownBy(provider::getResource).isInstanceOf(expectedType);
       assertThat(invocations.get()).isEqualTo(2);
-      assertThat(logs.getEvents())
-          .anySatisfy(event ->
-              assertThat(event.getMessage())
-                  .contains("Unexpected failure refreshing ResourceDetectors."));
 
+      // Fatal worker termination must halt subsequent refresh scheduling rather than respawning,
+      // while safely serving the cached resource and completing shutdown cleanly.
       secondSupplier.set(() -> RESOURCE_B);
-      clock.advance(Duration.ofSeconds(5));
+      clock.advance(Duration.ofSeconds(10));
       assertThat(provider.getResource()).isSameAs(initial);
       assertThat(invocations.get()).isEqualTo(2);
-
-      // Recovering on the next TTL window still applies firstVal="v2" cleanly.
-      clock.advance(Duration.ofSeconds(5));
-      assertThat(provider.getResource()).isSameAs(initial);
-      assertThat(invocations.get()).isEqualTo(3);
-      Resource recovered = provider.getResource();
-      assertThat(recovered.getAttribute(AttributeKey.stringKey("a"))).isEqualTo("v2");
-      assertThat(recovered.getAttribute(AttributeKey.stringKey("b"))).isEqualTo("2");
+      assertThat(provider.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
     }
   }
 
-  @Test
-  void getResource_virtualMachineError_resetsRefreshingFlagAndPreservesSlots() {
-    TestClock clock = TestClock.create();
-    AtomicReference<String> firstVal = new AtomicReference<>("v1");
-    AtomicReference<Supplier<Resource>> secondSupplier = new AtomicReference<>(() -> RESOURCE_B);
-
-    try (SdkResourceProvider provider =
-        SdkResourceProvider.builder()
-            .setClock(clock)
-            .setRefreshExecutor(Runnable::run)
-            .addDetector(
-                () -> Resource.create(Attributes.of(AttributeKey.stringKey("a"), firstVal.get())),
-                Duration.ofSeconds(10),
-                "first")
-            .addDetector(() -> secondSupplier.get().get(), Duration.ofSeconds(10), "second")
-            .build()) {
-
-      Resource initial = provider.getResource();
-      firstVal.set("v2");
-      secondSupplier.set(() -> {
-        throw new VirtualMachineError("fatal") {};
-      });
-      clock.advance(Duration.ofSeconds(10));
-
-      assertThatThrownBy(provider::getResource).isInstanceOf(VirtualMachineError.class);
-
-      secondSupplier.set(() -> RESOURCE_B);
-      assertThat(provider.getResource()).isSameAs(initial);
-      Resource recovered = provider.getResource();
-      assertThat(recovered.getAttribute(AttributeKey.stringKey("a"))).isEqualTo("v2");
-      assertThat(recovered.getAttribute(AttributeKey.stringKey("b"))).isEqualTo("2");
-    }
+  private static Stream<Arguments> fatalErrors() {
+    return Stream.of(
+        Arguments.argumentSet(
+            "LinkageError", new LinkageError("missing optional linkage"), LinkageError.class),
+        Arguments.argumentSet(
+            "VirtualMachineError", new VirtualMachineError("fatal") {}, VirtualMachineError.class),
+        Arguments.argumentSet("ThreadDeath", new ThreadDeath(), ThreadDeath.class));
   }
 
   @ParameterizedTest

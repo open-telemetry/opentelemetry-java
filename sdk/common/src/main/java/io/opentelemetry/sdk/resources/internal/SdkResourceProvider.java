@@ -57,6 +57,7 @@ public final class SdkResourceProvider implements Closeable {
   private final Object lock = new Object();
   private final AtomicBoolean refreshing = new AtomicBoolean(false);
   private final AtomicBoolean isShutdown = new AtomicBoolean(false);
+  private volatile boolean refreshHalted;
   private final CompletableResultCode shutdownResult = new CompletableResultCode();
   @Nullable private volatile Snapshot snapshot;
 
@@ -169,7 +170,7 @@ public final class SdkResourceProvider implements Closeable {
       return staticResource;
     }
     Snapshot current = requireNonNull(this.snapshot);
-    if (isShutdown.get()) {
+    if (isShutdown.get() || refreshHalted) {
       return current.resource;
     }
     if (clock.nanoTime() - current.nextRefreshNanos < 0) {
@@ -178,7 +179,7 @@ public final class SdkResourceProvider implements Closeable {
     if (!refreshing.compareAndSet(false, true)) {
       return current.resource;
     }
-    if (isShutdown.get()) {
+    if (isShutdown.get() || refreshHalted) {
       refreshing.set(false);
       completePendingShutdown();
       return current.resource;
@@ -249,14 +250,11 @@ public final class SdkResourceProvider implements Closeable {
     try {
       refreshSlots();
     } catch (Throwable t) {
-      if (t instanceof VirtualMachineError) {
-        throw (VirtualMachineError) t;
-      }
-      if (t instanceof ThreadDeath) {
-        throw (ThreadDeath) t;
-      }
+      // Halt future refreshes before propagating so ThreadPoolExecutor does not respawn and
+      // terminate workers on subsequent reads.
+      refreshHalted = true;
+      ThrowableUtil.propagateIfFatal(t);
       logFailure("Unexpected failure refreshing ResourceDetectors.", t);
-      advanceNextRefreshOnFailure();
     } finally {
       refreshing.set(false);
       completePendingShutdown();
@@ -314,32 +312,6 @@ public final class SdkResourceProvider implements Closeable {
       slots[i].nextRefreshNanos = updatedNextRefresh[i];
     }
     this.snapshot = new Snapshot(nextResource, minNextRefresh);
-  }
-
-  private void advanceNextRefreshOnFailure() {
-    Snapshot current = this.snapshot;
-    if (current == null || isShutdown.get()) {
-      return;
-    }
-    long now = clock.nanoTime();
-    long minNextRefresh = 0;
-    boolean initializedMin = false;
-    for (DetectorSlot slot : slots) {
-      if (slot.refreshIntervalNanos <= 0) {
-        continue;
-      }
-      long candidate =
-          now - slot.nextRefreshNanos >= 0
-              ? now + slot.refreshIntervalNanos
-              : slot.nextRefreshNanos;
-      if (!initializedMin || candidate - minNextRefresh < 0) {
-        minNextRefresh = candidate;
-        initializedMin = true;
-      }
-    }
-    if (initializedMin) {
-      this.snapshot = new Snapshot(current.resource, minNextRefresh);
-    }
   }
 
   @Nullable
