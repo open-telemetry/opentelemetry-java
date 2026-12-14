@@ -44,25 +44,22 @@ class BatchSpanProcessorExporterTimeoutTest {
 
   @Test
   @Timeout(10)
-  void exportTimeoutWithBlockingExporter() {
-    // This test verifies that the export timeout is actually enforced when the exporter blocks.
-    // The exporter's export() runs on a separate thread, so the timeout can trigger.
-    // Without the fix, the worker thread blocks forever waiting for the exporter to return.
-    int exporterTimeoutMillis = 2;
-
-    AtomicBoolean exportCompleted = new AtomicBoolean(false);
+  void exportTimeoutWithBlockingExporter() throws InterruptedException {
+    CountDownLatch exportStarted = new CountDownLatch(1);
+    CountDownLatch exportInterrupted = new CountDownLatch(1);
 
     SpanExporter blockingExporter =
         new SpanExporter() {
           @Override
           public CompletableResultCode export(Collection<SpanData> spans) {
-            // Simulate a blocking exporter that never completes
+            exportStarted.countDown();
             try {
-              Thread.sleep(10000); // Sleep for 10 seconds - much longer than our 2s timeout
+              new CountDownLatch(1).await();
             } catch (InterruptedException e) {
               Thread.currentThread().interrupt();
+              exportInterrupted.countDown();
+              return CompletableResultCode.ofFailure();
             }
-            exportCompleted.set(true);
             return CompletableResultCode.ofSuccess();
           }
 
@@ -79,7 +76,7 @@ class BatchSpanProcessorExporterTimeoutTest {
 
     bsp =
         BatchSpanProcessor.builder(blockingExporter)
-            .setExporterTimeout(Duration.ofMillis(exporterTimeoutMillis))
+            .setExporterTimeout(Duration.ofMillis(100))
             .setScheduleDelay(Duration.ofMillis(1))
             .setMaxQueueSize(10)
             .setMaxExportBatchSize(1)
@@ -92,25 +89,9 @@ class BatchSpanProcessorExporterTimeoutTest {
     Span span = tracer.spanBuilder(SPAN_NAME).startSpan();
     span.end();
 
-    // Wait a bit for the scheduler to trigger an export
-    try {
-      Thread.sleep(100);
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-    }
-
-    // Try to shutdown - this should complete within the timeout, not wait forever
-    long start = System.currentTimeMillis();
-    CompletableResultCode shutdownResult = bsp.shutdown();
-    shutdownResult.join(5, TimeUnit.SECONDS); // Use a generous timeout to verify the fix
-    long elapsed = System.currentTimeMillis() - start;
-
-    // With the fix: shutdown completes within ~2 seconds (the export timeout)
-    // Without the fix: shutdown would wait for the full 10 seconds (blocking exporter)
-    // We use 4 seconds as threshold to account for some overhead
-    assertThat(elapsed).isLessThan(4000);
-    assertThat(shutdownResult.isSuccess()).isTrue();
-    assertThat(exportCompleted).isFalse(); // The blocking export should have been interrupted
+    assertThat(exportStarted.await(2, TimeUnit.SECONDS)).isTrue();
+    assertThat(bsp.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
+    assertThat(exportInterrupted.await(2, TimeUnit.SECONDS)).isTrue();
   }
 
   @Test
