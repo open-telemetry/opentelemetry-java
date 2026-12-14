@@ -31,8 +31,9 @@ import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
+import java.util.logging.Level;
 import java.util.logging.Logger;
-import javax.annotation.Nullable;
 import javax.annotation.concurrent.ThreadSafe;
 
 /** The SDK implementation of {@link OpenTelemetry}. */
@@ -144,19 +145,26 @@ public class OpenTelemetrySdk implements OpenTelemetry, Closeable {
   private Set<SdkResourceProvider> collectResourceProviders() {
     Set<SdkResourceProvider> providers = Collections.newSetFromMap(new IdentityHashMap<>());
     providers.addAll(registeredResourceProviders);
-    addIfPresent(
-        providers, SdkTracerProviderUtil.getSdkResourceProvider(tracerProvider.unobfuscate()));
-    addIfPresent(
-        providers, SdkMeterProviderUtil.getSdkResourceProvider(meterProvider.unobfuscate()));
-    addIfPresent(
-        providers, SdkLoggerProviderUtil.getSdkResourceProvider(loggerProvider.unobfuscate()));
+    addSignalResourceProvider(
+        providers,
+        () -> SdkTracerProviderUtil.getSdkResourceProvider(tracerProvider.unobfuscate()));
+    addSignalResourceProvider(
+        providers, () -> SdkMeterProviderUtil.getSdkResourceProvider(meterProvider.unobfuscate()));
+    addSignalResourceProvider(
+        providers,
+        () -> SdkLoggerProviderUtil.getSdkResourceProvider(loggerProvider.unobfuscate()));
     return providers;
   }
 
-  private static void addIfPresent(
-      Set<SdkResourceProvider> providers, @Nullable SdkResourceProvider provider) {
-    if (provider != null) {
-      providers.add(provider);
+  private static void addSignalResourceProvider(
+      Set<SdkResourceProvider> providers, Supplier<SdkResourceProvider> providerSupplier) {
+    try {
+      SdkResourceProvider provider = providerSupplier.get();
+      if (provider != null) {
+        providers.add(provider);
+      }
+    } catch (RuntimeException e) {
+      LOGGER.log(Level.FINE, "Failed to resolve SdkResourceProvider for shutdown.", e);
     }
   }
 

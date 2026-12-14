@@ -513,6 +513,44 @@ class OpenTelemetrySdkTest {
     assertThat(divergedRp.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
   }
 
+  @Test
+  void shutdown_ignoresSignalResourceProviderReflectionFailure() throws Exception {
+    AtomicBoolean registeredInterrupted = new AtomicBoolean();
+    CountDownLatch registeredStarted = new CountDownLatch(1);
+    SdkResourceProvider registeredRp =
+        blockingResourceProvider("registered", registeredStarted, registeredInterrupted);
+    triggerRefresh(registeredRp, registeredStarted);
+    assertThat(registeredStarted.await(5, TimeUnit.SECONDS)).isTrue();
+
+    SdkTracerProvider failingTracerProvider =
+        mock(
+            SdkTracerProvider.class,
+            invocation -> {
+              if (invocation.getMethod().getName().equals("getSdkResourceProvider")) {
+                throw new IllegalStateException("blocked by JPMS or native config");
+              }
+              if (invocation.getMethod().getName().equals("shutdown")) {
+                return CompletableResultCode.ofSuccess();
+              }
+              return Mockito.RETURNS_DEFAULTS.answer(invocation);
+            });
+    when(meterProvider.shutdown()).thenReturn(CompletableResultCode.ofSuccess());
+    when(loggerProvider.shutdown()).thenReturn(CompletableResultCode.ofSuccess());
+
+    OpenTelemetrySdk sdk =
+        OpenTelemetrySdk.builder()
+            .setTracerProvider(failingTracerProvider)
+            .setMeterProvider(meterProvider)
+            .setLoggerProvider(loggerProvider)
+            .addResourceProvider(registeredRp)
+            .build();
+
+    assertThat(sdk.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
+    assertThat(registeredInterrupted.get()).isTrue();
+    verify(meterProvider).shutdown();
+    verify(loggerProvider).shutdown();
+  }
+
   private static void triggerRefresh(SdkResourceProvider provider, CountDownLatch started) {
     long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
     while (started.getCount() > 0 && System.nanoTime() < deadline) {

@@ -44,6 +44,7 @@ import javax.annotation.Nullable;
 public final class SdkResourceProvider implements Closeable {
 
   private static final Logger logger = Logger.getLogger(SdkResourceProvider.class.getName());
+  private static final long SHUTDOWN_TIMEOUT_MILLIS = 5_000;
   private static final DetectorSlot[] EMPTY_SLOTS = new DetectorSlot[0];
 
   private final ThrottlingLogger throttlingLogger = ThrottlingLogger.create(logger);
@@ -203,9 +204,11 @@ public final class SdkResourceProvider implements Closeable {
    * Initiates an orderly shutdown of any background refresh worker owned by this provider. Has no
    * effect if called more than once.
    *
-   * @return a {@link CompletableResultCode} that completes once background refresh work has stopped
+   * @return a {@link CompletableResultCode} that completes once background refresh work stops or
+   *     fails if an uninterruptible worker does not terminate within the shutdown grace period
    */
   public CompletableResultCode shutdown() {
+    ExecutorService executorToAwait = null;
     synchronized (lock) {
       if (!isShutdown.compareAndSet(false, true)) {
         logger.log(Level.INFO, "Multiple shutdown calls");
@@ -216,9 +219,40 @@ public final class SdkResourceProvider implements Closeable {
         if (!dropped.isEmpty()) {
           refreshing.set(false);
         }
+        if (refreshing.get() && !ownedExecutor.isTerminated()) {
+          executorToAwait = ownedExecutor;
+        }
       }
-      completePendingShutdownLocked();
-      return shutdownResult;
+      if (executorToAwait == null) {
+        shutdownResult.succeed();
+        return shutdownResult;
+      }
+    }
+    ExecutorService targetExecutor = executorToAwait;
+    Thread shutdownWaiter =
+        DaemonThreadFactory.create("SdkResourceProvider-shutdown")
+            .newThread(() -> awaitTerminationAndComplete(targetExecutor));
+    shutdownWaiter.start();
+    return shutdownResult;
+  }
+
+  private void awaitTerminationAndComplete(ExecutorService executor) {
+    try {
+      boolean terminated =
+          executor.awaitTermination(SHUTDOWN_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+      if (!terminated && !shutdownResult.isDone()) {
+        logger.log(
+            Level.WARNING,
+            "Resource refresh worker did not terminate within "
+                + SHUTDOWN_TIMEOUT_MILLIS
+                + " ms, proceeding with shutdown since worker threads are daemon threads.");
+        shutdownResult.fail();
+        return;
+      }
+      shutdownResult.succeed();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      shutdownResult.fail();
     }
   }
 
@@ -251,9 +285,13 @@ public final class SdkResourceProvider implements Closeable {
     try {
       refreshSlots();
     } catch (Throwable t) {
-      haltOnExit = true;
-      ThrowableUtil.propagateIfFatal(t);
-      haltOnExit = false;
+      try {
+        ThrowableUtil.propagateIfFatal(t);
+      } catch (Error fatal) {
+        haltOnExit = true;
+        logFatal(fatal);
+        throw fatal;
+      }
       logFailure("Unexpected failure refreshing ResourceDetectors.", t);
       advanceNextRefreshOnFailure();
     } finally {
@@ -264,6 +302,15 @@ public final class SdkResourceProvider implements Closeable {
       }
       refreshing.set(false);
       completePendingShutdown();
+    }
+  }
+
+  private void logFatal(Error fatal) {
+    try {
+      Level level = isShutdown.get() ? Level.FINE : Level.WARNING;
+      logger.log(level, "Fatal error refreshing ResourceDetectors; halting refreshes.", fatal);
+    } catch (RuntimeException | Error ignored) {
+      // Best-effort logging only; preserve original fatal error propagation.
     }
   }
 

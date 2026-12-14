@@ -14,6 +14,7 @@ import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.internal.testing.slf4j.SuppressLogger;
 import io.opentelemetry.sdk.common.Clock;
+import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.resources.ResourceBuilder;
 import io.opentelemetry.sdk.testing.time.TestClock;
@@ -601,7 +602,8 @@ class SdkResourceProviderTest {
 
   @ParameterizedTest
   @MethodSource("fatalErrors")
-  void getResource_fatalErrorOnWorker_propagatesHaltsRefreshesAndCompletesShutdown(
+  @SuppressLogger(SdkResourceProvider.class)
+  void getResource_fatalErrorOnWorker_propagatesLogsHaltsRefreshesAndCompletesShutdown(
       Supplier<Error> fatalErrorFactory, Class<? extends Throwable> expectedType) throws Exception {
     TestClock clock = TestClock.create();
     AtomicInteger invocations = new AtomicInteger();
@@ -652,6 +654,10 @@ class SdkResourceProviderTest {
       assertThat(fatalUncaught.await(5, TimeUnit.SECONDS)).isTrue();
       assertThat(caughtFatal.get()).isSameAs(expectedFatal).isInstanceOf(expectedType);
       await().until(() -> !workerThread.get().isAlive());
+      assertThat(logs.getEvents())
+          .anySatisfy(event ->
+              assertThat(event.getMessage())
+                  .contains("Fatal error refreshing ResourceDetectors; halting refreshes."));
 
       // Fatal worker termination must halt subsequent refresh scheduling rather than respawning,
       // while safely serving the cached resource and completing shutdown cleanly.
@@ -987,6 +993,61 @@ class SdkResourceProviderTest {
     assertThat(invocations.get()).isEqualTo(2);
     assertThat(logs.getEvents())
         .noneSatisfy(event -> assertThat(event.getLevel()).isEqualTo(Level.WARN));
+  }
+
+  @Test
+  @SuppressLogger(SdkResourceProvider.class)
+  void shutdown_hungNonInterruptibleRefresh_completesFailedWithinBoundedWait() throws Exception {
+    TestClock clock = TestClock.create();
+    AtomicInteger invocations = new AtomicInteger();
+    CountDownLatch started = new CountDownLatch(1);
+    CountDownLatch releaseHungWorker = new CountDownLatch(1);
+
+    SdkResourceProvider provider =
+        SdkResourceProvider.builder()
+            .setClock(clock)
+            .addDetector(
+                () -> {
+                  if (invocations.incrementAndGet() > 1) {
+                    started.countDown();
+                    boolean interrupted = false;
+                    try {
+                      while (true) {
+                        try {
+                          if (releaseHungWorker.await(15, TimeUnit.SECONDS)) {
+                            break;
+                          }
+                        } catch (InterruptedException e) {
+                          interrupted = true;
+                        }
+                      }
+                    } finally {
+                      if (interrupted) {
+                        Thread.currentThread().interrupt();
+                      }
+                    }
+                  }
+                  return RESOURCE_A;
+                },
+                Duration.ofSeconds(10),
+                "hung")
+            .build();
+
+    try {
+      clock.advance(Duration.ofSeconds(10));
+      assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
+      assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+
+      CompletableResultCode shutdown = provider.shutdown();
+      assertThat(shutdown.join(9, TimeUnit.SECONDS).isDone()).isTrue();
+      assertThat(shutdown.isSuccess()).isFalse();
+      assertThat(logs.getEvents())
+          .anySatisfy(event ->
+              assertThat(event.getMessage())
+                  .contains("Resource refresh worker did not terminate within"));
+    } finally {
+      releaseHungWorker.countDown();
+    }
   }
 
   @Test
