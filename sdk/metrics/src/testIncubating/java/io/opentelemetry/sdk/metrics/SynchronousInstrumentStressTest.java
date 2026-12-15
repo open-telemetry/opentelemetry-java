@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
+import io.opentelemetry.api.incubator.metrics.BoundLongHistogram;
 import io.opentelemetry.api.incubator.metrics.ExtendedDoubleCounter;
 import io.opentelemetry.api.incubator.metrics.ExtendedDoubleGauge;
 import io.opentelemetry.api.incubator.metrics.ExtendedDoubleHistogram;
@@ -48,8 +49,11 @@ import io.opentelemetry.sdk.metrics.internal.data.ImmutableLongPointData;
 import io.opentelemetry.sdk.metrics.internal.data.ImmutableMetricData;
 import io.opentelemetry.sdk.metrics.internal.data.ImmutableSumData;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -58,9 +62,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.IntConsumer;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -97,6 +104,8 @@ class SynchronousInstrumentStressTest {
   // Can change to a higher value when making changes to internals to improve confidence of
   // correctness.
   private static final int STRESS_TEST_REPETITIONS = 10;
+
+  private static final int GATE_RECORDERS = 8;
 
   @ParameterizedTest
   @MethodSource("stressTestArgs")
@@ -384,6 +393,130 @@ class SynchronousInstrumentStressTest {
     } else {
       throw new IllegalArgumentException("Unexpected aggregation: " + aggregation);
     }
+  }
+
+  /**
+   * A delta collector sets the low bit of a gate and waits for the gate to read exactly 1, while
+   * recorders that find the bit set retry until it is cleared. A retry that has seen the bit must
+   * only read. If every retry added and subtracted, then on a busy system, where threads are
+   * preempted and get uneven CPU time, some retrying recorder would almost always be between its
+   * add and its subtract, the gate would never read 1, and collection would livelock.
+   *
+   * <p>That window is a few instructions wide and the stress loops above do not hang on it, so this
+   * test and {@link #newSeriesRecordersDoNotIncrementLockedGate()} hold the collector's lock
+   * directly, let recorders retry against it, and read the gate.
+   */
+  @Test
+  @Timeout(value = 1, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SAME_THREAD)
+  void boundRecordersDoNotIncrementLockedGate() throws Exception {
+    InMemoryMetricReader reader = InMemoryMetricReader.createDelta();
+    SdkMeterProvider meterProvider =
+        SdkMeterProvider.builder().registerMetricReader(reader).build();
+    cleanup.addCloseable(meterProvider);
+    BoundLongHistogram bound =
+        ((ExtendedLongHistogram)
+                meterProvider.get("test").histogramBuilder(INSTRUMENT_NAME).ofLongs().build())
+            .bind(ATTR_1);
+    Object handle = field(field(bound, "boundHandle"), "handle");
+    AtomicInteger gate = (AtomicInteger) field(handle, "state");
+
+    invoke(handle, "lockForCollect");
+    assertRetriesDoNotIncrement(
+        gate,
+        recorder -> bound.record(1),
+        () -> {
+          invoke(handle, "awaitRecorders");
+          invoke(handle, "unlockAfterCollect");
+        });
+
+    assertThat(histogramCount(reader.collectAllMetrics())).isEqualTo(GATE_RECORDERS);
+  }
+
+  /**
+   * Same as {@link #boundRecordersDoNotIncrementLockedGate()}, for the gate that new series take
+   * while the collector swaps in the next set of series.
+   */
+  @Test
+  @Timeout(value = 1, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SAME_THREAD)
+  void newSeriesRecordersDoNotIncrementLockedGate() throws Exception {
+    InMemoryMetricReader reader = InMemoryMetricReader.createDelta();
+    SdkMeterProvider meterProvider =
+        SdkMeterProvider.builder().registerMetricReader(reader).build();
+    cleanup.addCloseable(meterProvider);
+    SdkLongHistogram histogram =
+        (SdkLongHistogram)
+            meterProvider.get("test").histogramBuilder(INSTRUMENT_NAME).ofLongs().build();
+    AtomicInteger gate =
+        (AtomicInteger) field(field(histogram.storage, "aggregatorHolder"), "newSeriesGate");
+
+    gate.addAndGet(1);
+    assertRetriesDoNotIncrement(
+        gate,
+        recorder -> histogram.record(1, Attributes.of(KEY, "series" + recorder)),
+        () -> gate.addAndGet(-1));
+
+    assertThat(histogramCount(reader.collectAllMetrics())).isEqualTo(GATE_RECORDERS);
+  }
+
+  /**
+   * Starts recorders against a gate the caller has locked, reads the gate while they retry, then
+   * releases it and waits for every recorder to finish.
+   */
+  private static void assertRetriesDoNotIncrement(
+      AtomicInteger gate, IntConsumer record, GateRelease release) throws Exception {
+    ExecutorService executor = Executors.newFixedThreadPool(GATE_RECORDERS);
+    int maxWhileLocked = 0;
+    try {
+      CountDownLatch started = new CountDownLatch(GATE_RECORDERS);
+      List<Future<?>> recorders = new ArrayList<>();
+      for (int i = 0; i < GATE_RECORDERS; i++) {
+        int recorder = i;
+        recorders.add(
+            executor.submit(() -> {
+              started.countDown();
+              record.accept(recorder);
+            }));
+      }
+      started.await();
+      try {
+        for (int i = 0; i < 1_000_000; i++) {
+          maxWhileLocked = Math.max(maxWhileLocked, gate.get());
+        }
+      } finally {
+        release.run();
+      }
+      for (Future<?> recorder : recorders) {
+        recorder.get(10, TimeUnit.SECONDS);
+      }
+    } finally {
+      executor.shutdownNow();
+    }
+    assertThat(maxWhileLocked).as("gate while the collector holds it").isEqualTo(1);
+    assertThat(gate.get()).as("gate after release").isZero();
+  }
+
+  private static long histogramCount(Collection<MetricData> metrics) {
+    return metrics.stream()
+        .flatMap(m -> m.getHistogramData().getPoints().stream())
+        .mapToLong(HistogramPointData::getCount)
+        .sum();
+  }
+
+  private static Object field(Object target, String name) throws Exception {
+    Field field = target.getClass().getDeclaredField(name);
+    field.setAccessible(true);
+    return field.get(target);
+  }
+
+  private static void invoke(Object target, String name) throws Exception {
+    Method method = target.getClass().getDeclaredMethod(name);
+    method.setAccessible(true);
+    method.invoke(target);
+  }
+
+  @FunctionalInterface
+  private interface GateRelease {
+    void run() throws Exception;
   }
 
   /**
