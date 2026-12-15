@@ -5,9 +5,10 @@
 
 package io.opentelemetry.exporter.sender.okhttp.internal;
 
+import static java.util.Objects.requireNonNull;
+
 import io.opentelemetry.api.impl.InstrumentationUtil;
-import io.opentelemetry.exporter.internal.RetryUtil;
-import io.opentelemetry.exporter.internal.TlsUtil;
+import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.export.Compressor;
 import io.opentelemetry.sdk.common.export.HttpResponse;
@@ -15,6 +16,7 @@ import io.opentelemetry.sdk.common.export.HttpSender;
 import io.opentelemetry.sdk.common.export.MessageWriter;
 import io.opentelemetry.sdk.common.export.ProxyOptions;
 import io.opentelemetry.sdk.common.export.RetryPolicy;
+import io.opentelemetry.sdk.common.export.impl.HttpExportUtil;
 import java.io.IOException;
 import java.net.URI;
 import java.time.Duration;
@@ -22,6 +24,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -31,7 +34,6 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.annotation.Nullable;
 import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLException;
 import javax.net.ssl.X509TrustManager;
 import okhttp3.Call;
 import okhttp3.Callback;
@@ -61,6 +63,7 @@ public final class OkHttpHttpSender implements HttpSender {
 
   private static final Logger logger = Logger.getLogger(OkHttpHttpSender.class.getName());
 
+  private final ThrottlingLogger throttlingLogger = ThrottlingLogger.create(logger);
   private final boolean managedExecutor;
   private final OkHttpClient client;
   private final HttpUrl url;
@@ -84,7 +87,8 @@ public final class OkHttpHttpSender implements HttpSender {
       @Nullable X509TrustManager trustManager,
       @Nullable ExecutorService executorService,
       long maxResponseBodySize,
-      @Nullable List<String> enabledProtocols) {
+      @Nullable List<String> enabledProtocols,
+      Set<Integer> retryableHttpResponseCodes) {
     int callTimeoutMillis = (int) Math.min(timeout.toMillis(), Integer.MAX_VALUE);
     int connectTimeoutMillis = (int) Math.min(connectTimeout.toMillis(), Integer.MAX_VALUE);
 
@@ -110,7 +114,9 @@ public final class OkHttpHttpSender implements HttpSender {
     if (retryPolicy != null) {
       builder.addInterceptor(
           new RetryInterceptor(
-              retryPolicy, OkHttpHttpSender::isRetryable, OkHttpHttpSender::retryDelayNanos));
+              retryPolicy,
+              response -> retryableHttpResponseCodes.contains(response.code()),
+              OkHttpHttpSender::retryDelayNanos));
     }
 
     boolean isPlainHttp = endpoint.getScheme().equals("http");
@@ -118,15 +124,8 @@ public final class OkHttpHttpSender implements HttpSender {
       builder.connectionSpecs(Collections.singletonList(ConnectionSpec.CLEARTEXT));
     } else {
       if (sslContext != null) {
-        X509TrustManager effectiveTrustManager = trustManager;
-        if (effectiveTrustManager == null) {
-          try {
-            effectiveTrustManager = TlsUtil.defaultTrustManager();
-          } catch (SSLException e) {
-            throw new IllegalStateException("Unable to initialize default trust manager", e);
-          }
-        }
-        builder.sslSocketFactory(sslContext.getSocketFactory(), effectiveTrustManager);
+        requireNonNull(trustManager, "trustManager must be non-null when sslContext is non-null");
+        builder.sslSocketFactory(sslContext.getSocketFactory(), trustManager);
       }
       if (enabledProtocols != null && !enabledProtocols.isEmpty()) {
         TlsVersion[] versions =
@@ -147,8 +146,9 @@ public final class OkHttpHttpSender implements HttpSender {
     this.maxResponseBodySize = maxResponseBodySize;
   }
 
-  private static OptionalLong retryDelayNanos(Response response) {
-    return RetryUtil.retryAfterNanos(response.header("Retry-After"));
+  // Visible for testing
+  static OptionalLong retryDelayNanos(Response response) {
+    return HttpExportUtil.retryAfterNanos(response.header("Retry-After"));
   }
 
   @Override
@@ -171,22 +171,21 @@ public final class OkHttpHttpSender implements HttpSender {
     requestBuilder.post(new RequestBodyImpl(messageWriter, compressor, mediaType));
 
     try {
-      InstrumentationUtil.suppressInstrumentation(
-          () ->
-              client
-                  .newCall(requestBuilder.build())
-                  .enqueue(
-                      new Callback() {
-                        @Override
-                        public void onFailure(Call call, IOException e) {
-                          onError.accept(e);
-                        }
+      InstrumentationUtil.suppressInstrumentation(() ->
+          client
+              .newCall(requestBuilder.build())
+              .enqueue(
+                  new Callback() {
+                    @Override
+                    public void onFailure(Call call, IOException e) {
+                      onError.accept(e);
+                    }
 
-                        @Override
-                        public void onResponse(Call call, Response response) {
-                          handleResponse(response, onResponse, onError);
-                        }
-                      }));
+                    @Override
+                    public void onResponse(Call call, Response response) {
+                      handleResponse(response, onResponse, onError);
+                    }
+                  }));
     } catch (RejectedExecutionException e) {
       onError.accept(e);
     }
@@ -221,7 +220,12 @@ public final class OkHttpHttpSender implements HttpSender {
           }
         }
       } catch (IOException e) {
-        logger.log(Level.WARNING, "Failed to read response body", e);
+        throttlingLogger.log(
+            Level.WARNING,
+            "Failed to read response body. Enable FINE logging for "
+                + OkHttpHttpSender.class.getName()
+                + " for details.");
+        logger.log(Level.FINE, "Failed to read response body", e);
       }
 
       if (buffer.size() > maxResponseBodySize) {
@@ -274,10 +278,6 @@ public final class OkHttpHttpSender implements HttpSender {
     }
 
     return CompletableResultCode.ofSuccess();
-  }
-
-  static boolean isRetryable(Response response) {
-    return RetryUtil.retryableHttpResponseCodes().contains(response.code());
   }
 
   private static class RequestBodyImpl extends RequestBody {

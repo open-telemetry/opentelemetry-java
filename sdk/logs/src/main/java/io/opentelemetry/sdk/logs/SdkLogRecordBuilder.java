@@ -6,18 +6,29 @@
 package io.opentelemetry.sdk.logs;
 
 import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.common.Value;
 import io.opentelemetry.api.logs.LogRecordBuilder;
 import io.opentelemetry.api.logs.Severity;
 import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.common.impl.ApiUsageLogger;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.InstrumentationScopeInfo;
 import io.opentelemetry.sdk.common.internal.AttributesMap;
 import java.time.Instant;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiPredicate;
 import javax.annotation.Nullable;
 
-/** SDK implementation of {@link LogRecordBuilder}. */
+/**
+ * SDK implementation of {@link LogRecordBuilder}.
+ *
+ * <p>Note: When context-scoped attributes are enabled, {@link #emit()} mutates the builder's
+ * internal attribute storage in-place by appending filtered context-scoped attributes, then
+ * transfers ownership of that attribute map directly to the created {@link ReadWriteLogRecord}.
+ * Consequently, builder instances are single-use lifecycle objects and reusing a builder across
+ * multiple {@link #emit()} calls is unsupported.
+ */
 class SdkLogRecordBuilder implements LogRecordBuilder {
 
   private final LoggerSharedState loggerSharedState;
@@ -52,12 +63,20 @@ class SdkLogRecordBuilder implements LogRecordBuilder {
 
   @Override
   public SdkLogRecordBuilder setTimestamp(long timestamp, TimeUnit unit) {
+    if (unit == null) {
+      ApiUsageLogger.logNullParam(LogRecordBuilder.class, "setTimestamp", "unit");
+      return this;
+    }
     this.timestampEpochNanos = unit.toNanos(timestamp);
     return this;
   }
 
   @Override
   public SdkLogRecordBuilder setTimestamp(Instant instant) {
+    if (instant == null) {
+      ApiUsageLogger.logNullParam(LogRecordBuilder.class, "setTimestamp", "instant");
+      return this;
+    }
     this.timestampEpochNanos =
         TimeUnit.SECONDS.toNanos(instant.getEpochSecond()) + instant.getNano();
     return this;
@@ -65,12 +84,20 @@ class SdkLogRecordBuilder implements LogRecordBuilder {
 
   @Override
   public LogRecordBuilder setObservedTimestamp(long timestamp, TimeUnit unit) {
+    if (unit == null) {
+      ApiUsageLogger.logNullParam(LogRecordBuilder.class, "setObservedTimestamp", "unit");
+      return this;
+    }
     this.observedTimestampEpochNanos = unit.toNanos(timestamp);
     return this;
   }
 
   @Override
   public LogRecordBuilder setObservedTimestamp(Instant instant) {
+    if (instant == null) {
+      ApiUsageLogger.logNullParam(LogRecordBuilder.class, "setObservedTimestamp", "instant");
+      return this;
+    }
     this.observedTimestampEpochNanos =
         TimeUnit.SECONDS.toNanos(instant.getEpochSecond()) + instant.getNano();
     return this;
@@ -84,6 +111,10 @@ class SdkLogRecordBuilder implements LogRecordBuilder {
 
   @Override
   public SdkLogRecordBuilder setSeverity(Severity severity) {
+    if (severity == null) {
+      ApiUsageLogger.logNullParam(LogRecordBuilder.class, "setSeverity", "severity");
+      return this;
+    }
     this.severity = severity;
     return this;
   }
@@ -96,11 +127,19 @@ class SdkLogRecordBuilder implements LogRecordBuilder {
 
   @Override
   public SdkLogRecordBuilder setBody(String body) {
+    if (body == null) {
+      ApiUsageLogger.logNullParam(LogRecordBuilder.class, "setBody", "body");
+      return this;
+    }
     return setBody(Value.of(body));
   }
 
   @Override
   public SdkLogRecordBuilder setBody(Value<?> value) {
+    if (value == null) {
+      ApiUsageLogger.logNullParam(LogRecordBuilder.class, "setBody", "body");
+      return this;
+    }
     this.body = value;
     return this;
   }
@@ -168,7 +207,37 @@ class SdkLogRecordBuilder implements LogRecordBuilder {
     }
   }
 
+  @SuppressWarnings("rawtypes")
+  private void populateContextAttributes(Context context) {
+    BiPredicate<InstrumentationScopeInfo, AttributeKey<?>> filter =
+        loggerSharedState.getContextScopedAttributesFilter();
+    if (filter == null || !SdkLogger.INCUBATOR_AVAILABLE) {
+      return;
+    }
+    Attributes contextAttributes = IncubatingUtil.getContextAttributes(context);
+    if (contextAttributes.isEmpty()) {
+      return;
+    }
+    AttributesMap attrs = this.attributes;
+    if (attrs == null) {
+      attrs =
+          AttributesMap.create(
+              logLimits.getMaxNumberOfAttributes(), logLimits.getMaxAttributeValueLength());
+      this.attributes = attrs;
+    }
+    AttributesMap nonNullAttrs = attrs;
+    contextAttributes.forEach((key, value) -> {
+      if (!filter.test(instrumentationScopeInfo, key)) {
+        return;
+      }
+      if (!nonNullAttrs.containsKey(key.getKey())) {
+        nonNullAttrs.put((AttributeKey) key, value);
+      }
+    });
+  }
+
   protected ReadWriteLogRecord createLogRecord(Context context, long observedTimestampEpochNanos) {
+    populateContextAttributes(context);
     return SdkReadWriteLogRecord.create(
         loggerSharedState.getLogLimits(),
         loggerSharedState.getResource(),

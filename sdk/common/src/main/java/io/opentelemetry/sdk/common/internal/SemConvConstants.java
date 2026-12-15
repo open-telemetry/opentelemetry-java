@@ -28,12 +28,19 @@ public class SemConvConstants {
 
   public static final String SERVICE_TYPE = "service";
   public static final String SERVICE_INSTANCE_TYPE = "service.instance";
+  public static final String TELEMETRY_SDK_TYPE = "telemetry.sdk";
 
   // Attributes
 
   public static final AttributeKey<String> SERVICE_NAME = AttributeKey.stringKey("service.name");
   public static final AttributeKey<String> SERVICE_INSTANCE_ID =
       AttributeKey.stringKey("service.instance.id");
+  public static final AttributeKey<String> TELEMETRY_SDK_LANGUAGE =
+      AttributeKey.stringKey("telemetry.sdk.language");
+  public static final AttributeKey<String> TELEMETRY_SDK_NAME =
+      AttributeKey.stringKey("telemetry.sdk.name");
+  public static final AttributeKey<String> TELEMETRY_SDK_VERSION =
+      AttributeKey.stringKey("telemetry.sdk.version");
 
   public static final AttributeKey<String> OTEL_COMPONENT_TYPE =
       AttributeKey.stringKey("otel.component.type");
@@ -45,8 +52,8 @@ public class SemConvConstants {
       AttributeKey.stringKey("server.address");
   public static final AttributeKey<Long> SERVER_PORT = AttributeKey.longKey("server.port");
 
-  public static final AttributeKey<String> RPC_RESPONSE_STATUS_CODE =
-      AttributeKey.stringKey("rpc.response.status_code");
+  public static final AttributeKey<String> RPC_STATUS_CODE =
+      AttributeKey.stringKey("rpc.status_code");
   public static final AttributeKey<Long> HTTP_RESPONSE_STATUS_CODE =
       AttributeKey.longKey("http.response.status_code");
 
@@ -85,7 +92,7 @@ public class SemConvConstants {
   public static final String OTEL_SDK_LOG_CREATED_NAME = "otel.sdk.log.created";
   public static final String OTEL_SDK_LOG_CREATED_UNIT = "{log_record}";
   public static final String OTEL_SDK_LOG_CREATED_DESCRIPTION =
-      "The number of logs submitted to enabled SDK Loggers.";
+      "The number of log records submitted to an enabled `Logger`.";
 
   public static final String OTEL_SDK_PROCESSOR_LOG_PROCESSED_NAME =
       "otel.sdk.processor.log.processed";

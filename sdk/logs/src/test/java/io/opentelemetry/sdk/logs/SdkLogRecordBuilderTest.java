@@ -56,6 +56,30 @@ class SdkLogRecordBuilderTest {
   private final AtomicReference<ReadWriteLogRecord> emittedLog = new AtomicReference<>();
   private SdkLogRecordBuilder builder;
 
+  @Test
+  void nullRuntimeArgumentsRetainExistingValues() {
+    builder
+        .setTimestamp(12, TimeUnit.NANOSECONDS)
+        .setObservedTimestamp(34, TimeUnit.NANOSECONDS)
+        .setSeverity(Severity.WARN)
+        .setBody("original");
+
+    assertThat(builder.setTimestamp(56, null)).isSameAs(builder);
+    assertThat(builder.setTimestamp(null)).isSameAs(builder);
+    assertThat(builder.setObservedTimestamp(78, null)).isSameAs(builder);
+    assertThat(builder.setObservedTimestamp(null)).isSameAs(builder);
+    assertThat(builder.setSeverity(null)).isSameAs(builder);
+    assertThat(builder.setBody((String) null)).isSameAs(builder);
+    assertThat(builder.setBody((Value<?>) null)).isSameAs(builder);
+    builder.emit();
+
+    assertThat(emittedLog.get().toLogRecordData())
+        .hasTimestamp(12)
+        .hasObservedTimestamp(34)
+        .hasSeverity(Severity.WARN)
+        .hasBody("original");
+  }
+
   @BeforeEach
   void setup() {
     when(loggerSharedState.getLogLimits()).thenReturn(LogLimits.getDefault());
@@ -190,13 +214,10 @@ class SdkLogRecordBuilderTest {
         .emit();
 
     assertThat(emittedLog.get().toLogRecordData())
-        .hasAttributesSatisfying(
-            attributes -> {
-              assertThat(attributes.get(stringKey("exception.type")))
-                  .isEqualTo("java.lang.Exception");
-              assertThat(attributes.get(stringKey("exception.message")))
-                  .isEqualTo("custom message");
-              assertThat(attributes.get(stringKey("exception.stacktrace"))).isNotNull();
-            });
+        .hasAttributesSatisfying(attributes -> {
+          assertThat(attributes.get(stringKey("exception.type"))).isEqualTo("java.lang.Exception");
+          assertThat(attributes.get(stringKey("exception.message"))).isEqualTo("custom message");
+          assertThat(attributes.get(stringKey("exception.stacktrace"))).isNotNull();
+        });
   }
 }

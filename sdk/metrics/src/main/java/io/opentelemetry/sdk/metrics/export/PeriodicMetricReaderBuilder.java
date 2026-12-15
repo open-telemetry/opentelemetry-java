@@ -9,7 +9,7 @@ import static io.opentelemetry.api.internal.Utils.checkArgument;
 import static java.util.Objects.requireNonNull;
 
 import io.opentelemetry.sdk.common.InternalTelemetryVersion;
-import io.opentelemetry.sdk.common.internal.DaemonThreadFactory;
+import io.opentelemetry.sdk.common.impl.DaemonThreadFactory;
 import java.time.Duration;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -65,6 +65,8 @@ public final class PeriodicMetricReaderBuilder {
    *
    * <p>When {@link #setMaxExportBatchSize(int)} is configured, the timeout applies to each
    * individual export(batch) invocation, not the aggregate export cycle.
+   *
+   * @since 1.68.0
    */
   public PeriodicMetricReaderBuilder setExporterTimeout(long timeout, TimeUnit unit) {
     requireNonNull(unit, "unit");
@@ -80,6 +82,8 @@ public final class PeriodicMetricReaderBuilder {
    *
    * <p>When {@link #setMaxExportBatchSize(int)} is configured, the timeout applies to each
    * individual export(batch) invocation, not the aggregate export cycle.
+   *
+   * @since 1.68.0
    */
   public PeriodicMetricReaderBuilder setExporterTimeout(Duration timeout) {
     requireNonNull(timeout, "timeout");
@@ -113,7 +117,7 @@ public final class PeriodicMetricReaderBuilder {
     ScheduledExecutorService executor = this.executor;
     if (executor == null) {
       executor =
-          Executors.newScheduledThreadPool(1, new DaemonThreadFactory("PeriodicMetricReader"));
+          Executors.newScheduledThreadPool(1, DaemonThreadFactory.create("PeriodicMetricReader"));
     }
     return new PeriodicMetricReader(
         metricExporter,

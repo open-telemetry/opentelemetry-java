@@ -17,7 +17,7 @@ otelJava.osgiServiceLoaderProvides.set(listOf(
   "io.opentelemetry.sdk.autoconfigure.spi.traces.ConfigurableSpanExporterProvider",
   "io.opentelemetry.sdk.autoconfigure.spi.metrics.ConfigurableMetricExporterProvider",
   "io.opentelemetry.sdk.autoconfigure.spi.logs.ConfigurableLogRecordExporterProvider",
-  "io.opentelemetry.sdk.autoconfigure.spi.internal.ComponentProvider",
+  "io.opentelemetry.sdk.autoconfigure.spi.declarativeconfig.ComponentProvider",
 ))
 base.archivesName.set("opentelemetry-exporter-otlp")
 
@@ -188,6 +188,12 @@ testing {
         implementation("io.opentelemetry.proto:opentelemetry-proto")
         implementation("com.linecorp.armeria:armeria-grpc-protocol")
         implementation("com.linecorp.armeria:armeria-junit5")
+      }
+    }
+    register<JvmTestSuite>("testIncubating") {
+      dependencies {
+        implementation(project(":api:incubator"))
+        implementation(project(":sdk-extensions:autoconfigure-spi"))
       }
     }
   }

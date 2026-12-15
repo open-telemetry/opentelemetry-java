@@ -19,8 +19,8 @@ import io.grpc.okhttp.OkHttpChannelBuilder;
 import io.netty.handler.ssl.SslContext;
 import io.opentelemetry.api.metrics.MeterProvider;
 import io.opentelemetry.common.ComponentLoader;
-import io.opentelemetry.exporter.internal.RetryUtil;
 import io.opentelemetry.exporter.internal.TlsConfigHelper;
+import io.opentelemetry.exporter.otlp.internal.ImmutableGrpcSenderConfig;
 import io.opentelemetry.exporter.otlp.internal.OtlpUserAgent;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.InternalTelemetryVersion;
@@ -29,6 +29,7 @@ import io.opentelemetry.sdk.common.export.RetryPolicy;
 import java.net.URI;
 import java.time.Duration;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,6 +48,27 @@ import javax.net.ssl.X509TrustManager;
 public final class ManagedChannelTelemetryExporterBuilder<T>
     implements TelemetryExporterBuilder<T> {
 
+  private static final List<Double> RETRYABLE_STATUS_CODES =
+      Collections.unmodifiableList(
+          ImmutableGrpcSenderConfig.create(
+                  URI.create("http://localhost"),
+                  "",
+                  null,
+                  Duration.ZERO,
+                  Duration.ZERO,
+                  Collections::emptyMap,
+                  null,
+                  null,
+                  null,
+                  null,
+                  null,
+                  0,
+                  null)
+              .getRetryableGrpcStatusCodes()
+              .stream()
+              .map(code -> (double) code.getValue())
+              .collect(toList()));
+
   public static <T> ManagedChannelTelemetryExporterBuilder<T> wrap(
       TelemetryExporterBuilder<T> delegate) {
     return new ManagedChannelTelemetryExporterBuilder<>(delegate);
@@ -59,6 +81,7 @@ public final class ManagedChannelTelemetryExporterBuilder<T>
   private final TelemetryExporterBuilder<T> delegate;
 
   @Nullable private ManagedChannelBuilder<?> channelBuilder;
+  private boolean isHttps = false;
 
   private final TlsConfigHelper tlsConfigHelper = new TlsConfigHelper();
 
@@ -66,8 +89,9 @@ public final class ManagedChannelTelemetryExporterBuilder<T>
   public TelemetryExporterBuilder<T> setEndpoint(String endpoint) {
     delegate.setEndpoint(endpoint);
     URI uri = URI.create(endpoint);
+    isHttps = uri.getScheme().equals("https");
     channelBuilder = ManagedChannelBuilder.forAddress(uri.getHost(), uri.getPort());
-    if (!uri.getScheme().equals("https")) {
+    if (!isHttps) {
       channelBuilder.usePlaintext();
     }
     // User-Agent can only be set at the channel level with upstream gRPC client. If a user wants
@@ -171,11 +195,8 @@ public final class ManagedChannelTelemetryExporterBuilder<T>
    * resulting map can be passed to {@link ManagedChannelBuilder#defaultServiceConfig(Map)}.
    */
   private static Map<String, ?> toServiceConfig(String serviceName, RetryPolicy retryPolicy) {
-    List<Double> retryableStatusCodes =
-        RetryUtil.retryableGrpcStatusCodes().stream().map(Double::parseDouble).collect(toList());
-
     Map<String, Object> retryConfig = new HashMap<>();
-    retryConfig.put("retryableStatusCodes", retryableStatusCodes);
+    retryConfig.put("retryableStatusCodes", RETRYABLE_STATUS_CODES);
     retryConfig.put("maxAttempts", (double) retryPolicy.getMaxAttempts());
     retryConfig.put("initialBackoff", retryPolicy.getInitialBackoff().toMillis() / 1000.0 + "s");
     retryConfig.put("maxBackoff", retryPolicy.getMaxBackoff().toMillis() / 1000.0 + "s");
@@ -241,10 +262,12 @@ public final class ManagedChannelTelemetryExporterBuilder<T>
   public TelemetryExporter<T> build() {
     Runnable shutdownCallback;
     if (channelBuilder != null) {
-      try {
-        setSslContext(channelBuilder, tlsConfigHelper);
-      } catch (SSLException e) {
-        throw new IllegalStateException(e);
+      if (isHttps) {
+        try {
+          setSslContext(channelBuilder, tlsConfigHelper);
+        } catch (SSLException e) {
+          throw new IllegalStateException(e);
+        }
       }
 
       ManagedChannel channel = channelBuilder.build();
@@ -296,10 +319,8 @@ public final class ManagedChannelTelemetryExporterBuilder<T>
   private static void setSslContext(
       ManagedChannelBuilder<?> managedChannelBuilder, TlsConfigHelper tlsConfigHelper)
       throws SSLException {
-    X509TrustManager trustManager = tlsConfigHelper.getTrustManager();
-    if (trustManager == null) {
-      return;
-    }
+    TlsConfigHelper.ResolvedTls resolvedTls = tlsConfigHelper.resolve();
+    X509TrustManager trustManager = resolvedTls.getTrustManager();
 
     // gRPC does not abstract TLS configuration so we need to check the implementation and act
     // accordingly.
@@ -329,10 +350,7 @@ public final class ManagedChannelTelemetryExporterBuilder<T>
           break;
         }
       case "io.grpc.okhttp.OkHttpChannelBuilder":
-        SSLContext sslContext = tlsConfigHelper.getSslContext();
-        if (sslContext == null) {
-          return;
-        }
+        SSLContext sslContext = resolvedTls.getSslContext();
         OkHttpChannelBuilder okHttpBuilder = (OkHttpChannelBuilder) managedChannelBuilder;
         okHttpBuilder.sslSocketFactory(sslContext.getSocketFactory());
         break;

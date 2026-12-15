@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -40,6 +41,7 @@ import io.opentelemetry.api.trace.TraceFlags;
 import io.opentelemetry.api.trace.TraceId;
 import io.opentelemetry.api.trace.TraceState;
 import io.opentelemetry.context.Context;
+import io.opentelemetry.internal.testing.slf4j.SuppressLogger;
 import io.opentelemetry.sdk.common.InstrumentationScopeInfo;
 import io.opentelemetry.sdk.common.internal.AttributesMap;
 import io.opentelemetry.sdk.common.internal.ExceptionAttributeResolver;
@@ -208,10 +210,9 @@ class SdkSpanTest {
               ReadWriteSpan sp = invocation.getArgument(0, ReadWriteSpan.class);
 
               Thread concurrent =
-                  new Thread(
-                      () -> {
-                        sp.setAttribute(concurrentAttrib, "concurrent_bar");
-                      });
+                  new Thread(() -> {
+                    sp.setAttribute(concurrentAttrib, "concurrent_bar");
+                  });
               concurrent.start();
               concurrent.join();
 
@@ -254,6 +255,78 @@ class SdkSpanTest {
     assertThat(span.hasEnded()).isTrue();
     assertThat(span.getLatencyNanos()).isEqualTo(expectedDuration);
     assertThat(spanLatencyInProcessor.get()).isEqualTo(expectedDuration);
+  }
+
+  private static Stream<Arguments> nonfatalProcessorFailures() {
+    return Stream.of(
+        Arguments.argumentSet("runtime exception", new IllegalStateException()),
+        Arguments.argumentSet("checked exception", new Exception()),
+        Arguments.argumentSet("nonfatal error", new AssertionError()));
+  }
+
+  @ParameterizedTest
+  @MethodSource("nonfatalProcessorFailures")
+  @SuppressLogger(SpanProcessorUtil.class)
+  void onEnding_processorThrows(Throwable failure) {
+    SdkSpan span = createTestSpan(SpanKind.INTERNAL);
+    doAnswer(
+            invocation -> {
+              throw failure;
+            })
+        .when(spanProcessor)
+        .onEnding(any());
+
+    assertThatCode(span::end).doesNotThrowAnyException();
+    assertThat(span.hasEnded()).isTrue();
+    assertThat(span).extracting("spanEndingThread").isNull();
+    verify(spanProcessor).onEnd(same(span));
+  }
+
+  @Test
+  @SuppressLogger(SpanProcessorUtil.class)
+  void onStartAndEnd_processorThrows() {
+    doThrow(new IllegalStateException()).when(spanProcessor).onStart(any(), any());
+    doThrow(new IllegalStateException()).when(spanProcessor).onEnd(any());
+
+    SdkSpan span = createTestSpan(SpanKind.INTERNAL);
+    assertThat(span.isRecording()).isTrue();
+    span.end();
+    assertThat(span.hasEnded()).isTrue();
+    verify(spanProcessor).onStart(any(), same(span));
+    verify(spanProcessor).onEnd(same(span));
+  }
+
+  @Test
+  void onStart_processorThrowsFatalError() {
+    LinkageError failure = new LinkageError();
+    doThrow(failure).when(spanProcessor).onStart(any(), any());
+
+    assertThatThrownBy(() -> createTestSpan(SpanKind.INTERNAL)).isSameAs(failure);
+  }
+
+  @Test
+  void onEnding_processorThrowsFatalError() {
+    SdkSpan span = createTestSpan(SpanKind.INTERNAL);
+    LinkageError failure = new LinkageError();
+    doThrow(failure).when(spanProcessor).onEnding(any());
+
+    assertThatThrownBy(span::end).isSameAs(failure);
+    verify(spanProcessor, never()).onEnd(any());
+
+    AttributeKey<String> key = stringKey("afterEnd");
+    span.setAttribute(key, "ignored");
+    assertThat(span.getAttribute(key)).isNull();
+    assertThat(span.isRecording()).isFalse();
+    assertThat(span).extracting("spanEndingThread").isNull();
+  }
+
+  @Test
+  void onEnd_processorThrowsFatalError() {
+    SdkSpan span = createTestSpan(SpanKind.INTERNAL);
+    LinkageError failure = new LinkageError();
+    doThrow(failure).when(spanProcessor).onEnd(any());
+
+    assertThatThrownBy(span::end).isSameAs(failure);
   }
 
   @Test
@@ -818,50 +891,43 @@ class SdkSpanTest {
     List<EventData> events = span.toSpanData().getEvents();
     assertThat(events).hasSize(6);
     assertThat(events.get(0))
-        .satisfies(
-            event -> {
-              assertThat(event.getName()).isEqualTo("event1");
-              assertThat(event.getAttributes()).isEqualTo(Attributes.empty());
-              assertThat(event.getEpochNanos()).isEqualTo(START_EPOCH_NANOS);
-            });
+        .satisfies(event -> {
+          assertThat(event.getName()).isEqualTo("event1");
+          assertThat(event.getAttributes()).isEqualTo(Attributes.empty());
+          assertThat(event.getEpochNanos()).isEqualTo(START_EPOCH_NANOS);
+        });
     assertThat(events.get(1))
-        .satisfies(
-            event -> {
-              assertThat(event.getName()).isEqualTo("event2");
-              assertThat(event.getAttributes())
-                  .isEqualTo(Attributes.of(stringKey("e1key"), "e1Value"));
-              assertThat(event.getEpochNanos()).isEqualTo(START_EPOCH_NANOS);
-            });
+        .satisfies(event -> {
+          assertThat(event.getName()).isEqualTo("event2");
+          assertThat(event.getAttributes()).isEqualTo(Attributes.of(stringKey("e1key"), "e1Value"));
+          assertThat(event.getEpochNanos()).isEqualTo(START_EPOCH_NANOS);
+        });
     assertThat(events.get(2))
-        .satisfies(
-            event -> {
-              assertThat(event.getName()).isEqualTo("event3");
-              assertThat(event.getAttributes()).isEqualTo(Attributes.empty());
-              assertThat(event.getEpochNanos()).isEqualTo(TimeUnit.SECONDS.toNanos(10));
-            });
+        .satisfies(event -> {
+          assertThat(event.getName()).isEqualTo("event3");
+          assertThat(event.getAttributes()).isEqualTo(Attributes.empty());
+          assertThat(event.getEpochNanos()).isEqualTo(TimeUnit.SECONDS.toNanos(10));
+        });
     assertThat(events.get(3))
-        .satisfies(
-            event -> {
-              assertThat(event.getName()).isEqualTo("event4");
-              assertThat(event.getAttributes()).isEqualTo(Attributes.empty());
-              assertThat(event.getEpochNanos()).isEqualTo(TimeUnit.SECONDS.toNanos(20));
-            });
+        .satisfies(event -> {
+          assertThat(event.getName()).isEqualTo("event4");
+          assertThat(event.getAttributes()).isEqualTo(Attributes.empty());
+          assertThat(event.getEpochNanos()).isEqualTo(TimeUnit.SECONDS.toNanos(20));
+        });
     assertThat(events.get(4))
-        .satisfies(
-            event -> {
-              assertThat(event.getName()).isEqualTo("event5");
-              assertThat(event.getAttributes())
-                  .isEqualTo(Attributes.builder().put("foo", "bar").build());
-              assertThat(event.getEpochNanos()).isEqualTo(TimeUnit.MILLISECONDS.toNanos(30));
-            });
+        .satisfies(event -> {
+          assertThat(event.getName()).isEqualTo("event5");
+          assertThat(event.getAttributes())
+              .isEqualTo(Attributes.builder().put("foo", "bar").build());
+          assertThat(event.getEpochNanos()).isEqualTo(TimeUnit.MILLISECONDS.toNanos(30));
+        });
     assertThat(events.get(5))
-        .satisfies(
-            event -> {
-              assertThat(event.getName()).isEqualTo("event6");
-              assertThat(event.getAttributes())
-                  .isEqualTo(Attributes.builder().put("foo", "bar").build());
-              assertThat(event.getEpochNanos()).isEqualTo(TimeUnit.MILLISECONDS.toNanos(1000));
-            });
+        .satisfies(event -> {
+          assertThat(event.getName()).isEqualTo("event6");
+          assertThat(event.getAttributes())
+              .isEqualTo(Attributes.builder().put("foo", "bar").build());
+          assertThat(event.getEpochNanos()).isEqualTo(TimeUnit.MILLISECONDS.toNanos(1000));
+        });
   }
 
   @Test
@@ -1186,10 +1252,9 @@ class SdkSpanTest {
     SpanData spanData = span.toSpanData();
     assertThat(spanData.getTotalRecordedLinks()).isEqualTo(1);
     assertThat(spanData.getLinks())
-        .satisfiesExactly(
-            link -> {
-              assertThat(link.getSpanContext()).isEqualTo(linkedSpan.getSpanContext());
-            });
+        .satisfiesExactly(link -> {
+          assertThat(link.getSpanContext()).isEqualTo(linkedSpan.getSpanContext());
+        });
   }
 
   @Test
@@ -1593,19 +1658,17 @@ class SdkSpanTest {
             StatusData.ok()),
         Arguments.argumentSet(
             "setStatus OK after end ignored",
-            spanConsumer(
-                span -> {
-                  span.end();
-                  span.setStatus(StatusCode.OK);
-                }),
+            spanConsumer(span -> {
+              span.end();
+              span.setStatus(StatusCode.OK);
+            }),
             StatusData.unset()),
         Arguments.argumentSet(
             "setStatus ERROR after end ignored",
-            spanConsumer(
-                span -> {
-                  span.end();
-                  span.setStatus(StatusCode.ERROR);
-                }),
+            spanConsumer(span -> {
+              span.end();
+              span.setStatus(StatusCode.ERROR);
+            }),
             StatusData.unset()));
   }
 
@@ -1819,12 +1882,11 @@ class SdkSpanTest {
     SdkSpan span = createTestSpan(SpanKind.INTERNAL);
     ExecutorService es = Executors.newSingleThreadExecutor();
     Future<?> modifierFuture =
-        es.submit(
-            () -> {
-              for (int i = 0; i < 5096 * 5; ++i) {
-                span.setAttribute("hey" + i, "");
-              }
-            });
+        es.submit(() -> {
+          for (int i = 0; i < 5096 * 5; ++i) {
+            span.setAttribute("hey" + i, "");
+          }
+        });
     try {
       for (int i = 0; i < 5096 * 5; ++i) {
         span.toSpanData();

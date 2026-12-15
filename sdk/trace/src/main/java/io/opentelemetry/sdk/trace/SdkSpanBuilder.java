@@ -22,11 +22,12 @@ import io.opentelemetry.api.trace.TraceFlags;
 import io.opentelemetry.api.trace.TraceId;
 import io.opentelemetry.api.trace.TraceState;
 import io.opentelemetry.common.impl.ApiUsageLogger;
+import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.context.Context;
+import io.opentelemetry.context.ContextKey;
 import io.opentelemetry.sdk.common.InstrumentationScopeInfo;
 import io.opentelemetry.sdk.common.internal.AttributeUtil;
 import io.opentelemetry.sdk.common.internal.AttributesMap;
-import io.opentelemetry.sdk.common.internal.ThrottlingLogger;
 import io.opentelemetry.sdk.trace.data.LinkData;
 import io.opentelemetry.sdk.trace.samplers.SamplingDecision;
 import io.opentelemetry.sdk.trace.samplers.SamplingResult;
@@ -34,6 +35,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiPredicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.annotation.Nullable;
@@ -42,7 +44,7 @@ import javax.annotation.Nullable;
 class SdkSpanBuilder implements SpanBuilder {
 
   private static final ThrottlingLogger logger =
-      new ThrottlingLogger(Logger.getLogger(SdkSpanBuilder.class.getName()));
+      ThrottlingLogger.create(Logger.getLogger(SdkSpanBuilder.class.getName()));
 
   private static final int MAX_TYPE_LENGTH = 255;
 
@@ -57,6 +59,8 @@ class SdkSpanBuilder implements SpanBuilder {
   // Pre-built for the common case where parentContext is root (no extra context to preserve).
   private static final Context ROOT_CONTEXT_WITH_RANDOM_TRACE_ID_BIT =
       Context.root().with(RANDOM_TRACE_ID_PRIMORDIAL_SPAN);
+  private static final Context NO_PARENT =
+      Context.root().with(ContextKey.named("opentelemetry-no-parent"), Boolean.TRUE);
 
   private final String spanName;
   private final InstrumentationScopeInfo instrumentationScopeInfo;
@@ -93,7 +97,7 @@ class SdkSpanBuilder implements SpanBuilder {
 
   @Override
   public SpanBuilder setNoParent() {
-    this.parent = Context.root();
+    this.parent = NO_PARENT;
     return this;
   }
 
@@ -205,7 +209,9 @@ class SdkSpanBuilder implements SpanBuilder {
   @Override
   @SuppressWarnings({"rawtypes", "ReferenceEquality"})
   public Span startSpan() {
-    Context parentContext = parent == null ? Context.current() : parent;
+    boolean isNoParent = parent == NO_PARENT;
+    Context parentContext =
+        isNoParent ? Context.root() : (parent == null ? Context.current() : parent);
     Span parentSpan = Span.fromContext(parentContext);
     SpanContext parentSpanContext = parentSpan.getSpanContext();
     String traceId;
@@ -221,11 +227,24 @@ class SdkSpanBuilder implements SpanBuilder {
         isTraceIdRandom = true;
         // Replace parentContext for sampling with one with RANDOM_TRACE_ID bit set.
         // Use the pre-built singleton when parentContext is root to avoid an allocation;
-        // otherwise graft onto parentContext to preserve any extra context values.
+        // otherwise graft onto parentContext to preserve any extra context values. An invalid
+        // parent span may still carry a TraceState (for example explicit randomness), which the
+        // sampler needs to see, so keep it on the span used for sampling.
+        Span samplingParentSpan = RANDOM_TRACE_ID_PRIMORDIAL_SPAN;
+        TraceState parentTraceState = parentSpanContext.getTraceState();
+        if (!parentTraceState.isEmpty()) {
+          samplingParentSpan =
+              Span.wrap(
+                  SpanContext.create(
+                      TraceId.getInvalid(),
+                      SpanId.getInvalid(),
+                      RANDOM_TRACE_ID_PRIMORDIAL_SPAN.getSpanContext().getTraceFlags(),
+                      parentTraceState));
+        }
         parentContextForSampler =
             parentContext == Context.root()
                 ? ROOT_CONTEXT_WITH_RANDOM_TRACE_ID_BIT
-                : parentContext.with(RANDOM_TRACE_ID_PRIMORDIAL_SPAN);
+                : parentContext.with(samplingParentSpan);
       } else {
         isTraceIdRandom = false;
       }
@@ -240,6 +259,23 @@ class SdkSpanBuilder implements SpanBuilder {
     // Avoid any possibility to modify the links list by adding links to the Builder after the
     // startSpan is called. If that happens all the links will be added in a new list.
     links = null;
+    BiPredicate<InstrumentationScopeInfo, AttributeKey<?>> filter =
+        tracerSharedState.getContextScopedAttributesFilter();
+    if (filter != null && SdkTracer.INCUBATOR_AVAILABLE) {
+      Context contextForAttributes = isNoParent ? Context.current() : parentContext;
+      Attributes contextAttributes = IncubatingUtil.getContextAttributes(contextForAttributes);
+      if (!contextAttributes.isEmpty()) {
+        AttributesMap spanAttributes = attributes();
+        contextAttributes.forEach((key, value) -> {
+          if (!filter.test(instrumentationScopeInfo, key)) {
+            return;
+          }
+          if (!spanAttributes.containsKey(key.getKey())) {
+            spanAttributes.put((AttributeKey) key, value);
+          }
+        });
+      }
+    }
     Attributes immutableAttributes = attributes == null ? Attributes.empty() : attributes;
     String validatedType = type;
     if (validatedType != null && !isValidType(validatedType)) {

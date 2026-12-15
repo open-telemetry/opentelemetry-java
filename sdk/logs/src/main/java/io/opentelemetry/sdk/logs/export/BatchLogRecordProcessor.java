@@ -9,8 +9,8 @@ import io.opentelemetry.api.metrics.MeterProvider;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.InternalTelemetryVersion;
+import io.opentelemetry.sdk.common.impl.DaemonThreadFactory;
 import io.opentelemetry.sdk.common.internal.ComponentId;
-import io.opentelemetry.sdk.common.internal.DaemonThreadFactory;
 import io.opentelemetry.sdk.common.internal.ThrowableUtil;
 import io.opentelemetry.sdk.logs.LogRecordProcessor;
 import io.opentelemetry.sdk.logs.ReadWriteLogRecord;
@@ -41,9 +41,6 @@ import java.util.logging.Logger;
  * @since 1.27.0
  */
 public final class BatchLogRecordProcessor implements LogRecordProcessor {
-
-  private static final ComponentId COMPONENT_ID =
-      ComponentId.generateLazy("batching_log_processor");
 
   private static final String WORKER_THREAD_NAME =
       BatchLogRecordProcessor.class.getSimpleName() + "_WorkerThread";
@@ -79,7 +76,7 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
             exporterTimeoutNanos,
             new ArrayBlockingQueue<>(maxQueueSize),
             maxQueueSize); // TODO: use JcTools.newFixedSizeQueue(..)
-    Thread workerThread = new DaemonThreadFactory(WORKER_THREAD_NAME).newThread(worker);
+    Thread workerThread = DaemonThreadFactory.create(WORKER_THREAD_NAME).newThread(worker);
     workerThread.start();
   }
 
@@ -176,7 +173,8 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
       this.queue = queue;
       this.signal = new ArrayBlockingQueue<>(1);
       logProcessorInstrumentation =
-          LogRecordProcessorInstrumentation.get(telemetryVersion, COMPONENT_ID, meterProvider);
+          LogRecordProcessorInstrumentation.get(
+              telemetryVersion, ComponentId.generateLazy("batching_log_processor"), meterProvider);
       this.maxQueueSize = maxQueueSize;
 
       this.batch = new ArrayList<>(this.maxExportBatchSize);
@@ -258,19 +256,17 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
       CompletableResultCode result = new CompletableResultCode();
 
       CompletableResultCode flushResult = forceFlush();
-      flushResult.whenComplete(
-          () -> {
-            continueWork = false;
-            CompletableResultCode shutdownResult = logRecordExporter.shutdown();
-            shutdownResult.whenComplete(
-                () -> {
-                  if (!flushResult.isSuccess() || !shutdownResult.isSuccess()) {
-                    result.fail();
-                  } else {
-                    result.succeed();
-                  }
-                });
-          });
+      flushResult.whenComplete(() -> {
+        continueWork = false;
+        CompletableResultCode shutdownResult = logRecordExporter.shutdown();
+        shutdownResult.whenComplete(() -> {
+          if (!flushResult.isSuccess() || !shutdownResult.isSuccess()) {
+            result.fail();
+          } else {
+            result.succeed();
+          }
+        });
+      });
 
       return result;
     }

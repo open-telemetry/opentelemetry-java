@@ -174,7 +174,8 @@ public class GrpcExporterBuilder {
   }
 
   public GrpcExporterBuilder setMaxRequestMessageSize(long maxRequestMessageSize) {
-    this.maxRequestMessageSize = maxRequestMessageSize;
+    this.maxRequestMessageSize =
+        maxRequestMessageSize == 0 ? Long.MAX_VALUE : maxRequestMessageSize;
     return this;
   }
 
@@ -216,20 +217,20 @@ public class GrpcExporterBuilder {
             supplierResult.forEach(
                 (key, value) -> result.put(key, Collections.singletonList(value)));
           }
-          constantHeaders.forEach(
-              (key, value) ->
-                  result.merge(
-                      key,
-                      Collections.singletonList(value),
-                      (v1, v2) -> {
-                        List<String> merged = new ArrayList<>(v1);
-                        merged.addAll(v2);
-                        return merged;
-                      }));
+          constantHeaders.forEach((key, value) ->
+              result.merge(
+                  key,
+                  Collections.singletonList(value),
+                  (v1, v2) -> {
+                    List<String> merged = new ArrayList<>(v1);
+                    merged.addAll(v2);
+                    return merged;
+                  }));
           return result;
         };
 
     boolean isPlainHttp = "http".equals(endpoint.getScheme());
+    TlsConfigHelper.ResolvedTls resolvedTls = isPlainHttp ? null : tlsConfigHelper.resolve();
     GrpcSenderProvider grpcSenderProvider = resolveGrpcSenderProvider(componentLoader);
     GrpcSender grpcSender =
         grpcSenderProvider.createSender(
@@ -241,8 +242,8 @@ public class GrpcExporterBuilder {
                 connectTimeout,
                 headerSupplier,
                 retryPolicy,
-                isPlainHttp ? null : tlsConfigHelper.getSslContext(),
-                isPlainHttp ? null : tlsConfigHelper.getTrustManager(),
+                resolvedTls == null ? null : resolvedTls.getSslContext(),
+                resolvedTls == null ? null : resolvedTls.getTrustManager(),
                 executorService,
                 grpcChannel,
                 // 4mb to align with spec guidance - even though we don't do anything with the

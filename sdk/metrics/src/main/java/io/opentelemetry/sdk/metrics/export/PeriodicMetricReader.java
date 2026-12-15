@@ -10,8 +10,8 @@ import io.opentelemetry.sdk.common.Clock;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.InternalTelemetryVersion;
 import io.opentelemetry.sdk.common.export.MemoryMode;
+import io.opentelemetry.sdk.common.impl.DaemonThreadFactory;
 import io.opentelemetry.sdk.common.internal.ComponentId;
-import io.opentelemetry.sdk.common.internal.DaemonThreadFactory;
 import io.opentelemetry.sdk.metrics.Aggregation;
 import io.opentelemetry.sdk.metrics.InstrumentType;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
@@ -43,8 +43,7 @@ public final class PeriodicMetricReader implements MetricReader {
 
   private static final Clock CLOCK = Clock.getDefault();
 
-  private static final ComponentId COMPONENT_ID =
-      ComponentId.generateLazy("periodic_metric_reader");
+  private final ComponentId componentId = ComponentId.generateLazy("periodic_metric_reader");
 
   private final MetricExporter exporter;
   private final long intervalNanos;
@@ -71,7 +70,7 @@ public final class PeriodicMetricReader implements MetricReader {
   @Nullable private volatile ScheduledFuture<?> scheduledFuture;
 
   private volatile MetricReaderInstrumentation instrumentation =
-      new MetricReaderInstrumentation(COMPONENT_ID, MeterProvider.noop());
+      new MetricReaderInstrumentation(componentId, MeterProvider.noop());
 
   /**
    * Returns a new {@link PeriodicMetricReader} which exports to the {@code exporter} once every
@@ -100,7 +99,7 @@ public final class PeriodicMetricReader implements MetricReader {
     this.maxExportBatchSize = maxExportBatchSize;
     this.internalTelemetryVersion = internalTelemetryVersion;
     this.worker =
-        new DaemonThreadFactory("PeriodicMetricReader-worker").newThread(this::workerLoop);
+        DaemonThreadFactory.create("PeriodicMetricReader-worker").newThread(this::workerLoop);
   }
 
   @Override
@@ -132,18 +131,16 @@ public final class PeriodicMetricReader implements MetricReader {
     CompletableResultCode collectExport = new CompletableResultCode();
     signals.offer(Signal.flush(collectExport));
     CompletableResultCode result = new CompletableResultCode();
-    collectExport.whenComplete(
-        () -> {
-          CompletableResultCode flushResult = exporter.flush();
-          flushResult.whenComplete(
-              () -> {
-                if (collectExport.isSuccess() && flushResult.isSuccess()) {
-                  result.succeed();
-                } else {
-                  result.fail();
-                }
-              });
-        });
+    collectExport.whenComplete(() -> {
+      CompletableResultCode flushResult = exporter.flush();
+      flushResult.whenComplete(() -> {
+        if (collectExport.isSuccess() && flushResult.isSuccess()) {
+          result.succeed();
+        } else {
+          result.fail();
+        }
+      });
+    });
     return result;
   }
 
@@ -181,14 +178,13 @@ public final class PeriodicMetricReader implements MetricReader {
 
     CompletableResultCode result = new CompletableResultCode();
     CompletableResultCode exporterShutdown = exporter.shutdown();
-    exporterShutdown.whenComplete(
-        () -> {
-          if (finalFlush.isSuccess() && exporterShutdown.isSuccess()) {
-            result.succeed();
-          } else {
-            result.fail();
-          }
-        });
+    exporterShutdown.whenComplete(() -> {
+      if (finalFlush.isSuccess() && exporterShutdown.isSuccess()) {
+        result.succeed();
+      } else {
+        result.fail();
+      }
+    });
     return result;
   }
 
@@ -205,7 +201,7 @@ public final class PeriodicMetricReader implements MetricReader {
   @SuppressWarnings("UnusedMethod")
   private void setMeterProvider(MeterProvider meterProvider) {
     if (internalTelemetryVersion != InternalTelemetryVersion.LEGACY) {
-      instrumentation = new MetricReaderInstrumentation(COMPONENT_ID, meterProvider);
+      instrumentation = new MetricReaderInstrumentation(componentId, meterProvider);
     }
   }
 
@@ -218,6 +214,8 @@ public final class PeriodicMetricReader implements MetricReader {
         + intervalNanos
         + ", maxExportBatchSize="
         + maxExportBatchSize
+        + ", exporterTimeoutNanos="
+        + exporterTimeoutNanos
         + '}';
   }
 

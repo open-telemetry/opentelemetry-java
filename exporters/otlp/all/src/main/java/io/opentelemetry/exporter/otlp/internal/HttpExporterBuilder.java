@@ -171,7 +171,7 @@ public final class HttpExporterBuilder {
   }
 
   public HttpExporterBuilder setMaxRequestBodySize(long maxRequestBodySize) {
-    this.maxRequestBodySize = maxRequestBodySize;
+    this.maxRequestBodySize = maxRequestBodySize == 0 ? Long.MAX_VALUE : maxRequestBodySize;
     return this;
   }
 
@@ -231,20 +231,20 @@ public final class HttpExporterBuilder {
             supplierResult.forEach(
                 (key, value) -> result.put(key, Collections.singletonList(value)));
           }
-          constantHeaders.forEach(
-              (key, value) ->
-                  result.merge(
-                      key,
-                      Collections.singletonList(value),
-                      (v1, v2) -> {
-                        List<String> merged = new ArrayList<>(v1);
-                        merged.addAll(v2);
-                        return merged;
-                      }));
+          constantHeaders.forEach((key, value) ->
+              result.merge(
+                  key,
+                  Collections.singletonList(value),
+                  (v1, v2) -> {
+                    List<String> merged = new ArrayList<>(v1);
+                    merged.addAll(v2);
+                    return merged;
+                  }));
           return result;
         };
 
     boolean isPlainHttp = endpoint.getScheme().equals("http");
+    TlsConfigHelper.ResolvedTls resolvedTls = isPlainHttp ? null : tlsConfigHelper.resolve();
     HttpSenderProvider httpSenderProvider = SenderUtil.resolveHttpSenderProvider(componentLoader);
     HttpSender httpSender =
         httpSenderProvider.createSender(
@@ -257,8 +257,8 @@ public final class HttpExporterBuilder {
                 headerSupplier,
                 proxyOptions,
                 retryPolicy,
-                isPlainHttp ? null : tlsConfigHelper.getSslContext(),
-                isPlainHttp ? null : tlsConfigHelper.getTrustManager(),
+                resolvedTls == null ? null : resolvedTls.getSslContext(),
+                resolvedTls == null ? null : resolvedTls.getTrustManager(),
                 executorService,
                 // 4mb to align with spec guidance - even though we don't do anything with the
                 // response today, we will so better to have future-looking memory profile

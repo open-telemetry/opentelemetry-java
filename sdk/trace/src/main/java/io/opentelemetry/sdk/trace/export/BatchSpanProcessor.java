@@ -11,8 +11,8 @@ import io.opentelemetry.api.metrics.MeterProvider;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.InternalTelemetryVersion;
+import io.opentelemetry.sdk.common.impl.DaemonThreadFactory;
 import io.opentelemetry.sdk.common.internal.ComponentId;
-import io.opentelemetry.sdk.common.internal.DaemonThreadFactory;
 import io.opentelemetry.sdk.common.internal.ThrowableUtil;
 import io.opentelemetry.sdk.trace.ReadWriteSpan;
 import io.opentelemetry.sdk.trace.ReadableSpan;
@@ -43,9 +43,6 @@ import java.util.logging.Logger;
  * since the last export finished.
  */
 public final class BatchSpanProcessor implements SpanProcessor {
-
-  private static final ComponentId COMPONENT_ID =
-      ComponentId.generateLazy("batching_span_processor");
 
   private static final Logger logger = Logger.getLogger(BatchSpanProcessor.class.getName());
 
@@ -103,7 +100,7 @@ public final class BatchSpanProcessor implements SpanProcessor {
             exporterTimeoutNanos,
             JcTools.newFixedSizeQueue(maxQueueSize),
             maxQueueSize);
-    Thread workerThread = new DaemonThreadFactory(WORKER_THREAD_NAME).newThread(worker);
+    Thread workerThread = DaemonThreadFactory.create(WORKER_THREAD_NAME).newThread(worker);
     workerThread.start();
   }
 
@@ -219,7 +216,8 @@ public final class BatchSpanProcessor implements SpanProcessor {
       this.signal = new ArrayBlockingQueue<>(1);
 
       spanProcessorInstrumentation =
-          SpanProcessorInstrumentation.get(telemetryVersion, COMPONENT_ID, meterProvider);
+          SpanProcessorInstrumentation.get(
+              telemetryVersion, ComponentId.generateLazy("batching_span_processor"), meterProvider);
       this.maxQueueSize = maxQueueSize;
 
       this.batch = new ArrayList<>(this.maxExportBatchSize);
@@ -305,19 +303,17 @@ public final class BatchSpanProcessor implements SpanProcessor {
       CompletableResultCode result = new CompletableResultCode();
 
       CompletableResultCode flushResult = forceFlush();
-      flushResult.whenComplete(
-          () -> {
-            continueWork = false;
-            CompletableResultCode shutdownResult = spanExporter.shutdown();
-            shutdownResult.whenComplete(
-                () -> {
-                  if (!flushResult.isSuccess() || !shutdownResult.isSuccess()) {
-                    result.fail();
-                  } else {
-                    result.succeed();
-                  }
-                });
-          });
+      flushResult.whenComplete(() -> {
+        continueWork = false;
+        CompletableResultCode shutdownResult = spanExporter.shutdown();
+        shutdownResult.whenComplete(() -> {
+          if (!flushResult.isSuccess() || !shutdownResult.isSuccess()) {
+            result.fail();
+          } else {
+            result.succeed();
+          }
+        });
+      });
 
       return result;
     }

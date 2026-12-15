@@ -8,13 +8,13 @@ package io.opentelemetry.sdk.metrics.internal.state;
 import static io.opentelemetry.sdk.common.internal.ThrowableUtil.propagateIfFatal;
 import static java.util.stream.Collectors.toList;
 
-import io.opentelemetry.sdk.common.internal.ThrottlingLogger;
+import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.sdk.metrics.internal.descriptor.InstrumentDescriptor;
 import io.opentelemetry.sdk.metrics.internal.export.RegisteredReader;
+import java.lang.ref.WeakReference;
 import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
-import javax.annotation.Nullable;
 
 /**
  * A registered callback.
@@ -25,18 +25,18 @@ import javax.annotation.Nullable;
 public final class CallbackRegistration {
   private static final Logger logger = Logger.getLogger(CallbackRegistration.class.getName());
 
-  private final ThrottlingLogger throttlingLogger = new ThrottlingLogger(logger);
+  private final ThrottlingLogger throttlingLogger = ThrottlingLogger.create(logger);
   private final List<SdkObservableMeasurement> observableMeasurements;
   private final Runnable callback;
   private final List<InstrumentDescriptor> instrumentDescriptors;
   private final boolean hasStorages;
-  @Nullable private final ClassLoader contextClassLoader;
+  private final WeakReference<ClassLoader> contextClassLoader;
 
   private CallbackRegistration(
       List<SdkObservableMeasurement> observableMeasurements, Runnable callback) {
     this.observableMeasurements = observableMeasurements;
     this.callback = callback;
-    this.contextClassLoader = Thread.currentThread().getContextClassLoader();
+    this.contextClassLoader = new WeakReference<>(Thread.currentThread().getContextClassLoader());
     this.instrumentDescriptors =
         observableMeasurements.stream()
             .map(SdkObservableMeasurement::getInstrumentDescriptor)
@@ -82,10 +82,10 @@ public final class CallbackRegistration {
     // to relevant storages
     observableMeasurements.forEach(
         observableMeasurement -> observableMeasurement.setActiveReader(reader));
-    // Restore the context class loader that was active when the callback was registered.
+    // Use the registration thread's context class loader if it is still reachable.
     Thread currentThread = Thread.currentThread();
     ClassLoader previousContextClassLoader = currentThread.getContextClassLoader();
-    currentThread.setContextClassLoader(contextClassLoader);
+    currentThread.setContextClassLoader(contextClassLoader.get());
     try {
       callback.run();
     } catch (Throwable e) {

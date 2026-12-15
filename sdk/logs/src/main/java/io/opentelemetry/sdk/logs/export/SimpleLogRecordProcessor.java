@@ -39,8 +39,6 @@ import java.util.logging.Logger;
  */
 public final class SimpleLogRecordProcessor implements LogRecordProcessor {
 
-  private static final ComponentId COMPONENT_ID = ComponentId.generateLazy("simple_log_processor");
-
   private static final Logger logger = Logger.getLogger(SimpleLogRecordProcessor.class.getName());
 
   private final LogRecordExporter logRecordExporter;
@@ -81,7 +79,9 @@ public final class SimpleLogRecordProcessor implements LogRecordProcessor {
     this.logRecordExporter = requireNonNull(logRecordExporter, "logRecordExporter");
     logProcessorInstrumentation =
         LogRecordProcessorInstrumentation.get(
-            InternalTelemetryVersion.LATEST, COMPONENT_ID, meterProvider);
+            InternalTelemetryVersion.LATEST,
+            ComponentId.generateLazy("simple_log_processor"),
+            meterProvider);
   }
 
   @Override
@@ -103,13 +103,12 @@ public final class SimpleLogRecordProcessor implements LogRecordProcessor {
       }
 
       pendingExports.add(result);
-      result.whenComplete(
-          () -> {
-            pendingExports.remove(result);
-            if (!result.isSuccess()) {
-              logger.log(Level.FINE, "Exporter failed");
-            }
-          });
+      result.whenComplete(() -> {
+        pendingExports.remove(result);
+        if (!result.isSuccess()) {
+          logger.log(Level.FINE, "Exporter failed");
+        }
+      });
     } catch (Throwable t) {
       ThrowableUtil.propagateIfFatal(t);
       logger.log(Level.WARNING, "Exporter threw an Exception", t);
@@ -124,18 +123,16 @@ public final class SimpleLogRecordProcessor implements LogRecordProcessor {
     CompletableResultCode result = new CompletableResultCode();
 
     CompletableResultCode flushResult = forceFlush();
-    flushResult.whenComplete(
-        () -> {
-          CompletableResultCode shutdownResult = logRecordExporter.shutdown();
-          shutdownResult.whenComplete(
-              () -> {
-                if (!flushResult.isSuccess() || !shutdownResult.isSuccess()) {
-                  result.fail();
-                } else {
-                  result.succeed();
-                }
-              });
-        });
+    flushResult.whenComplete(() -> {
+      CompletableResultCode shutdownResult = logRecordExporter.shutdown();
+      shutdownResult.whenComplete(() -> {
+        if (!flushResult.isSuccess() || !shutdownResult.isSuccess()) {
+          result.fail();
+        } else {
+          result.succeed();
+        }
+      });
+    });
 
     return result;
   }

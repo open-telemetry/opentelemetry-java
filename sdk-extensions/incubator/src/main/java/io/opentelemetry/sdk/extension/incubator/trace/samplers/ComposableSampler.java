@@ -23,7 +23,15 @@ public interface ComposableSampler {
     return ComposableAlwaysOnSampler.INSTANCE;
   }
 
-  /** Returns a {@link ComposableSampler} that samples each span with a fixed ratio. */
+  /**
+   * Returns a {@link ComposableSampler} that samples each span with a fixed ratio.
+   *
+   * @param ratio the sampling probability in the inclusive range [2^-56, 1.0], or zero to drop all
+   *     spans
+   * @return the composable probability sampler
+   * @throws IllegalArgumentException if the ratio is NaN or is neither zero nor in the inclusive
+   *     range [2^-56, 1.0]
+   */
   static ComposableSampler probability(double ratio) {
     return new ComposableProbabilitySampler(ratio);
   }

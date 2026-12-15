@@ -38,6 +38,7 @@ import io.opentelemetry.context.ContextKey;
 import io.opentelemetry.context.Scope;
 import io.opentelemetry.internal.testing.slf4j.SuppressLogger;
 import io.opentelemetry.sdk.common.CompletableResultCode;
+import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.trace.data.LinkData;
 import io.opentelemetry.sdk.trace.data.SpanData;
 import io.opentelemetry.sdk.trace.samplers.Sampler;
@@ -47,6 +48,7 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
@@ -1174,6 +1176,56 @@ class SdkSpanBuilderTest {
   }
 
   @Test
+  void samplerReceivesTraceStateOfInvalidParentWithRandomTraceId() {
+    Sampler mockSampler = Mockito.mock(Sampler.class);
+    Mockito.when(
+            mockSampler.shouldSample(
+                ArgumentMatchers.any(),
+                ArgumentMatchers.anyString(),
+                ArgumentMatchers.anyString(),
+                ArgumentMatchers.any(),
+                ArgumentMatchers.any(),
+                ArgumentMatchers.anyList()))
+        .thenReturn(SamplingResult.recordAndSample());
+
+    SdkTracerProvider provider =
+        SdkTracerProvider.builder()
+            .addSpanProcessor(mockedSpanProcessor)
+            .setSampler(mockSampler)
+            .build();
+    // An invalid parent that only carries initial TraceState, e.g. explicit randomness.
+    TraceState initialTraceState = TraceState.builder().put("ot", "rv:0123456789abcd").build();
+    Context parentContext =
+        Context.root()
+            .with(
+                Span.wrap(
+                    SpanContext.create(
+                        TraceId.getInvalid(),
+                        SpanId.getInvalid(),
+                        TraceFlags.getDefault(),
+                        initialTraceState)));
+
+    Span span = provider.get("test").spanBuilder(SPAN_NAME).setParent(parentContext).startSpan();
+    span.end();
+
+    ArgumentCaptor<Context> contextCaptor = ArgumentCaptor.forClass(Context.class);
+    Mockito.verify(mockSampler)
+        .shouldSample(
+            contextCaptor.capture(),
+            ArgumentMatchers.anyString(),
+            ArgumentMatchers.anyString(),
+            ArgumentMatchers.any(),
+            ArgumentMatchers.any(),
+            ArgumentMatchers.anyList());
+
+    SpanContext samplerParent = Span.fromContext(contextCaptor.getValue()).getSpanContext();
+    assertThat(samplerParent.isValid()).isFalse();
+    assertThat(samplerParent.getTraceFlags().isTraceIdRandom()).isTrue();
+    assertThat(samplerParent.getTraceState()).isEqualTo(initialTraceState);
+    assertThat(span.getSpanContext().getTraceState()).isEqualTo(initialTraceState);
+  }
+
+  @Test
   void startTimestamp_numeric() {
     SdkSpan span =
         (SdkSpan)
@@ -1261,11 +1313,9 @@ class SdkSpanBuilderTest {
                 + "spanId=0000000000000000, "
                 + "traceFlags=00, "
                 + "traceState=ArrayBasedTraceState\\{entries=\\[]}, remote=false, valid=false}, "
-                + "resource=Resource\\{schemaUrl=null, "
-                + "entities=\\[\\], "
-                + "attributes=\\{service.name=\"unknown_service:java\", "
-                + "telemetry.sdk.language=\"java\", telemetry.sdk.name=\"opentelemetry\", "
-                + "telemetry.sdk.version=\"\\d+.\\d+.\\d+(-rc.\\d+)?(-SNAPSHOT)?\"\\}\\}, "
+                + "resource="
+                + Pattern.quote(Resource.getDefault().toString())
+                + ", "
                 + "instrumentationScopeInfo=InstrumentationScopeInfo\\{"
                 + "name=SpanBuilderSdkTest, version=null, schemaUrl=null, attributes=\\{}}, "
                 + "name=span_name, "

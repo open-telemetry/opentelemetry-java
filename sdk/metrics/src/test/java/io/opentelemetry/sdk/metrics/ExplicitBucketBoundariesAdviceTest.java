@@ -24,16 +24,16 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.slf4j.event.Level;
 
+@SuppressLogger(loggerName = "io.opentelemetry.usage")
 class ExplicitBucketBoundariesAdviceTest {
 
   private SdkMeterProvider meterProvider = SdkMeterProvider.builder().build();
 
   @RegisterExtension
   LogCapturer logCapturer =
-      LogCapturer.create()
-          .captureForLogger(SdkLongHistogram.class.getName())
-          .captureForLogger(SdkDoubleHistogram.class.getName());
+      LogCapturer.create().captureForLogger("io.opentelemetry.usage", Level.TRACE);
 
   @AfterEach
   void cleanup() {
@@ -54,19 +54,15 @@ class ExplicitBucketBoundariesAdviceTest {
 
     // Should use default bucket bounds
     assertThat(reader.collectAllMetrics())
-        .satisfiesExactly(
-            metric ->
-                assertThat(metric)
-                    .hasHistogramSatisfying(
-                        histogram ->
-                            histogram.hasPointsSatisfying(
-                                point ->
-                                    point
-                                        .hasBucketCounts(
-                                            0, 1, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-                                        .hasBucketBoundaries(
-                                            0d, 5d, 10d, 25d, 50d, 75d, 100d, 250d, 500d, 750d,
-                                            1_000d, 2_500d, 5_000d, 7_500d, 10_000d))));
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasHistogramSatisfying(histogram ->
+                    histogram.hasPointsSatisfying(point ->
+                        point
+                            .hasBucketCounts(0, 1, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+                            .hasBucketBoundaries(
+                                0d, 5d, 10d, 25d, 50d, 75d, 100d, 250d, 500d, 750d, 1_000d, 2_500d,
+                                5_000d, 7_500d, 10_000d))));
 
     assertThat(logCapturer.getEvents()).isEmpty();
   }
@@ -85,17 +81,12 @@ class ExplicitBucketBoundariesAdviceTest {
 
     // Bucket bounds from advice should be used
     assertThat(reader.collectAllMetrics())
-        .satisfiesExactly(
-            metric ->
-                assertThat(metric)
-                    .hasName("histogram")
-                    .hasHistogramSatisfying(
-                        histogram ->
-                            histogram.hasPointsSatisfying(
-                                point ->
-                                    point
-                                        .hasBucketCounts(1, 1, 1, 1)
-                                        .hasBucketBoundaries(10.0, 20.0, 30.0))));
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasName("histogram")
+                .hasHistogramSatisfying(histogram ->
+                    histogram.hasPointsSatisfying(point ->
+                        point.hasBucketCounts(1, 1, 1, 1).hasBucketBoundaries(10.0, 20.0, 30.0))));
 
     assertThat(logCapturer.getEvents()).isEmpty();
   }
@@ -126,14 +117,12 @@ class ExplicitBucketBoundariesAdviceTest {
 
     // View should take priority over bucket bounds from advice
     assertThat(reader.collectAllMetrics())
-        .satisfiesExactly(
-            metric ->
-                assertThat(metric)
-                    .hasName("histogram")
-                    .hasHistogramSatisfying(
-                        histogram ->
-                            histogram.hasPointsSatisfying(
-                                point -> point.hasBucketCounts(4, 0).hasBucketBoundaries(50.0))));
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasName("histogram")
+                .hasHistogramSatisfying(histogram ->
+                    histogram.hasPointsSatisfying(
+                        point -> point.hasBucketCounts(4, 0).hasBucketBoundaries(50.0))));
 
     assertThat(logCapturer.getEvents()).isEmpty();
   }
@@ -162,22 +151,18 @@ class ExplicitBucketBoundariesAdviceTest {
 
     // Reader aggregation preference should take priority over bucket bounds from advice
     assertThat(reader.collectAllMetrics())
-        .satisfiesExactly(
-            metric ->
-                assertThat(metric)
-                    .hasName("histogram")
-                    .hasHistogramSatisfying(
-                        histogram ->
-                            histogram.hasPointsSatisfying(
-                                point -> point.hasBucketCounts(4, 0).hasBucketBoundaries(50.0))));
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasName("histogram")
+                .hasHistogramSatisfying(histogram ->
+                    histogram.hasPointsSatisfying(
+                        point -> point.hasBucketCounts(4, 0).hasBucketBoundaries(50.0))));
 
     assertThat(logCapturer.getEvents()).isEmpty();
   }
 
   @ParameterizedTest
   @MethodSource("histogramsWithInvalidAdvice")
-  @SuppressLogger(SdkDoubleHistogram.class)
-  @SuppressLogger(SdkLongHistogram.class)
   void histogramWithInvalidAdvice(
       Function<SdkMeterProvider, Consumer<Long>> histogramBuilder, String expectedErrorMessage) {
     InMemoryMetricReader reader = InMemoryMetricReader.create();
@@ -191,21 +176,21 @@ class ExplicitBucketBoundariesAdviceTest {
 
     // Should use default bucket bounds
     assertThat(reader.collectAllMetrics())
-        .satisfiesExactly(
-            metric ->
-                assertThat(metric)
-                    .hasHistogramSatisfying(
-                        histogram ->
-                            histogram.hasPointsSatisfying(
-                                point ->
-                                    point
-                                        .hasBucketCounts(
-                                            0, 1, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-                                        .hasBucketBoundaries(
-                                            0d, 5d, 10d, 25d, 50d, 75d, 100d, 250d, 500d, 750d,
-                                            1_000d, 2_500d, 5_000d, 7_500d, 10_000d))));
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasHistogramSatisfying(histogram ->
+                    histogram.hasPointsSatisfying(point ->
+                        point
+                            .hasBucketCounts(0, 1, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+                            .hasBucketBoundaries(
+                                0d, 5d, 10d, 25d, 50d, 75d, 100d, 250d, 500d, 750d, 1_000d, 2_500d,
+                                5_000d, 7_500d, 10_000d))));
 
-    logCapturer.assertContains(expectedErrorMessage);
+    assertThat(
+            logCapturer
+                .assertContains(event -> event.getLevel() == Level.TRACE, expectedErrorMessage)
+                .getThrowable())
+        .isNotNull();
   }
 
   private static Stream<Arguments> histogramsWithoutAdvice() {
@@ -271,7 +256,7 @@ class ExplicitBucketBoundariesAdviceTest {
                           .build();
                   return histogram::record;
                 },
-            "Error setting explicit bucket boundaries advice"),
+            "DoubleHistogramBuilder.setExplicitBucketBoundariesAdvice(): Bucket boundaries must be in increasing order: 10.0 >= 9.0"),
         Arguments.argumentSet(
             "long histogram unsorted advice",
             (Function<SdkMeterProvider, Consumer<Long>>)
@@ -285,7 +270,7 @@ class ExplicitBucketBoundariesAdviceTest {
                           .build();
                   return histogram::record;
                 },
-            "Error setting explicit bucket boundaries advice"),
+            "LongHistogramBuilder.setExplicitBucketBoundariesAdvice(): Bucket boundaries must be in increasing order: 10.0 >= 9.0"),
         Arguments.argumentSet(
             "double histogram null advice",
             (Function<SdkMeterProvider, Consumer<Long>>)
@@ -298,6 +283,6 @@ class ExplicitBucketBoundariesAdviceTest {
                           .build();
                   return histogram::record;
                 },
-            "Error setting explicit bucket boundaries advice"));
+            "DoubleHistogramBuilder.setExplicitBucketBoundariesAdvice(): bucketBoundaries is null"));
   }
 }

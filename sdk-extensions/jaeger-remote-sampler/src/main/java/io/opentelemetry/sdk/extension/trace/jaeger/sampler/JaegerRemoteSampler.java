@@ -6,6 +6,7 @@
 package io.opentelemetry.sdk.extension.trace.jaeger.sampler;
 
 import io.opentelemetry.api.common.Attributes;
+import io.opentelemetry.api.internal.GuardedBy;
 import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.CompletableResultCode;
@@ -13,7 +14,7 @@ import io.opentelemetry.sdk.common.export.GrpcResponse;
 import io.opentelemetry.sdk.common.export.GrpcSender;
 import io.opentelemetry.sdk.common.export.GrpcStatusCode;
 import io.opentelemetry.sdk.common.export.MessageWriter;
-import io.opentelemetry.sdk.common.internal.DaemonThreadFactory;
+import io.opentelemetry.sdk.common.impl.DaemonThreadFactory;
 import io.opentelemetry.sdk.trace.data.LinkData;
 import io.opentelemetry.sdk.trace.samplers.Sampler;
 import io.opentelemetry.sdk.trace.samplers.SamplingResult;
@@ -48,6 +49,11 @@ public final class JaegerRemoteSampler implements Sampler {
   private final GrpcSender grpcSender;
   private final URI endpoint;
   private final int pollingIntervalMs;
+  private final Object lock = new Object();
+
+  @GuardedBy("lock")
+  @Nullable
+  private SamplingStrategyResponse lastStrategyResponse;
 
   JaegerRemoteSampler(
       GrpcSender grpcSender,
@@ -60,7 +66,8 @@ public final class JaegerRemoteSampler implements Sampler {
     this.endpoint = endpoint;
     this.pollingIntervalMs = pollingIntervalMs;
     this.sampler = initialSampler;
-    pollExecutor = Executors.newScheduledThreadPool(1, new DaemonThreadFactory(WORKER_THREAD_NAME));
+    pollExecutor =
+        Executors.newScheduledThreadPool(1, DaemonThreadFactory.create(WORKER_THREAD_NAME));
     pollFuture =
         pollExecutor.scheduleWithFixedDelay(
             this::getAndUpdateSampler, 0, pollingIntervalMs, TimeUnit.MILLISECONDS);
@@ -98,7 +105,15 @@ public final class JaegerRemoteSampler implements Sampler {
       try {
         SamplingStrategyResponse strategyResponse =
             SamplingStrategyResponseUnMarshaler.read(grpcResponse.getResponseMessage());
-        sampler = updateSampler(strategyResponse);
+        synchronized (lock) {
+          // Keep the current sampler when the strategy hasn't changed, so stateful samplers such
+          // as RateLimitingSampler don't lose their state on every poll.
+          if (strategyResponse.equals(lastStrategyResponse)) {
+            return;
+          }
+          sampler = updateSampler(strategyResponse);
+          lastStrategyResponse = strategyResponse;
+        }
       } catch (IOException e) {
         logger.log(Level.WARNING, "Failed to unmarshal strategy response", e);
       }
