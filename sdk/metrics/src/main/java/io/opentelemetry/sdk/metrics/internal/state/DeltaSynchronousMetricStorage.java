@@ -408,7 +408,8 @@ class DeltaSynchronousMetricStorage<T extends PointData>
       // once the bit is visible, retries only read. If every retry added and subtracted, then on a
       // busy system, where threads are preempted and get uneven CPU time, some retrying caller
       // would almost always be off-CPU between its add and its subtract. The gate would never read
-      // 1, and the collector would livelock.
+      // 1, and the collector would livelock. This only happens when the number of concurrent
+      // operations is very large; with few, the window between add and subtract is usually empty.
       if (isLockedForCollect()) {
         return false;
       }
@@ -548,7 +549,8 @@ class DeltaSynchronousMetricStorage<T extends PointData>
       // once the bit is visible, retries only read. If every retry added and subtracted, then on a
       // busy system, where threads are preempted and get uneven CPU time, some retrying recorder
       // would almost always be off-CPU between its add and its subtract. The counter would never
-      // read 1, and the collector would livelock.
+      // read 1, and the collector would livelock. This only happens when the number of concurrent
+      // operations is very large; with few, the window between add and subtract is usually empty.
       if ((state.get() & 1) != 0) {
         return false;
       }

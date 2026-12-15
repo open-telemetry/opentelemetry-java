@@ -14,6 +14,9 @@ import static java.util.Collections.emptyList;
 import static java.util.Collections.singletonList;
 import static java.util.stream.Collectors.toList;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
 
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
@@ -62,8 +65,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.IntConsumer;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
@@ -72,6 +78,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 /**
@@ -627,6 +634,135 @@ class SynchronousInstrumentStressTest {
           .as("stress workers terminated")
           .isTrue();
     }
+  }
+
+  /**
+   * Reproduces a livelock between delta collection and recording to a bound series. To collect a
+   * bound series the collector sets the low bit of the series' gate and waits until the gate reads
+   * exactly 1. Recorders that see the bit retry. If every retry added 2 and then subtracted 2, a
+   * retrying recorder that is preempted between the two keeps the gate above 1. On a busy system
+   * with many recording threads some retrying recorder is almost always in that state, so the gate
+   * never reads 1 and collection never completes.
+   *
+   * <p>Preemption inside a window a few instructions wide is too rare to hit reliably on a test
+   * machine, so this test replaces the series' gate with a {@link #preemptedGate() gate} that parks
+   * a retrying recorder inside that window. The test asserts that collections keep completing while
+   * recorders run, and that every recorded measurement is collected.
+   */
+  @ParameterizedTest
+  @EnumSource(MemoryMode.class)
+  @Timeout(value = 1, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SAME_THREAD)
+  void boundDeltaCollectionCompletesWhenRecordersArePreempted(MemoryMode memoryMode)
+      throws Exception {
+    InMemoryMetricReader reader =
+        InMemoryMetricReader.builder()
+            .setAggregationTemporalitySelector(unused -> AggregationTemporality.DELTA)
+            .setMemoryMode(memoryMode)
+            .build();
+    SdkMeterProvider meterProvider =
+        SdkMeterProvider.builder().registerMetricReader(reader).build();
+    cleanup.addCloseable(meterProvider);
+    BoundLongHistogram histogram =
+        ((ExtendedLongHistogram)
+                meterProvider.get("test").histogramBuilder(INSTRUMENT_NAME).ofLongs().build())
+            .bind(ATTR_1);
+    installPreemptedGate(histogram);
+
+    int threadCount = 8;
+    int collections = 20;
+    AtomicBoolean stop = new AtomicBoolean();
+    AtomicLong recorded = new AtomicLong();
+    // Daemon threads: if collection livelocks, recorders spin forever and must not keep the JVM up.
+    ExecutorService executor =
+        Executors.newFixedThreadPool(
+            threadCount + 1,
+            runnable -> {
+              Thread thread = new Thread(runnable);
+              thread.setDaemon(true);
+              return thread;
+            });
+    try {
+      CountDownLatch started = new CountDownLatch(threadCount);
+      List<Future<?>> recordFutures = new ArrayList<>();
+      for (int i = 0; i < threadCount; i++) {
+        recordFutures.add(
+            executor.submit(() -> {
+              started.countDown();
+              while (!stop.get()) {
+                histogram.record(1);
+                recorded.incrementAndGet();
+              }
+            }));
+      }
+      started.await();
+
+      Future<Long> collectFuture =
+          executor.submit(() -> {
+            long count = 0;
+            for (int i = 0; i < collections; i++) {
+              count += histogramCount(reader.collectAllMetrics());
+            }
+            return count;
+          });
+
+      long collected;
+      try {
+        collected = collectFuture.get(10, TimeUnit.SECONDS);
+      } catch (TimeoutException e) {
+        throw new AssertionError("Collection livelocked while recorders were retrying", e);
+      } finally {
+        stop.set(true);
+      }
+      for (Future<?> recordFuture : recordFutures) {
+        recordFuture.get(10, TimeUnit.SECONDS);
+      }
+      collected += histogramCount(reader.collectAllMetrics());
+      assertThat(collected).isEqualTo(recorded.get());
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
+  /**
+   * Replaces the gate of the series behind {@code histogram} with a {@link #preemptedGate() gate}.
+   * With a single reader the path is {@code ExtendedSdkLongHistogram.boundHandle ->
+   * DeltaBoundHandle.handle -> DeltaAggregatorHandle.state}.
+   */
+  private static void installPreemptedGate(BoundLongHistogram histogram) throws Exception {
+    Object aggregatorHandle = field(field(histogram, "boundHandle"), "handle");
+    Field state = aggregatorHandle.getClass().getDeclaredField("state");
+    state.setAccessible(true);
+    assertThat(((AtomicInteger) state.get(aggregatorHandle)).get()).isZero();
+    state.set(aggregatorHandle, preemptedGate());
+  }
+
+  /**
+   * Returns a gate that simulates recorders being preempted between their add and their subtract.
+   * When an add of 2 returns an odd value (the collector holds the gate, so the recorder will undo
+   * the add and retry), the recorder stays parked, leaving the gate above 1, until a later recorder
+   * enters the same window or 5 ms pass. This models a busy system, where some retrying recorder is
+   * almost always off-CPU inside the window: if retries keep adding, the gate never reads 1; if
+   * retries only read, the window empties within 5 ms. {@link AtomicInteger#addAndGet} is final, so
+   * this relies on the inline mock maker.
+   */
+  private static AtomicInteger preemptedGate() {
+    AtomicLong entered = new AtomicLong();
+    AtomicInteger gate = spy(new AtomicInteger());
+    doAnswer(
+            invocation -> {
+              int result = (int) invocation.callRealMethod();
+              if ((int) invocation.getArgument(0) == 2 && (result & 1) != 0) {
+                long ticket = entered.incrementAndGet();
+                long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(5);
+                while (entered.get() == ticket && System.nanoTime() < deadline) {
+                  LockSupport.parkNanos(TimeUnit.MICROSECONDS.toNanos(50));
+                }
+              }
+              return result;
+            })
+        .when(gate)
+        .addAndGet(anyInt());
+    return gate;
   }
 
   private static Stream<Arguments> stressTestArgs() {
