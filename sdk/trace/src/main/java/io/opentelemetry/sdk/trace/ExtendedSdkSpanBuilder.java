@@ -15,6 +15,7 @@ import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.common.impl.ApiUsageLogger;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.context.Scope;
 import io.opentelemetry.context.propagation.ContextPropagators;
@@ -55,7 +56,11 @@ final class ExtendedSdkSpanBuilder extends SdkSpanBuilder implements ExtendedSpa
 
   @Override
   public ExtendedSpanBuilder setType(String type) {
-    super.setType(type);
+    if (type == null) {
+      ApiUsageLogger.logNullParam(ExtendedSpanBuilder.class, "setType", "type");
+      return this;
+    }
+    setTypeInternal(type);
     return this;
   }
 

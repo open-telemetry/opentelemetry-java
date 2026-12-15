@@ -66,18 +66,11 @@ class SpanTypeTest {
   }
 
   @Test
-  void emptyTypeIsIgnored() {
-    tracer.spanBuilder("span").setType("").startSpan().end();
-
-    assertThat(exportedType()).isNull();
-    logs.assertDoesNotContain("Span type");
-  }
-
-  @Test
-  void emptyTypeDoesNotOverridePreviousType() {
+  void emptyTypeIsStoredAsIs() {
     tracer.spanBuilder("span").setType("db.client.call").setType("").startSpan().end();
 
-    assertThat(exportedType()).isEqualTo("db.client.call");
+    assertThat(exportedType()).isEmpty();
+    logs.assertDoesNotContain("Span type");
   }
 
   @Test

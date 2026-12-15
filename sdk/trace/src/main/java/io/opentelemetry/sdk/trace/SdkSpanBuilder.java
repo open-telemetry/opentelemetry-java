@@ -21,7 +21,6 @@ import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.api.trace.TraceFlags;
 import io.opentelemetry.api.trace.TraceId;
 import io.opentelemetry.api.trace.TraceState;
-import io.opentelemetry.common.impl.ApiUsageLogger;
 import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.context.ContextKey;
@@ -110,16 +109,8 @@ class SdkSpanBuilder implements SpanBuilder {
     return this;
   }
 
-  public SpanBuilder setType(String type) {
-    if (type == null) {
-      ApiUsageLogger.logNullParam(SpanBuilder.class, "setType", "type");
-      return this;
-    }
-    if (type.isEmpty()) {
-      return this;
-    }
+  void setTypeInternal(String type) {
     this.type = type;
-    return this;
   }
 
   @Override
@@ -288,7 +279,7 @@ class SdkSpanBuilder implements SpanBuilder {
                     : validatedType)
                 + "\" is invalid, creating span without a type. Span types must consist of "
                 + MAX_TYPE_LENGTH
-                + " or fewer characters including alphanumeric, _, ., and start with a letter.");
+                + " or fewer ASCII letters, digits, _, or ., and start with a letter.");
       }
       validatedType = null;
     }

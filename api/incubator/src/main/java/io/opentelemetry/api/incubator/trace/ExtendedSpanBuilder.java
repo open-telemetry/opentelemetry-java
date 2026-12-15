@@ -97,9 +97,12 @@ public interface ExtendedSpanBuilder extends SpanBuilder {
    * client requests or database calls, as defined by semantic conventions. The span type can't be
    * changed after the span is started.
    *
+   * <p>The span type is expected to uniquely identify the span structure, such as its name format,
+   * kind, and attributes. It must have low cardinality, typically lower than the span name.
+   *
    * <p>The span type is a case-sensitive ASCII string of at most 255 characters. It starts with a
    * letter and contains only letters, digits, {@code _}, and {@code .}. Implementations may ignore
-   * span types that don't conform to this syntax. An empty span type is equivalent to an unset one.
+   * span types that don't conform to this syntax.
    *
    * @param type the span type.
    * @return this.
