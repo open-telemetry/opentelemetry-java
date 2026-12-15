@@ -103,6 +103,14 @@ class SpanTypeTest {
   }
 
   @Test
+  void oversizedInvalidTypeIsTruncatedInLog() {
+    tracer.spanBuilder("span").setType(LONGEST_VALID_TYPE + "cccc").startSpan().end();
+
+    assertThat(exportedType()).isNull();
+    logs.assertContains("Span type \"" + LONGEST_VALID_TYPE + "...\" is invalid");
+  }
+
+  @Test
   void setTypeReturnsSameBuilder() {
     ExtendedSpanBuilder builder = tracer.spanBuilder("span");
     assertThat(builder.setType("http.client.request")).isSameAs(builder);
@@ -120,7 +128,9 @@ class SpanTypeTest {
         Arguments.argumentSet("single letter", "a", true),
         Arguments.argumentSet("uppercase", "HTTP.Server", true),
         Arguments.argumentSet("semconv style", "messaging.consumer.process", true),
-        Arguments.argumentSet("all allowed chars", "a0_.-/Z9", true),
+        Arguments.argumentSet("all allowed chars", "a0_.Z9", true),
+        Arguments.argumentSet("dash", "a-b", false),
+        Arguments.argumentSet("slash", "a/b", false),
         Arguments.argumentSet("max length", LONGEST_VALID_TYPE, true),
         Arguments.argumentSet("over max length", LONGEST_VALID_TYPE + "c", false),
         Arguments.argumentSet("starts with digit", "1abc", false),

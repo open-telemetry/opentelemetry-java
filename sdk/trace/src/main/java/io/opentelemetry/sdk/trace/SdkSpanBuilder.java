@@ -288,8 +288,7 @@ class SdkSpanBuilder implements SpanBuilder {
                     : validatedType)
                 + "\" is invalid, creating span without a type. Span types must consist of "
                 + MAX_TYPE_LENGTH
-                + " or fewer characters including alphanumeric, _, ., -, /, and start with a"
-                + " letter.");
+                + " or fewer characters including alphanumeric, _, ., and start with a letter.");
       }
       validatedType = null;
     }
@@ -380,7 +379,7 @@ class SdkSpanBuilder implements SpanBuilder {
       if (i == 0) {
         return false;
       }
-      if ((c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-' || c == '/') {
+      if ((c >= '0' && c <= '9') || c == '_' || c == '.') {
         continue;
       }
       return false;
