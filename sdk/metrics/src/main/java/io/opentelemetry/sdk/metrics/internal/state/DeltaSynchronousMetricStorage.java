@@ -403,9 +403,12 @@ class DeltaSynchronousMetricStorage<T extends PointData>
 
     /** Returns true and acquires the gate if not locked for collection. */
     boolean tryAcquireForNewSeries() {
-      // The low bit means the collector is collecting. A caller that already read an even value may
-      // add and subtract once. Once the bit is visible, further retries only read. Adding on every
-      // retry keeps the gate above 1, and lockForCollectAndAwait() never returns.
+      // The low bit means the collector is collecting, and lockForCollectAndAwait() waits until the
+      // gate reads exactly 1. A caller that already read an even value may add and subtract once;
+      // once the bit is visible, retries only read. If every retry added and subtracted, then on a
+      // busy system, where threads are preempted and get uneven CPU time, some retrying caller
+      // would almost always be off-CPU between its add and its subtract. The gate would never read
+      // 1, and the collector would livelock.
       if (isLockedForCollect()) {
         return false;
       }
@@ -540,9 +543,12 @@ class DeltaSynchronousMetricStorage<T extends PointData>
      * state); the caller should retry with a fresh holder.
      */
     boolean tryAcquireForRecord() {
-      // The low bit means the collector is collecting. A recorder that already read an even value
-      // may add and subtract once. Once the bit is visible, further retries only read. Adding on
-      // every retry keeps the counter above 1, and awaitRecorders() never returns.
+      // The low bit means the collector is collecting, and awaitRecorders() waits until the counter
+      // reads exactly 1. A recorder that already read an even value may add and subtract once;
+      // once the bit is visible, retries only read. If every retry added and subtracted, then on a
+      // busy system, where threads are preempted and get uneven CPU time, some retrying recorder
+      // would almost always be off-CPU between its add and its subtract. The counter would never
+      // read 1, and the collector would livelock.
       if ((state.get() & 1) != 0) {
         return false;
       }
