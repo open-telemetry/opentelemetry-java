@@ -283,7 +283,9 @@ class SdkSpanBuilder implements SpanBuilder {
         logger.log(
             Level.WARNING,
             "Span type \""
-                + validatedType
+                + (validatedType.length() > MAX_TYPE_LENGTH
+                    ? validatedType.substring(0, MAX_TYPE_LENGTH) + "..."
+                    : validatedType)
                 + "\" is invalid, creating span without a type. Span types must consist of "
                 + MAX_TYPE_LENGTH
                 + " or fewer characters including alphanumeric, _, ., -, /, and start with a"
