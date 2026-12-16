@@ -329,6 +329,13 @@ public final class BatchSpanProcessor implements SpanProcessor {
       CompletableResultCode flushResult = new CompletableResultCode();
       // we set the atomic here to trigger the worker loop to do a flush of the entire queue.
       if (flushRequested.compareAndSet(null, flushResult)) {
+        // If shutdown raced with us and the worker loop already exited (or is about to),
+        // complete the result here so callers don't block forever.
+        if (isShutdown.get() && !continueWork) {
+          flushRequested.compareAndSet(flushResult, null);
+          flushResult.fail();
+          return flushResult;
+        }
         signal.offer(true);
       }
       CompletableResultCode possibleResult = flushRequested.get();

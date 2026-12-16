@@ -708,6 +708,40 @@ class BatchSpanProcessorTest {
   }
 
   @Test
+  void concurrentForceFlushAndShutdownCompletes() throws InterruptedException {
+    // A forceFlush() that races with shutdown() could install a flushRequested after the worker
+    // loop has exited. The result must still complete so callers don't hang.
+    for (int i = 0; i < 50; i++) {
+      BatchSpanProcessor processor = BatchSpanProcessor.builder(mockSpanExporter).build();
+      CountDownLatch start = new CountDownLatch(1);
+      AtomicBoolean flushCompleted = new AtomicBoolean(false);
+
+      Thread flushThread =
+          new Thread(
+              () -> {
+                try {
+                  start.await();
+                } catch (InterruptedException e) {
+                  return;
+                }
+                CompletableResultCode flush = processor.forceFlush();
+                flush.join(5, TimeUnit.SECONDS);
+                flushCompleted.set(flush.isDone());
+              });
+      flushThread.start();
+
+      start.countDown();
+      processor.shutdown().join(5, TimeUnit.SECONDS);
+
+      flushThread.join(10_000);
+      assertThat(flushCompleted.get())
+          .withFailMessage(
+              "forceFlush() racing with shutdown() must complete; iteration " + i)
+          .isTrue();
+    }
+  }
+
+  @Test
   void getSpanExporter() {
     assertThat(BatchSpanProcessor.builder(mockSpanExporter).build().getSpanExporter())
         .isSameAs(mockSpanExporter);
