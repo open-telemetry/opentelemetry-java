@@ -93,12 +93,14 @@ class DeltaSynchronousMetricStorage<T extends PointData>
 
   @SuppressWarnings("ThreadPriorityCheck")
   private DeltaAggregatorHandle<T> acquireHandleForRecord(Attributes attributes) {
+    boolean retry = false;
     while (true) {
       DeltaAggregatorHandle<T> handle =
-          tryAcquireHandleForRecord(this.aggregatorHolder, attributes);
+          tryAcquireHandleForRecord(this.aggregatorHolder, attributes, retry);
       if (handle != null) {
         return handle;
       }
+      retry = true;
       // Holder or handle is locked for collection; yield to let the collector advance
       Thread.yield();
     }
@@ -106,7 +108,7 @@ class DeltaSynchronousMetricStorage<T extends PointData>
 
   @Nullable
   private DeltaAggregatorHandle<T> tryAcquireHandleForRecord(
-      AggregatorHolder<T> holder, Attributes attributes) {
+      AggregatorHolder<T> holder, Attributes attributes, boolean retry) {
     Objects.requireNonNull(attributes, "attributes");
     attributes = attributesFilter.apply(attributes);
     ConcurrentHashMap<Attributes, DeltaAggregatorHandle<T>> aggregatorHandles =
@@ -126,7 +128,7 @@ class DeltaSynchronousMetricStorage<T extends PointData>
     if (handle != null) {
       // Existing series: try to acquire a recording slot. Returns false if the collector has
       // locked this handle (odd state), meaning we should retry with the new holder.
-      if (!handle.tryAcquireForRecord()) {
+      if (!handle.tryAcquireForRecord(retry)) {
         return null;
       }
       // Also check the holder-level gate. The collect thread sets it to locked (odd) and never
@@ -144,7 +146,7 @@ class DeltaSynchronousMetricStorage<T extends PointData>
     // New series: acquire the holder gate to coordinate with the collect thread.
     // The gate ensures (a) we don't insert into a holder whose lock pass has already run,
     // and (b) the per-handle pre-increment below is visible to the collect thread's lock pass.
-    if (!holder.tryAcquireForNewSeries()) {
+    if (!holder.tryAcquireForNewSeries(retry)) {
       return null;
     }
     try {
@@ -179,14 +181,16 @@ class DeltaSynchronousMetricStorage<T extends PointData>
 
   @SuppressWarnings("ThreadPriorityCheck")
   private DeltaAggregatorHandle<T> bindHandle(Attributes attributes) {
+    boolean retry = false;
     while (true) {
       AggregatorHolder<T> holder = this.aggregatorHolder;
       // Always coordinate through the holder gate, even for an existing series: this serializes the
       // bound flag write with collect()'s bound-handle scan (which runs while the gate is locked),
       // guaranteeing the handle is carried into the new holder rather than abandoned/pooled.
-      if (!holder.tryAcquireForNewSeries()) {
+      if (!holder.tryAcquireForNewSeries(retry)) {
         // Holder is locked for collection. Retry; once the collector installs the new holder this
         // loop re-reads it and succeeds.
+        retry = true;
         Thread.yield();
         continue;
       }
@@ -401,16 +405,20 @@ class DeltaSynchronousMetricStorage<T extends PointData>
       this.aggregatorHandles = aggregatorHandles;
     }
 
-    /** Returns true and acquires the gate if not locked for collection. */
-    boolean tryAcquireForNewSeries() {
+    /**
+     * Returns true and acquires the gate if not locked for collection. Pass {@code retry} on every
+     * attempt after the first.
+     */
+    boolean tryAcquireForNewSeries(boolean retry) {
       // The low bit means the collector is collecting, and lockForCollectAndAwait() waits until the
-      // gate reads exactly 1. A caller that already read an even value may add and subtract once;
-      // once the bit is visible, retries only read. If every retry added and subtracted, then on a
-      // busy system, where threads are preempted and get uneven CPU time, some retrying caller
-      // would almost always be off-CPU between its add and its subtract. The gate would never read
-      // 1, and the collector would livelock. This only happens when the number of concurrent
-      // operations is very large; with few, the window between add and subtract is usually empty.
-      if (isLockedForCollect()) {
+      // gate reads exactly 1. The first attempt adds without reading, so acquiring outside a
+      // collection costs one atomic add. Retries read first, so each caller adds at most once while
+      // the collector holds the gate. If every retry added and subtracted, then on a busy system,
+      // where threads are preempted and get uneven CPU time, some retrying caller would almost
+      // always be off-CPU between its add and its subtract. The gate would never read 1, and the
+      // collector would livelock. This only happens when the number of concurrent operations is
+      // very large.
+      if (retry && isLockedForCollect()) {
         return false;
       }
       int s = newSeriesGate.addAndGet(2);
@@ -421,7 +429,7 @@ class DeltaSynchronousMetricStorage<T extends PointData>
       return true;
     }
 
-    /** Releases the gate acquired via {@link #tryAcquireForNewSeries()}. */
+    /** Releases the gate acquired via {@link #tryAcquireForNewSeries(boolean)}. */
     void releaseNewSeries() {
       newSeriesGate.addAndGet(-2);
     }
@@ -514,8 +522,10 @@ class DeltaSynchronousMetricStorage<T extends PointData>
       if (!storage.isEnabled()) {
         return;
       }
-      while (!tryAcquireForRecord()) {
-        Thread.yield();
+      if (!tryAcquireForRecord(false)) {
+        do {
+          Thread.yield();
+        } while (!tryAcquireForRecord(true));
       }
       try {
         handle.recordLong(value, attributes, context);
@@ -529,8 +539,10 @@ class DeltaSynchronousMetricStorage<T extends PointData>
       if (!storage.shouldRecordDouble(value, attributes)) {
         return;
       }
-      while (!tryAcquireForRecord()) {
-        Thread.yield();
+      if (!tryAcquireForRecord(false)) {
+        do {
+          Thread.yield();
+        } while (!tryAcquireForRecord(true));
       }
       try {
         handle.recordDouble(value, attributes, context);
@@ -541,17 +553,19 @@ class DeltaSynchronousMetricStorage<T extends PointData>
 
     /**
      * Tries to acquire a recording slot. Returns false if the collector has locked this handle (odd
-     * state); the caller should retry with a fresh holder.
+     * state); the caller should retry with a fresh holder. Pass {@code retry} on every attempt
+     * after the first.
      */
-    boolean tryAcquireForRecord() {
+    boolean tryAcquireForRecord(boolean retry) {
       // The low bit means the collector is collecting, and awaitRecorders() waits until the counter
-      // reads exactly 1. A recorder that already read an even value may add and subtract once;
-      // once the bit is visible, retries only read. If every retry added and subtracted, then on a
-      // busy system, where threads are preempted and get uneven CPU time, some retrying recorder
-      // would almost always be off-CPU between its add and its subtract. The counter would never
-      // read 1, and the collector would livelock. This only happens when the number of concurrent
-      // operations is very large; with few, the window between add and subtract is usually empty.
-      if ((state.get() & 1) != 0) {
+      // reads exactly 1. The first attempt adds without reading, so recording outside a collection
+      // costs one atomic add. Retries read first, so each recorder adds at most once while the
+      // collector holds the lock. If every retry added and subtracted, then on a busy system, where
+      // threads are preempted and get uneven CPU time, some retrying recorder would almost always
+      // be off-CPU between its add and its subtract. The counter would never read 1, and the
+      // collector would livelock. This only happens when the number of concurrent operations is
+      // very large.
+      if (retry && (state.get() & 1) != 0) {
         return false;
       }
       int s = state.addAndGet(2);
@@ -571,7 +585,7 @@ class DeltaSynchronousMetricStorage<T extends PointData>
     }
 
     /**
-     * Releases a recording slot acquired via {@link #tryAcquireForRecord()} or {@link
+     * Releases a recording slot acquired via {@link #tryAcquireForRecord(boolean)} or {@link
      * #acquireForRecord()}.
      */
     void releaseRecord() {
