@@ -99,7 +99,7 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
     // (or already exited). A fresh forceFlush would install a flushRequested that nothing is
     // left to complete, and callers blocking on the returned result would wait forever.
     // Mirror the no-op success behavior already used by the shutdown re-entry guard.
-    if (worker.isShutdown()) {
+    if (worker.isShutdown.get()) {
       return CompletableResultCode.ofSuccess();
     }
     return worker.forceFlush();
@@ -206,29 +206,39 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
     public void run() {
       updateNextExportTime();
 
-      while (continueWork) {
-        if (flushRequested.get() != null) {
-          flush();
-        }
-        while (!queue.isEmpty() && batch.size() < maxExportBatchSize) {
-          batch.add(queue.poll().toLogRecordData());
-        }
-        if (batch.size() >= maxExportBatchSize || System.nanoTime() >= nextExportTime) {
-          exportCurrentBatch();
-          updateNextExportTime();
-        }
-        if (queue.isEmpty()) {
-          try {
-            long pollWaitTime = nextExportTime - System.nanoTime();
-            if (pollWaitTime > 0) {
-              logsNeeded.set(maxExportBatchSize - batch.size());
-              signal.poll(pollWaitTime, TimeUnit.NANOSECONDS);
-              logsNeeded.set(Integer.MAX_VALUE);
-            }
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return;
+      try {
+        while (continueWork) {
+          if (flushRequested.get() != null) {
+            flush();
           }
+          while (!queue.isEmpty() && batch.size() < maxExportBatchSize) {
+            batch.add(queue.poll().toLogRecordData());
+          }
+          if (batch.size() >= maxExportBatchSize || System.nanoTime() >= nextExportTime) {
+            exportCurrentBatch();
+            updateNextExportTime();
+          }
+          if (queue.isEmpty()) {
+            try {
+              long pollWaitTime = nextExportTime - System.nanoTime();
+              if (pollWaitTime > 0) {
+                logsNeeded.set(maxExportBatchSize - batch.size());
+                signal.poll(pollWaitTime, TimeUnit.NANOSECONDS);
+                logsNeeded.set(Integer.MAX_VALUE);
+              }
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+              return;
+            }
+          }
+        }
+      } finally {
+        // Complete any flushRequested that was installed after the loop's last check
+        // (or during an InterruptedException exit). Without this, a forceFlush() that
+        // raced with shutdown() would return a result that no worker can ever complete.
+        CompletableResultCode orphanedFlush = flushRequested.getAndSet(null);
+        if (orphanedFlush != null && !orphanedFlush.isDone()) {
+          orphanedFlush.succeed();
         }
       }
     }
@@ -289,10 +299,6 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
       // get what's in the atomic. In that case, just return success, since we know it succeeded in
       // the interim.
       return possibleResult == null ? CompletableResultCode.ofSuccess() : possibleResult;
-    }
-
-    private boolean isShutdown() {
-      return isShutdown.get();
     }
 
     private void exportCurrentBatch() {
