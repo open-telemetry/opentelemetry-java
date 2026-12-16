@@ -710,29 +710,66 @@ class BatchSpanProcessorTest {
   @Test
   void concurrentForceFlushAndShutdownCompletes() throws InterruptedException {
     // A forceFlush() that races with shutdown() could install a flushRequested after the worker
-    // loop has exited. The result must still complete so callers don't hang.
+    // loop has exited. Run many iterations to exercise the race window where the external
+    // forceFlush() CAS succeeds after the worker thread has stopped.
     for (int i = 0; i < 50; i++) {
-      BatchSpanProcessor processor = BatchSpanProcessor.builder(mockSpanExporter).build();
-      CountDownLatch start = new CountDownLatch(1);
+      CountDownLatch exportBlocked = new CountDownLatch(1);
+      CountDownLatch exportRelease = new CountDownLatch(1);
+
+      SpanExporter blockingExporter =
+          new SpanExporter() {
+            @Override
+            public CompletableResultCode export(Collection<SpanData> spans) {
+              exportBlocked.countDown();
+              try {
+                exportRelease.await(5, TimeUnit.SECONDS);
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+              return CompletableResultCode.ofSuccess();
+            }
+
+            @Override
+            public CompletableResultCode flush() {
+              return CompletableResultCode.ofSuccess();
+            }
+
+            @Override
+            public CompletableResultCode shutdown() {
+              return CompletableResultCode.ofSuccess();
+            }
+          };
+
+      BatchSpanProcessor processor = BatchSpanProcessor.builder(blockingExporter).build();
+
+      SdkTracerProvider tracerProvider =
+          SdkTracerProvider.builder().addSpanProcessor(processor).build();
+      tracerProvider.get("test").spanBuilder("span").startSpan().end();
+
       AtomicBoolean flushCompleted = new AtomicBoolean(false);
 
+      // Start shutdown — it triggers a flush, which blocks on the exporter
+      Thread shutdownThread = new Thread(() -> processor.shutdown().join(5, TimeUnit.SECONDS));
+      shutdownThread.start();
+
+      exportBlocked.await(5, TimeUnit.SECONDS);
+
+      // Fire forceFlush while shutdown's export is blocked
       Thread flushThread =
           new Thread(
               () -> {
-                try {
-                  start.await();
-                } catch (InterruptedException e) {
-                  return;
-                }
                 CompletableResultCode flush = processor.forceFlush();
                 flush.join(5, TimeUnit.SECONDS);
                 flushCompleted.set(flush.isDone());
               });
       flushThread.start();
 
-      start.countDown();
-      processor.shutdown().join(5, TimeUnit.SECONDS);
+      Thread.sleep(10);
 
+      // Release the blocked export — the worker loop exits
+      exportRelease.countDown();
+
+      shutdownThread.join(10_000);
       flushThread.join(10_000);
       assertThat(flushCompleted.get())
           .withFailMessage(
