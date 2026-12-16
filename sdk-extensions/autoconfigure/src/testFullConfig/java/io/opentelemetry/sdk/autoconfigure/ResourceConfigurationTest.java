@@ -40,10 +40,11 @@ class ResourceConfigurationTest {
   @Test
   void configureResource_EmptyClassLoader() {
     Attributes attributes =
-        ResourceConfiguration.configureResource(
+        ResourceConfiguration.configureResourceProvider(
                 DefaultConfigProperties.create(Collections.emptyMap(), componentLoader),
                 SpiHelper.create(new URLClassLoader(new URL[0], null)),
                 (r, c) -> r)
+            .getResource()
             .getAttributes();
 
     assertThat(attributes.get(AttributeKey.stringKey("service.name")))
@@ -56,10 +57,11 @@ class ResourceConfigurationTest {
   @Test
   void configureResource_ServiceNameFromEnvironment() {
     Resource resource =
-        ResourceConfiguration.configureResource(
-            DefaultConfigProperties.create(Collections.emptyMap(), componentLoader),
-            spiHelper,
-            (r, c) -> r);
+        ResourceConfiguration.configureResourceProvider(
+                DefaultConfigProperties.create(Collections.emptyMap(), componentLoader),
+                spiHelper,
+                (r, c) -> r)
+            .getResource();
 
     assertThat(EntityUtil.getEntities(resource))
         .containsExactlyInAnyOrder(
@@ -92,8 +94,9 @@ class ResourceConfigurationTest {
       config.put("otel.java.disabled.resource.providers", disabledProviders);
     }
     Attributes attributes =
-        ResourceConfiguration.configureResource(
+        ResourceConfiguration.configureResourceProvider(
                 DefaultConfigProperties.create(config, componentLoader), spiHelper, (r, c) -> r)
+            .getResource()
             .getAttributes();
 
     attributeAssertion.accept(assertThat(attributes));

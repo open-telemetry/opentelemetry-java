@@ -11,6 +11,7 @@ import io.opentelemetry.api.common.Value;
 import io.opentelemetry.api.logs.LogRecordBuilder;
 import io.opentelemetry.api.logs.Severity;
 import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.common.impl.ApiUsageLogger;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.InstrumentationScopeInfo;
 import io.opentelemetry.sdk.common.internal.AttributesMap;
@@ -62,12 +63,20 @@ class SdkLogRecordBuilder implements LogRecordBuilder {
 
   @Override
   public SdkLogRecordBuilder setTimestamp(long timestamp, TimeUnit unit) {
+    if (unit == null) {
+      ApiUsageLogger.logNullParam(LogRecordBuilder.class, "setTimestamp", "unit");
+      return this;
+    }
     this.timestampEpochNanos = unit.toNanos(timestamp);
     return this;
   }
 
   @Override
   public SdkLogRecordBuilder setTimestamp(Instant instant) {
+    if (instant == null) {
+      ApiUsageLogger.logNullParam(LogRecordBuilder.class, "setTimestamp", "instant");
+      return this;
+    }
     this.timestampEpochNanos =
         TimeUnit.SECONDS.toNanos(instant.getEpochSecond()) + instant.getNano();
     return this;
@@ -75,12 +84,20 @@ class SdkLogRecordBuilder implements LogRecordBuilder {
 
   @Override
   public LogRecordBuilder setObservedTimestamp(long timestamp, TimeUnit unit) {
+    if (unit == null) {
+      ApiUsageLogger.logNullParam(LogRecordBuilder.class, "setObservedTimestamp", "unit");
+      return this;
+    }
     this.observedTimestampEpochNanos = unit.toNanos(timestamp);
     return this;
   }
 
   @Override
   public LogRecordBuilder setObservedTimestamp(Instant instant) {
+    if (instant == null) {
+      ApiUsageLogger.logNullParam(LogRecordBuilder.class, "setObservedTimestamp", "instant");
+      return this;
+    }
     this.observedTimestampEpochNanos =
         TimeUnit.SECONDS.toNanos(instant.getEpochSecond()) + instant.getNano();
     return this;
@@ -94,6 +111,10 @@ class SdkLogRecordBuilder implements LogRecordBuilder {
 
   @Override
   public SdkLogRecordBuilder setSeverity(Severity severity) {
+    if (severity == null) {
+      ApiUsageLogger.logNullParam(LogRecordBuilder.class, "setSeverity", "severity");
+      return this;
+    }
     this.severity = severity;
     return this;
   }
@@ -106,11 +127,19 @@ class SdkLogRecordBuilder implements LogRecordBuilder {
 
   @Override
   public SdkLogRecordBuilder setBody(String body) {
+    if (body == null) {
+      ApiUsageLogger.logNullParam(LogRecordBuilder.class, "setBody", "body");
+      return this;
+    }
     return setBody(Value.of(body));
   }
 
   @Override
   public SdkLogRecordBuilder setBody(Value<?> value) {
+    if (value == null) {
+      ApiUsageLogger.logNullParam(LogRecordBuilder.class, "setBody", "body");
+      return this;
+    }
     this.body = value;
     return this;
   }

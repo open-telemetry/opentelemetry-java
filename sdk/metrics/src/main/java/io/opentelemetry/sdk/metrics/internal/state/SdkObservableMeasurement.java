@@ -8,8 +8,8 @@ package io.opentelemetry.sdk.metrics.internal.state;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.metrics.ObservableDoubleMeasurement;
 import io.opentelemetry.api.metrics.ObservableLongMeasurement;
+import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.sdk.common.InstrumentationScopeInfo;
-import io.opentelemetry.sdk.common.internal.ThrottlingLogger;
 import io.opentelemetry.sdk.metrics.internal.descriptor.InstrumentDescriptor;
 import io.opentelemetry.sdk.metrics.internal.export.RegisteredReader;
 import java.util.List;
@@ -28,7 +28,7 @@ public final class SdkObservableMeasurement
 
   private static final Logger logger = Logger.getLogger(SdkObservableMeasurement.class.getName());
 
-  private final ThrottlingLogger throttlingLogger = new ThrottlingLogger(logger);
+  private final ThrottlingLogger throttlingLogger = ThrottlingLogger.create(logger);
   private final InstrumentationScopeInfo instrumentationScopeInfo;
   private final InstrumentDescriptor instrumentDescriptor;
   private final List<AsynchronousMetricStorage<?>> storages;

@@ -3,67 +3,39 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package io.opentelemetry.exporter.internal;
+package io.opentelemetry.sdk.common.export.impl;
 
-import io.opentelemetry.sdk.common.export.GrpcStatusCode;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.OptionalLong;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
 import javax.annotation.Nullable;
 
 /**
- * This class is internal and is hence not for public use. Its APIs are unstable and can change at
- * any time.
+ * HTTP utilities for exporter transport implementations.
+ *
+ * <p>This class is not intended for use by application developers. Its API is stable and will not
+ * be changed or removed in a backwards-incompatible manner.
  */
-public final class RetryUtil {
+public final class HttpExportUtil {
 
-  private static final Set<String> RETRYABLE_GRPC_STATUS_CODES;
-  private static final Set<Integer> RETRYABLE_HTTP_STATUS_CODES =
-      Collections.unmodifiableSet(new HashSet<>(Arrays.asList(408, 429, 502, 503, 504)));
-
-  static {
-    Set<Integer> retryableGrpcStatusCodes = new HashSet<>();
-    retryableGrpcStatusCodes.add(GrpcStatusCode.CANCELLED.getValue());
-    retryableGrpcStatusCodes.add(GrpcStatusCode.DEADLINE_EXCEEDED.getValue());
-    retryableGrpcStatusCodes.add(GrpcStatusCode.RESOURCE_EXHAUSTED.getValue());
-    retryableGrpcStatusCodes.add(GrpcStatusCode.ABORTED.getValue());
-    retryableGrpcStatusCodes.add(GrpcStatusCode.OUT_OF_RANGE.getValue());
-    retryableGrpcStatusCodes.add(GrpcStatusCode.UNAVAILABLE.getValue());
-    retryableGrpcStatusCodes.add(GrpcStatusCode.DATA_LOSS.getValue());
-    RETRYABLE_GRPC_STATUS_CODES =
-        Collections.unmodifiableSet(
-            retryableGrpcStatusCodes.stream().map(Object::toString).collect(Collectors.toSet()));
-  }
-
-  private RetryUtil() {}
-
-  /** Returns the retryable gRPC status codes. */
-  public static Set<String> retryableGrpcStatusCodes() {
-    return RETRYABLE_GRPC_STATUS_CODES;
-  }
-
-  /** Returns the retryable HTTP status codes. */
-  public static Set<Integer> retryableHttpResponseCodes() {
-    return RETRYABLE_HTTP_STATUS_CODES;
-  }
+  private HttpExportUtil() {}
 
   /**
    * Returns the delay specified by a {@code Retry-After} header, or empty if the value is absent or
    * malformed.
+   *
+   * @param retryAfter the value of the {@code Retry-After} header, or {@code null}
+   * @return the delay in nanoseconds, or {@link OptionalLong#empty()}
    */
   public static OptionalLong retryAfterNanos(@Nullable String retryAfter) {
     return retryAfterNanos(retryAfter, Instant.now());
   }
 
+  // Visible for testing
   static OptionalLong retryAfterNanos(@Nullable String retryAfter, Instant now) {
     if (retryAfter == null) {
       return OptionalLong.empty();

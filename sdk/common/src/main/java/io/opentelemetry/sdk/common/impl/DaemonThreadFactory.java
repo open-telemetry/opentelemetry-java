@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package io.opentelemetry.sdk.common.internal;
+package io.opentelemetry.sdk.common.impl;
 
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
@@ -14,27 +14,40 @@ import javax.annotation.Nullable;
  * A {@link ThreadFactory} that delegates to {@code Executors.defaultThreadFactory()} and marks all
  * threads as daemon.
  *
- * <p>This class is internal and is hence not for public use. Its APIs are unstable and can change
- * at any time.
+ * <p>This class is not intended for use by application developers. Its API is stable and will not
+ * be changed or removed in a backwards-incompatible manner.
  */
 public final class DaemonThreadFactory implements ThreadFactory {
   private final String namePrefix;
   private final AtomicInteger counter = new AtomicInteger();
   private final ThreadFactory delegate;
 
-  public DaemonThreadFactory(String namePrefix) {
-    this(namePrefix, Executors.defaultThreadFactory());
+  private DaemonThreadFactory(String namePrefix, ThreadFactory delegate) {
+    this.namePrefix = namePrefix;
+    this.delegate = delegate;
   }
 
   /**
-   * {@link DaemonThreadFactory}'s constructor.
+   * Creates a {@link DaemonThreadFactory} with the specified thread name prefix and default thread
+   * factory.
    *
-   * @param namePrefix Used when setting the new thread's name.
-   * @param delegate Delegate to create threads.
+   * @param namePrefix used when setting the new thread's name
+   * @return the daemon thread factory
    */
-  public DaemonThreadFactory(String namePrefix, ThreadFactory delegate) {
-    this.namePrefix = namePrefix;
-    this.delegate = delegate;
+  public static DaemonThreadFactory create(String namePrefix) {
+    return new DaemonThreadFactory(namePrefix, Executors.defaultThreadFactory());
+  }
+
+  /**
+   * Creates a {@link DaemonThreadFactory} with the specified thread name prefix and delegate thread
+   * factory.
+   *
+   * @param namePrefix used when setting the new thread's name
+   * @param delegate delegate to create threads
+   * @return the daemon thread factory
+   */
+  public static DaemonThreadFactory createWithDelegate(String namePrefix, ThreadFactory delegate) {
+    return new DaemonThreadFactory(namePrefix, delegate);
   }
 
   @Override

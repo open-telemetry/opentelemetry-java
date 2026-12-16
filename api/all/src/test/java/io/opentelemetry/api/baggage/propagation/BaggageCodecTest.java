@@ -6,12 +6,14 @@
 package io.opentelemetry.api.baggage.propagation;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.charset.StandardCharsets;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class BaggageCodecTest {
 
@@ -40,11 +42,20 @@ class BaggageCodecTest {
     assertThat(BaggageCodec.decode("%1", StandardCharsets.UTF_8)).isEqualTo("");
   }
 
-  @Test
-  void shouldThrowNumberFormatExceptionForInvalidHexDigit() {
-    assertThatThrownBy(() -> BaggageCodec.decode("%G0", StandardCharsets.UTF_8))
-        .isInstanceOf(NumberFormatException.class)
-        .hasMessageContaining("byte=71")
-        .hasMessageContaining("char='G'");
+  @ParameterizedTest
+  @MethodSource
+  void shouldRejectInvalidHexDigit(String value) {
+    assertThat(BaggageCodec.decode(value, StandardCharsets.UTF_8)).isNull();
+  }
+
+  static Stream<Arguments> shouldRejectInvalidHexDigit() {
+    return Stream.of(
+        Arguments.argumentSet("invalid first hex digit", "%G0"),
+        Arguments.argumentSet("invalid second hex digit", "%0G"),
+        Arguments.argumentSet("both hex digits invalid", "%zz"),
+        Arguments.argumentSet("invalid hex digit in incomplete escape", "%G"),
+        Arguments.argumentSet("invalid escape after literal prefix", "prefix%G0"),
+        Arguments.argumentSet("invalid escape after valid escape", "%41%0G"),
+        Arguments.argumentSet("invalid escape before valid escape", "%zz%41"));
   }
 }

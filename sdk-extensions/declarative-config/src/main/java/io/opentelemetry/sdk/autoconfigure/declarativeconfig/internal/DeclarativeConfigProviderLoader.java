@@ -8,7 +8,6 @@ package io.opentelemetry.sdk.autoconfigure.declarativeconfig.internal;
 import static java.util.Objects.requireNonNull;
 
 import io.opentelemetry.api.config.DeclarativeConfigException;
-import io.opentelemetry.api.config.DeclarativeConfigProperties;
 import io.opentelemetry.common.ComponentLoader;
 import io.opentelemetry.common.impl.ConfigUtil;
 import io.opentelemetry.sdk.autoconfigure.spi.internal.DeclarativeConfigurationMapper;
@@ -30,7 +29,7 @@ public final class DeclarativeConfigProviderLoader {
   // TODO(jack-berg): Allow callers to supply the ComponentLoader used to resolve parser and mapper
   // providers.
   private static final ComponentLoader COMPONENT_LOADER =
-      ComponentLoader.forClassLoader(DeclarativeConfigProperties.class.getClassLoader());
+      ComponentLoader.forClassLoader(DeclarativeConfigProviderLoader.class.getClassLoader());
 
   private static final AtomicReference<DeclarativeConfigurationMapper> MAPPER =
       new AtomicReference<>();

@@ -1,8 +1,8 @@
 val snapshot = true
-val apidiffBaselineVersion = "1.68.0"
+val apidiffBaselineVersion = "1.69.0"
 
 allprojects {
-  var ver = "1.69.0"
+  var ver = "1.70.0"
   val release = findProperty("otel.release")
   if (release != null) {
     ver += "-" + release
