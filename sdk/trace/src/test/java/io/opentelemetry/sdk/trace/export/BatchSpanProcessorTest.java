@@ -788,7 +788,7 @@ class BatchSpanProcessorTest {
             };
         for (Future<Void> result :
             producers.invokeAll(Collections.nCopies(8, producer), 5, TimeUnit.SECONDS)) {
-          result.get();
+          result.get(5, TimeUnit.SECONDS);
         }
 
         assertThat(signal.await(0)).isTrue();
@@ -805,9 +805,11 @@ class BatchSpanProcessorTest {
       Thread consumer = new Thread(result, "signal-test-consumer");
       consumer.start();
       try {
+        // Wait for a parked consumer; a latch before await would also allow pre-wait signaling.
         await()
-            .untilAsserted(
-                () -> assertThat(consumer.getState()).isEqualTo(Thread.State.TIMED_WAITING));
+            .untilAsserted(() ->
+                assertThat(consumer.getState())
+                    .isIn(Thread.State.WAITING, Thread.State.TIMED_WAITING));
 
         signal.signal();
 
