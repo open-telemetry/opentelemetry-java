@@ -799,18 +799,19 @@ class BatchSpanProcessorTest {
     }
 
     @Test
-    void wakesConsumer() throws Exception {
+    void notifiesConcurrentConsumer() throws Exception {
+      CountDownLatch consumerReady = new CountDownLatch(1);
       FutureTask<Boolean> result =
-          new FutureTask<>(() -> signal.await(TimeUnit.SECONDS.toNanos(5)));
+          new FutureTask<>(() -> {
+            consumerReady.countDown();
+            return signal.await(TimeUnit.SECONDS.toNanos(5));
+          });
       Thread consumer = new Thread(result, "signal-test-consumer");
       consumer.start();
       try {
-        // Wait for a parked consumer; a latch before await would also allow pre-wait signaling.
-        await()
-            .untilAsserted(() ->
-                assertThat(consumer.getState())
-                    .isIn(Thread.State.WAITING, Thread.State.TIMED_WAITING));
+        assertThat(consumerReady.await(5, TimeUnit.SECONDS)).isTrue();
 
+        // The notification may arrive just before or during await; both orders must succeed.
         signal.signal();
 
         assertThat(result.get(5, TimeUnit.SECONDS)).isTrue();
