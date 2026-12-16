@@ -29,9 +29,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import javax.annotation.Nullable;
 
 /**
  * Implementation of the {@link SpanProcessor} that batches spans exported by the SDK then pushes
@@ -51,7 +53,6 @@ public final class BatchSpanProcessor implements SpanProcessor {
 
   private final boolean exportUnsampledSpans;
   private final Worker worker;
-  private final Thread workerThread;
 
   /**
    * Returns a new {@link BatchSpanProcessor} with default configuration which batches spans
@@ -90,6 +91,28 @@ public final class BatchSpanProcessor implements SpanProcessor {
       int maxQueueSize,
       int maxExportBatchSize,
       long exporterTimeoutNanos) {
+    this(
+        spanExporter,
+        exportUnsampledSpans,
+        meterProvider,
+        telemetryVersion,
+        scheduleDelayNanos,
+        maxQueueSize,
+        maxExportBatchSize,
+        exporterTimeoutNanos,
+        null);
+  }
+
+  BatchSpanProcessor(
+      SpanExporter spanExporter,
+      boolean exportUnsampledSpans,
+      Supplier<MeterProvider> meterProvider,
+      InternalTelemetryVersion telemetryVersion,
+      long scheduleDelayNanos,
+      int maxQueueSize,
+      int maxExportBatchSize,
+      long exporterTimeoutNanos,
+      @Nullable Runnable beforeOfferHook) {
     this.exportUnsampledSpans = exportUnsampledSpans;
     this.worker =
         new Worker(
@@ -100,9 +123,10 @@ public final class BatchSpanProcessor implements SpanProcessor {
             maxExportBatchSize,
             exporterTimeoutNanos,
             JcTools.newFixedSizeQueue(maxQueueSize),
-            maxQueueSize);
-    this.workerThread = DaemonThreadFactory.create(WORKER_THREAD_NAME).newThread(worker);
-    this.workerThread.start();
+            maxQueueSize,
+            beforeOfferHook);
+    Thread workerThread = DaemonThreadFactory.create(WORKER_THREAD_NAME).newThread(worker);
+    workerThread.start();
   }
 
   @Override
@@ -155,8 +179,8 @@ public final class BatchSpanProcessor implements SpanProcessor {
   }
 
   // Visible for testing
-  Thread getWorkerThread() {
-    return workerThread;
+  boolean hasQueuedShutdownLockWaiter() {
+    return worker.shutdownLock.hasQueuedThreads();
   }
 
   @Override
@@ -200,10 +224,13 @@ public final class BatchSpanProcessor implements SpanProcessor {
     private final BlockingQueue<Boolean> signal;
     private final AtomicReference<CompletableResultCode> flushRequested = new AtomicReference<>();
     private final AtomicBoolean isShutdown = new AtomicBoolean(false);
+    private final ReentrantReadWriteLock shutdownLock = new ReentrantReadWriteLock();
+    @Nullable private volatile CompletableResultCode shutdownFlush;
     private volatile boolean continueWork = true;
     private final ArrayList<SpanData> batch;
     private final long maxQueueSize;
     private final AtomicInteger droppedSpanCount = new AtomicInteger(0);
+    @Nullable private final Runnable beforeOfferHook;
 
     private Worker(
         SpanExporter spanExporter,
@@ -213,7 +240,8 @@ public final class BatchSpanProcessor implements SpanProcessor {
         int maxExportBatchSize,
         long exporterTimeoutNanos,
         Queue<ReadableSpan> queue,
-        long maxQueueSize) {
+        long maxQueueSize,
+        @Nullable Runnable beforeOfferHook) {
       this.spanExporter = spanExporter;
       this.scheduleDelayNanos = scheduleDelayNanos;
       this.maxExportBatchSize = maxExportBatchSize;
@@ -227,6 +255,7 @@ public final class BatchSpanProcessor implements SpanProcessor {
       this.maxQueueSize = maxQueueSize;
 
       this.batch = new ArrayList<>(this.maxExportBatchSize);
+      this.beforeOfferHook = beforeOfferHook;
     }
 
     private void addSpan(ReadableSpan span) {
@@ -235,64 +264,64 @@ public final class BatchSpanProcessor implements SpanProcessor {
         return;
       }
       spanProcessorInstrumentation.buildQueueMetricsOnce(maxQueueSize, queue::size);
-      if (!queue.offer(span)) {
-        spanProcessorInstrumentation.dropSpansQueueFull(1);
-        droppedSpanCount.incrementAndGet();
-      } else {
-        if (queueSize.incrementAndGet() >= spansNeeded.get()) {
-          signal.offer(true);
+
+      boolean droppedShutdown = false;
+      boolean droppedQueueFull = false;
+      shutdownLock.readLock().lock();
+      try {
+        if (isShutdown.get()) {
+          droppedShutdown = true;
+        } else {
+          if (beforeOfferHook != null) {
+            beforeOfferHook.run();
+          }
+          if (!queue.offer(span)) {
+            droppedQueueFull = true;
+            droppedSpanCount.incrementAndGet();
+          } else {
+            if (queueSize.incrementAndGet() >= spansNeeded.get()) {
+              signal.offer(true);
+            }
+          }
         }
+      } finally {
+        shutdownLock.readLock().unlock();
+      }
+      if (droppedShutdown) {
+        spanProcessorInstrumentation.dropSpansAlreadyShutdown(1);
+      } else if (droppedQueueFull) {
+        spanProcessorInstrumentation.dropSpansQueueFull(1);
       }
     }
 
     @Override
     public void run() {
-      boolean normalExit = false;
-      try {
-        updateNextExportTime();
+      updateNextExportTime();
 
-        while (!Thread.currentThread().isInterrupted() && continueWork) {
-          while (!Thread.currentThread().isInterrupted()
-              && continueWork
-              && flushRequested.get() != null) {
-            flush();
-          }
-          if (!continueWork || Thread.currentThread().isInterrupted()) {
-            break;
-          }
-          drain(maxExportBatchSize - batch.size());
+      while (continueWork) {
+        while (continueWork && flushRequested.get() != null) {
+          flush();
+        }
+        if (!continueWork) {
+          break;
+        }
+        drain(maxExportBatchSize - batch.size());
 
-          if (batch.size() >= maxExportBatchSize || System.nanoTime() >= nextExportTime) {
-            exportCurrentBatch();
-            updateNextExportTime();
-          }
-          if (queue.isEmpty()) {
-            try {
-              long pollWaitTime = nextExportTime - System.nanoTime();
-              if (pollWaitTime > 0) {
-                spansNeeded.set(maxExportBatchSize - batch.size());
-                signal.poll(pollWaitTime, TimeUnit.NANOSECONDS);
-                spansNeeded.set(Integer.MAX_VALUE);
-              }
-            } catch (InterruptedException e) {
-              Thread.currentThread().interrupt();
-              break;
+        if (batch.size() >= maxExportBatchSize || System.nanoTime() >= nextExportTime) {
+          exportCurrentBatch();
+          updateNextExportTime();
+        }
+        if (queue.isEmpty()) {
+          try {
+            long pollWaitTime = nextExportTime - System.nanoTime();
+            if (pollWaitTime > 0) {
+              spansNeeded.set(maxExportBatchSize - batch.size());
+              signal.poll(pollWaitTime, TimeUnit.NANOSECONDS);
+              spansNeeded.set(Integer.MAX_VALUE);
             }
-          }
-        }
-        if (!continueWork && !Thread.currentThread().isInterrupted()) {
-          normalExit = true;
-        }
-      } finally {
-        continueWork = false;
-        CompletableResultCode sentinel =
-            normalExit ? CompletableResultCode.ofSuccess() : CompletableResultCode.ofFailure();
-        CompletableResultCode flushResult = flushRequested.getAndSet(sentinel);
-        if (flushResult != null) {
-          if (normalExit) {
-            flushResult.succeed();
-          } else {
-            flushResult.fail();
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
           }
         }
       }
@@ -306,25 +335,19 @@ public final class BatchSpanProcessor implements SpanProcessor {
 
     private void flush() {
       CompletableResultCode flushResult = flushRequested.getAndSet(null);
-      try {
-        int spansToFlush = queueSize.get();
-        while (spansToFlush > 0) {
-          int drained = drain(maxExportBatchSize - batch.size());
-          spansToFlush -= drained;
-          if (batch.size() >= maxExportBatchSize) {
-            exportCurrentBatch();
-          }
-        }
-        exportCurrentBatch();
-        if (flushResult != null) {
-          flushResult.succeed();
-        }
-      } catch (Throwable t) {
-        if (flushResult != null) {
-          flushResult.fail();
-        }
-        throw t;
+      if (flushResult == null) {
+        return;
       }
+      int spansToFlush = queueSize.get();
+      while (spansToFlush > 0) {
+        int drained = drain(maxExportBatchSize - batch.size());
+        spansToFlush -= drained;
+        if (batch.size() >= maxExportBatchSize) {
+          exportCurrentBatch();
+        }
+      }
+      exportCurrentBatch();
+      flushResult.succeed();
     }
 
     private void updateNextExportTime() {
@@ -332,14 +355,22 @@ public final class BatchSpanProcessor implements SpanProcessor {
     }
 
     private CompletableResultCode shutdown() {
-      if (isShutdown.getAndSet(true)) {
-        return CompletableResultCode.ofSuccess();
+      CompletableResultCode flushResult;
+      shutdownLock.writeLock().lock();
+      try {
+        if (isShutdown.getAndSet(true)) {
+          return CompletableResultCode.ofSuccess();
+        }
+        flushResult = requestFlush();
+        shutdownFlush = flushResult;
+      } finally {
+        shutdownLock.writeLock().unlock();
       }
-      CompletableResultCode result = new CompletableResultCode();
 
-      CompletableResultCode flushResult = forceFlush();
+      CompletableResultCode result = new CompletableResultCode();
       flushResult.whenComplete(() -> {
         continueWork = false;
+        signal.offer(true);
         CompletableResultCode shutdownResult = spanExporter.shutdown();
         shutdownResult.whenComplete(() -> {
           if (!flushResult.isSuccess() || !shutdownResult.isSuccess()) {
@@ -354,17 +385,27 @@ public final class BatchSpanProcessor implements SpanProcessor {
     }
 
     private CompletableResultCode forceFlush() {
+      shutdownLock.readLock().lock();
+      try {
+        if (isShutdown.get()) {
+          return requireNonNull(shutdownFlush, "shutdownFlush");
+        }
+        return requestFlush();
+      } finally {
+        shutdownLock.readLock().unlock();
+      }
+    }
+
+    private CompletableResultCode requestFlush() {
+      CompletableResultCode flushResult = null;
       while (true) {
         CompletableResultCode current = flushRequested.get();
         if (current != null) {
           return current;
         }
-        if (!continueWork) {
-          return isShutdown.get()
-              ? CompletableResultCode.ofSuccess()
-              : CompletableResultCode.ofFailure();
+        if (flushResult == null) {
+          flushResult = new CompletableResultCode();
         }
-        CompletableResultCode flushResult = new CompletableResultCode();
         if (flushRequested.compareAndSet(null, flushResult)) {
           signal.offer(true);
           return flushResult;
