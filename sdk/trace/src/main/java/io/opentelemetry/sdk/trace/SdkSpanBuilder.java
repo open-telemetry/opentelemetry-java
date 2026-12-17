@@ -21,7 +21,6 @@ import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.api.trace.TraceFlags;
 import io.opentelemetry.api.trace.TraceId;
 import io.opentelemetry.api.trace.TraceState;
-import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.context.ContextKey;
 import io.opentelemetry.sdk.common.InstrumentationScopeInfo;
@@ -35,17 +34,12 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiPredicate;
-import java.util.logging.Level;
-import java.util.logging.Logger;
 import javax.annotation.Nullable;
 
 /** {@link SdkSpanBuilder} is SDK implementation of {@link SpanBuilder}. */
 class SdkSpanBuilder implements SpanBuilder {
 
-  private static final ThrottlingLogger logger =
-      ThrottlingLogger.create(Logger.getLogger(SdkSpanBuilder.class.getName()));
-
-  private static final int MAX_TYPE_LENGTH = 255;
+  static final int MAX_TYPE_LENGTH = 255;
 
   private static final Span RANDOM_TRACE_ID_PRIMORDIAL_SPAN =
       Span.wrap(
@@ -109,7 +103,7 @@ class SdkSpanBuilder implements SpanBuilder {
     return this;
   }
 
-  void setTypeInternal(String type) {
+  void setTypeInternal(@Nullable String type) {
     this.type = type;
   }
 
@@ -268,21 +262,6 @@ class SdkSpanBuilder implements SpanBuilder {
       }
     }
     Attributes immutableAttributes = attributes == null ? Attributes.empty() : attributes;
-    String validatedType = type;
-    if (validatedType != null && !isValidType(validatedType)) {
-      if (logger.isLoggable(Level.WARNING)) {
-        logger.log(
-            Level.WARNING,
-            "Span type \""
-                + (validatedType.length() > MAX_TYPE_LENGTH
-                    ? validatedType.substring(0, MAX_TYPE_LENGTH) + "..."
-                    : validatedType)
-                + "\" is invalid, creating span without a type. Span types must consist of "
-                + MAX_TYPE_LENGTH
-                + " or fewer ASCII letters, digits, _, or ., and start with a letter.");
-      }
-      validatedType = null;
-    }
     SamplingResult samplingResult =
         tracerSharedState
             .getSampler()
@@ -330,7 +309,7 @@ class SdkSpanBuilder implements SpanBuilder {
         spanName,
         instrumentationScopeInfo,
         spanKind,
-        validatedType,
+        type,
         parentSpan,
         parentContext,
         spanLimits,

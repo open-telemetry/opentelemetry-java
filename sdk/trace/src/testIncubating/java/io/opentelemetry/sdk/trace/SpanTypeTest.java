@@ -11,6 +11,7 @@ import io.github.netmikey.logunit.api.LogCapturer;
 import io.opentelemetry.api.incubator.trace.ExtendedSpanBuilder;
 import io.opentelemetry.api.incubator.trace.ExtendedTracer;
 import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.internal.testing.slf4j.SuppressLogger;
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
 import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
 import io.opentelemetry.sdk.trace.internal.ExtendedReadableSpan;
@@ -26,12 +27,13 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.slf4j.event.Level;
 
+@SuppressLogger(loggerName = "io.opentelemetry.usage")
 class SpanTypeTest {
 
   private static final String LONGEST_VALID_TYPE = "a" + repeat('b', 254);
 
   @RegisterExtension
-  LogCapturer logs = LogCapturer.create().captureForType(SdkSpanBuilder.class, Level.WARN);
+  LogCapturer logs = LogCapturer.create().captureForLogger("io.opentelemetry.usage", Level.TRACE);
 
   private final InMemorySpanExporter exporter = InMemorySpanExporter.create();
   private SdkTracerProvider tracerProvider;
@@ -66,10 +68,10 @@ class SpanTypeTest {
   }
 
   @Test
-  void emptyTypeIsStoredAsIs() {
+  void emptyTypeClearsType() {
     tracer.spanBuilder("span").setType("db.client.call").setType("").startSpan().end();
 
-    assertThat(exportedType()).isEmpty();
+    assertThat(exportedType()).isNull();
     logs.assertDoesNotContain("Span type");
   }
 

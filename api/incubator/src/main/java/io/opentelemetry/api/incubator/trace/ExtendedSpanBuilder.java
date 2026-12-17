@@ -102,7 +102,7 @@ public interface ExtendedSpanBuilder extends SpanBuilder {
    *
    * <p>The span type is a case-sensitive ASCII string of at most 255 characters. It starts with a
    * letter and contains only letters, digits, {@code _}, and {@code .}. Implementations may ignore
-   * span types that don't conform to this syntax.
+   * span types that don't conform to this syntax. An empty span type is equivalent to an unset one.
    *
    * @param type the span type.
    * @return this.

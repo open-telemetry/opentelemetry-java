@@ -60,6 +60,24 @@ final class ExtendedSdkSpanBuilder extends SdkSpanBuilder implements ExtendedSpa
       ApiUsageLogger.logNullParam(ExtendedSpanBuilder.class, "setType", "type");
       return this;
     }
+    if (type.isEmpty()) {
+      setTypeInternal(null);
+      return this;
+    }
+    if (!isValidType(type)) {
+      ApiUsageLogger.logUsageIssue(
+          ExtendedSpanBuilder.class,
+          "setType",
+          "Span type \""
+              + (type.length() > MAX_TYPE_LENGTH
+                  ? type.substring(0, MAX_TYPE_LENGTH) + "..."
+                  : type)
+              + "\" is invalid, creating span without a type. Span types must consist of "
+              + MAX_TYPE_LENGTH
+              + " or fewer ASCII letters, digits, _, or ., and start with a letter.");
+      setTypeInternal(null);
+      return this;
+    }
     setTypeInternal(type);
     return this;
   }
