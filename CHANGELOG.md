@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## Version 1.69.1 (2026-12-17)
 
 * Fix livelock when recording to delta instruments during collection
   ([#9132](https://github.com/open-telemetry/opentelemetry-java/pull/9132))
