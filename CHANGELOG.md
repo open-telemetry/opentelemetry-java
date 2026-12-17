@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+* Fix livelock when recording to delta instruments during collection
+  ([#9132](https://github.com/open-telemetry/opentelemetry-java/pull/9132))
+* Use the SDK class loader for declarative config providers
+  ([#9134](https://github.com/open-telemetry/opentelemetry-java/pull/9134))
+
 ## Version 1.69.0 (2026-12-11)
 
 ### API
