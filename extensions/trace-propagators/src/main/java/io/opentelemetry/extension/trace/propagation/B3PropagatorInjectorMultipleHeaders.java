@@ -41,6 +41,7 @@ final class B3PropagatorInjectorMultipleHeaders implements B3PropagatorInjector 
     }
 
     if (Boolean.TRUE.equals(context.get(B3Propagator.DEBUG_CONTEXT_KEY))) {
+      // B3 debug implies sampling, so omit X-B3-Sampled when sending X-B3-Flags: 1.
       setter.set(carrier, B3Propagator.DEBUG_HEADER, Common.TRUE_INT);
     } else {
       String sampled = spanContext.isSampled() ? Common.TRUE_INT : Common.FALSE_INT;
