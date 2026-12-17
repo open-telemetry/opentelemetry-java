@@ -59,8 +59,10 @@ import org.openjdk.jmh.infra.BenchmarkParams;
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.MILLISECONDS)
 @Fork(1)
-// An operation takes about WINDOW_SECONDS, which is longer than the iteration time, so JMH runs
-// exactly one operation per iteration.
+// Each operation takes about WINDOW_SECONDS. With the default 1-second
+// measurement duration, JMH typically runs one operation per iteration.
+// Longer measurement durations can run multiple operations per iteration,
+// which the counters handle.
 @Warmup(iterations = 1, time = 1)
 @Measurement(iterations = 5, time = 1)
 @State(Scope.Benchmark)
@@ -275,7 +277,8 @@ public class BatchSpanProcessorBurstBenchmark {
     counters.producedSpans += totalSpans;
     counters.exportedSpans += completed;
     counters.droppedSpans += dropped;
-    counters.droppedFraction += (double) dropped / totalSpans / measuredIterations;
+    counters.droppedFraction =
+        (double) counters.droppedSpans / counters.producedSpans / measuredIterations;
     counters.maxLagMicros =
         Math.max(counters.maxLagMicros, TimeUnit.NANOSECONDS.toMicros(maxLagNanos));
     counters.maxBurstStartLagMicros =
