@@ -756,12 +756,11 @@ class BatchSpanProcessorTest {
 
       // Fire forceFlush while shutdown's export is blocked
       Thread flushThread =
-          new Thread(
-              () -> {
-                CompletableResultCode flush = processor.forceFlush();
-                flush.join(5, TimeUnit.SECONDS);
-                flushCompleted.set(flush.isDone());
-              });
+          new Thread(() -> {
+            CompletableResultCode flush = processor.forceFlush();
+            flush.join(5, TimeUnit.SECONDS);
+            flushCompleted.set(flush.isDone());
+          });
       flushThread.start();
 
       Thread.sleep(10);
@@ -772,8 +771,7 @@ class BatchSpanProcessorTest {
       shutdownThread.join(10_000);
       flushThread.join(10_000);
       assertThat(flushCompleted.get())
-          .withFailMessage(
-              "forceFlush() racing with shutdown() must complete; iteration " + i)
+          .withFailMessage("forceFlush() racing with shutdown() must complete; iteration " + i)
           .isTrue();
     }
   }
