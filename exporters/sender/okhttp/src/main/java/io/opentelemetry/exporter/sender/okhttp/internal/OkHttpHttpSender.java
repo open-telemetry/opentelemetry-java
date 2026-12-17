@@ -317,9 +317,16 @@ public final class OkHttpHttpSender implements HttpSender {
     @Override
     public void writeTo(BufferedSink bufferedSink) throws IOException {
       if (compressor != null) {
-        try (BufferedSink compressedSink =
-            Okio.buffer(Okio.sink(compressor.compress(bufferedSink.outputStream())))) {
-          requestBodyWriter.writeMessage(compressedSink.outputStream());
+        // Stage the compressed bytes and only hand them to OkHttp once serialization has
+        // succeeded (same approach as GrpcRequestBody). Closing the compressor on failure then
+        // releases its resources (e.g. a native Deflater) without finishing the HTTP request, so a
+        // partial batch is never sent as a complete, well-formed body.
+        try (Buffer compressedBody = new Buffer()) {
+          try (BufferedSink compressedSink =
+              Okio.buffer(Okio.sink(compressor.compress(compressedBody.outputStream())))) {
+            requestBodyWriter.writeMessage(compressedSink.outputStream());
+          }
+          bufferedSink.writeAll(compressedBody);
         }
       } else {
         requestBodyWriter.writeMessage(bufferedSink.outputStream());

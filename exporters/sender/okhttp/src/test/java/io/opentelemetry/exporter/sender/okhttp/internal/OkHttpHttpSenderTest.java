@@ -13,31 +13,35 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.linecorp.armeria.testing.junit5.server.SelfSignedCertificateExtension;
 import io.opentelemetry.exporter.internal.TlsUtil;
 import io.opentelemetry.sdk.common.CompletableResultCode;
+import io.opentelemetry.sdk.common.export.Compressor;
 import io.opentelemetry.sdk.common.export.HttpResponse;
 import io.opentelemetry.sdk.common.export.MessageWriter;
-import io.opentelemetry.sdk.common.export.Compressor;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Constructor;
 import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
-import okhttp3.MediaType;
-import okhttp3.RequestBody;
-import okio.Buffer;
 import java.security.cert.Certificate;
 import java.time.Duration;
 import java.util.Collections;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
 import javax.annotation.Nullable;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
@@ -46,6 +50,9 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
+import okhttp3.MediaType;
+import okhttp3.RequestBody;
+import okio.Buffer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
@@ -430,5 +437,141 @@ class OkHttpHttpSenderTest {
         .withFailMessage(
             "compressed sink was not closed after writeMessage threw; native Deflater leaked")
         .isEqualTo(1);
+  }
+
+  @Test
+  void requestBody_compressedWriterThrowsAfterPartialWrite_writesNothingToSink() throws Exception {
+    Buffer sink = new Buffer();
+    RequestBody body = newRequestBody(new PartialThenThrowWriter(), new GzipTestCompressor());
+
+    assertThatThrownBy(() -> body.writeTo(sink)).isInstanceOf(IOException.class).hasMessage("boom");
+    // The bytes written before the failure must not reach OkHttp's sink: otherwise closing the
+    // compressor would finish a well-formed gzip body containing a partial batch.
+    assertThat(sink.size()).isZero();
+  }
+
+  @Test
+  void requestBody_compressedWriterSucceeds_writesCompleteGzipBody() throws Exception {
+    byte[] payload = "hello, collector".getBytes(StandardCharsets.UTF_8);
+    MessageWriter writer =
+        new MessageWriter() {
+          @Override
+          public void writeMessage(OutputStream output) throws IOException {
+            output.write(payload);
+          }
+
+          @Override
+          public int getContentLength() {
+            return payload.length;
+          }
+        };
+    Buffer sink = new Buffer();
+    newRequestBody(writer, new GzipTestCompressor()).writeTo(sink);
+
+    Buffer decompressed = new Buffer();
+    try (InputStream in = new GZIPInputStream(sink.inputStream())) {
+      decompressed.readFrom(in);
+    }
+    assertThat(decompressed.readByteArray()).isEqualTo(payload);
+  }
+
+  @Test
+  void send_compressedWriterThrowsAfterPartialWrite_doesNotFinishChunkedBody() throws Exception {
+    try (ServerSocket serverSocket = new ServerSocket(0)) {
+      serverSocket.setSoTimeout(10_000);
+      ExecutorService serverExecutor = Executors.newSingleThreadExecutor();
+      try {
+        Future<byte[]> received =
+            serverExecutor.submit(() -> {
+              try (Socket socket = serverSocket.accept()) {
+                socket.setSoTimeout(10_000);
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                InputStream in = socket.getInputStream();
+                byte[] chunk = new byte[1024];
+                int n;
+                try {
+                  while ((n = in.read(chunk)) != -1) {
+                    bytes.write(chunk, 0, n);
+                  }
+                } catch (SocketTimeoutException | SocketException e) {
+                  // client aborted or stalled; inspect what arrived so far
+                }
+                return bytes.toByteArray();
+              }
+            });
+
+        OkHttpHttpSender sender =
+            new OkHttpHttpSender(
+                URI.create("http://localhost:" + serverSocket.getLocalPort()),
+                "application/x-protobuf",
+                new GzipTestCompressor(),
+                Duration.ofSeconds(5),
+                Duration.ofSeconds(5),
+                Collections::emptyMap,
+                null,
+                null,
+                null,
+                null,
+                null,
+                Long.MAX_VALUE,
+                null,
+                Collections.emptySet());
+        try {
+          CompletableResultCode result = new CompletableResultCode();
+          sender.send(
+              new PartialThenThrowWriter(), response -> result.succeed(), error -> result.fail());
+          result.join(10, TimeUnit.SECONDS);
+          assertThat(result.isDone()).isTrue();
+          assertThat(result.isSuccess()).isFalse();
+
+          String wire = new String(received.get(15, TimeUnit.SECONDS), StandardCharsets.ISO_8859_1);
+          // The terminating zero-length chunk would mark the partial body as complete, so a
+          // collector could accept a truncated batch while the exporter reports a failure.
+          assertThat(wire).doesNotContain("\r\n0\r\n\r\n");
+        } finally {
+          sender.shutdown().join(10, TimeUnit.SECONDS);
+        }
+      } finally {
+        serverExecutor.shutdownNow();
+      }
+    }
+  }
+
+  private static RequestBody newRequestBody(MessageWriter writer, Compressor compressor)
+      throws Exception {
+    Class<?> cls =
+        Class.forName(
+            "io.opentelemetry.exporter.sender.okhttp.internal.OkHttpHttpSender$RequestBodyImpl");
+    Constructor<?> ctor =
+        cls.getDeclaredConstructor(MessageWriter.class, Compressor.class, MediaType.class);
+    ctor.setAccessible(true);
+    return (RequestBody) ctor.newInstance(writer, compressor, MediaType.parse("text/plain"));
+  }
+
+  /** Writes a two-byte prefix of a message, then fails, like a serializer hitting an error. */
+  private static class PartialThenThrowWriter implements MessageWriter {
+    @Override
+    public void writeMessage(OutputStream output) throws IOException {
+      output.write(new byte[] {0x0a, 0x00});
+      output.flush();
+      throw new IOException("boom");
+    }
+
+    @Override
+    public int getContentLength() {
+      return 2;
+    }
+  }
+
+  private static class GzipTestCompressor implements Compressor {
+    @Override
+    public String getEncoding() {
+      return "gzip";
+    }
+
+    @Override
+    public OutputStream compress(OutputStream outputStream) throws IOException {
+      return new GZIPOutputStream(outputStream);
+    }
   }
 }
