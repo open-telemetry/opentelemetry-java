@@ -744,29 +744,46 @@ class B3PropagatorTest {
 
         Map<String, String> singleHeaderOutput = new LinkedHashMap<>();
         b3PropagatorSingleHeader.inject(extracted, singleHeaderOutput, setter);
-        assertThat(singleHeaderOutput.get(B3Propagator.COMBINED_HEADER)).doesNotEndWith("-d");
+        String expectedFlag = Common.TRUE_INT.equals(sampled) ? Common.TRUE_INT : Common.FALSE_INT;
+        assertThat(singleHeaderOutput)
+            .containsEntry(
+                B3Propagator.COMBINED_HEADER, TRACE_ID + "-" + SPAN_ID + "-" + expectedFlag);
 
         Map<String, String> multiHeaderOutput = new LinkedHashMap<>();
         b3Propagator.inject(extracted, multiHeaderOutput, setter);
         assertThat(multiHeaderOutput)
             .doesNotContainKey(B3Propagator.DEBUG_HEADER)
-            .containsEntry(
-                B3Propagator.SAMPLED_HEADER,
-                Common.TRUE_INT.equals(sampled) ? Common.TRUE_INT : Common.FALSE_INT);
+            .containsEntry(B3Propagator.SAMPLED_HEADER, expectedFlag);
       }
     }
   }
 
   @Test
-  void extract_NoOrInvalidB3HeadersPreserveInheritedDebugContext() {
+  void extract_NonDebugFlagsClearInheritedDebugContext() {
     Context baseContext = Context.root().with(DEBUG_CONTEXT_KEY, true);
+    Map<String, String> input = new LinkedHashMap<>();
+    input.put(B3Propagator.TRACE_ID_HEADER, TRACE_ID);
+    input.put(B3Propagator.SPAN_ID_HEADER, SPAN_ID);
+    for (String flag : Arrays.asList(Common.FALSE_INT, "")) {
+      input.put(B3Propagator.DEBUG_HEADER, flag);
+      Context extracted = b3Propagator.extract(baseContext, input, getter);
+      assertThat(extracted.get(DEBUG_CONTEXT_KEY)).isFalse();
+      assertThat(getSpanContext(extracted).isSampled()).isFalse();
+    }
+  }
 
-    assertThat(b3Propagator.extract(baseContext, Collections.<String, String>emptyMap(), getter))
-        .isSameAs(baseContext);
-
-    Map<String, String> invalid = new LinkedHashMap<>();
-    invalid.put(B3Propagator.COMBINED_HEADER, "invalid");
-    assertThat(b3Propagator.extract(baseContext, invalid, getter)).isSameAs(baseContext);
+  @Test
+  void extract_NoOrInvalidB3HeadersPreserveInheritedDebugContext() {
+    SpanContext span = Common.buildSpanContext(TRACE_ID, SPAN_ID, Common.TRUE_INT);
+    Context baseContext = withSpanContext(span, Context.root().with(DEBUG_CONTEXT_KEY, true));
+    for (Map<String, String> input :
+        Arrays.asList(
+            Collections.<String, String>emptyMap(),
+            Collections.singletonMap(B3Propagator.COMBINED_HEADER, "invalid"))) {
+      Context extracted = b3Propagator.extract(baseContext, input, getter);
+      assertThat(extracted.get(DEBUG_CONTEXT_KEY)).isTrue();
+      assertThat(getSpanContext(extracted)).isEqualTo(span);
+    }
   }
 
   @Test

@@ -62,6 +62,7 @@ final class B3PropagatorExtractorMultipleHeaders implements B3PropagatorExtracto
     }
 
     String sampled = getter.get(carrier, B3Propagator.SAMPLED_HEADER);
+    // Explicitly clear any inherited true value so injectors do not propagate stale debug state.
     return Optional.of(
         context
             .with(B3Propagator.DEBUG_CONTEXT_KEY, false)
