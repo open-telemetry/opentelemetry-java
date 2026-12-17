@@ -8,6 +8,7 @@ package io.opentelemetry.sdk;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.InstanceOfAssertFactories.type;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -18,10 +19,10 @@ import io.github.netmikey.logunit.api.LogCapturer;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
-import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.context.propagation.ContextPropagators;
 import io.opentelemetry.context.propagation.TextMapPropagator;
+import io.opentelemetry.internal.testing.slf4j.SuppressLogger;
 import io.opentelemetry.sdk.common.Clock;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
@@ -49,10 +50,12 @@ import io.opentelemetry.sdk.trace.export.SpanExporter;
 import io.opentelemetry.sdk.trace.internal.SdkTracerProviderUtil;
 import io.opentelemetry.sdk.trace.samplers.Sampler;
 import java.time.Duration;
-import java.util.concurrent.CountDownLatch;
+import java.util.Arrays;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.logging.Filter;
+import java.util.logging.Logger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -464,120 +467,187 @@ class OpenTelemetrySdkTest {
   }
 
   @Test
-  void shutdown_stopsSharedAndDivergedResourceProviders_whileSignalShutdownDoesNot()
-      throws Exception {
-    AtomicBoolean sharedInterrupted = new AtomicBoolean();
-    AtomicBoolean registeredInterrupted = new AtomicBoolean();
-    CountDownLatch sharedStarted = new CountDownLatch(1);
-    CountDownLatch registeredStarted = new CountDownLatch(1);
-
-    SdkResourceProvider sharedRp =
-        blockingResourceProvider("shared", sharedStarted, sharedInterrupted);
-    SdkResourceProvider divergedRp =
-        SdkResourceProvider.create(
-            Resource.create(Attributes.of(AttributeKey.stringKey("diverged"), "yes")));
-    SdkResourceProvider registeredRp =
-        blockingResourceProvider("registered", registeredStarted, registeredInterrupted);
-
-    SdkTracerProviderBuilder tracerBuilder = SdkTracerProvider.builder();
-    SdkTracerProviderUtil.setSdkResourceProvider(tracerBuilder, sharedRp);
-    SdkMeterProviderBuilder meterBuilder = SdkMeterProvider.builder();
-    SdkMeterProviderUtil.setSdkResourceProvider(meterBuilder, sharedRp);
-    SdkLoggerProviderBuilder loggerBuilder = SdkLoggerProvider.builder();
-    SdkLoggerProviderUtil.setSdkResourceProvider(loggerBuilder, divergedRp);
-
-    SdkTracerProvider sdkTracerProvider = tracerBuilder.build();
-    SdkMeterProvider sdkMeterProvider = meterBuilder.build();
-    SdkLoggerProvider sdkLoggerProvider = loggerBuilder.build();
-
-    // Individual signal provider shutdown must not stop a borrowed SdkResourceProvider.
-    assertThat(sdkTracerProvider.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
-    triggerRefresh(sharedRp, sharedStarted);
-    triggerRefresh(registeredRp, registeredStarted);
-    assertThat(sharedStarted.await(5, TimeUnit.SECONDS)).isTrue();
-    assertThat(registeredStarted.await(5, TimeUnit.SECONDS)).isTrue();
-    assertThat(sharedInterrupted.get()).isFalse();
-    assertThat(registeredInterrupted.get()).isFalse();
-
-    OpenTelemetrySdk sdk =
-        OpenTelemetrySdk.builder()
-            .setTracerProvider(sdkTracerProvider)
-            .setMeterProvider(sdkMeterProvider)
-            .setLoggerProvider(sdkLoggerProvider)
-            .addResourceProvider(registeredRp)
-            .build();
-
-    assertThat(sdk.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
-    assertThat(sharedInterrupted.get()).isTrue();
-    assertThat(registeredInterrupted.get()).isTrue();
-    assertThat(divergedRp.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
-  }
-
-  @Test
-  void shutdown_ignoresSignalResourceProviderReflectionFailure() throws Exception {
-    AtomicBoolean registeredInterrupted = new AtomicBoolean();
-    CountDownLatch registeredStarted = new CountDownLatch(1);
-    SdkResourceProvider registeredRp =
-        blockingResourceProvider("registered", registeredStarted, registeredInterrupted);
-    triggerRefresh(registeredRp, registeredStarted);
-    assertThat(registeredStarted.await(5, TimeUnit.SECONDS)).isTrue();
-
-    SdkTracerProvider failingTracerProvider =
-        mock(
-            SdkTracerProvider.class,
-            invocation -> {
-              if (invocation.getMethod().getName().equals("getSdkResourceProvider")) {
-                throw new IllegalStateException("blocked by JPMS or native config");
-              }
-              if (invocation.getMethod().getName().equals("shutdown")) {
-                return CompletableResultCode.ofSuccess();
-              }
-              return Mockito.RETURNS_DEFAULTS.answer(invocation);
-            });
-    when(meterProvider.shutdown()).thenReturn(CompletableResultCode.ofSuccess());
-    when(loggerProvider.shutdown()).thenReturn(CompletableResultCode.ofSuccess());
-
-    OpenTelemetrySdk sdk =
-        OpenTelemetrySdk.builder()
-            .setTracerProvider(failingTracerProvider)
-            .setMeterProvider(meterProvider)
-            .setLoggerProvider(loggerProvider)
-            .addResourceProvider(registeredRp)
-            .build();
-
-    assertThat(sdk.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
-    assertThat(registeredInterrupted.get()).isTrue();
-    verify(meterProvider).shutdown();
-    verify(loggerProvider).shutdown();
-  }
-
-  private static void triggerRefresh(SdkResourceProvider provider, CountDownLatch started) {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-    while (started.getCount() > 0 && System.nanoTime() < deadline) {
-      provider.getResource();
+  void shutdown_leavesSharedResourceProviderRunningForOtherSdks() {
+    AtomicInteger calls = new AtomicInteger();
+    try (SdkResourceProvider shared =
+        SdkResourceProvider.builder()
+            .addDetector(
+                () -> calls.incrementAndGet() == 1 ? Resource.empty() : Resource.getDefault(),
+                Duration.ofNanos(1))
+            .build()) {
+      SdkTracerProviderBuilder tracer = SdkTracerProvider.builder();
+      SdkTracerProviderUtil.setSdkResourceProvider(tracer, shared);
+      SdkMeterProviderBuilder meter = SdkMeterProvider.builder();
+      SdkMeterProviderUtil.setSdkResourceProvider(meter, shared);
+      SdkLoggerProviderBuilder logger = SdkLoggerProvider.builder();
+      SdkLoggerProviderUtil.setSdkResourceProvider(logger, shared);
+      OpenTelemetrySdk first =
+          OpenTelemetrySdk.builder()
+              .setTracerProvider(tracer.build())
+              .setMeterProvider(meter.build())
+              .setLoggerProvider(logger.build())
+              .build();
+      try (OpenTelemetrySdk second =
+          OpenTelemetrySdk.builder().setTracerProvider(tracer.build()).build()) {
+        assertThat(first.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
+        SdkResourceProvider borrowed =
+            SdkTracerProviderUtil.getSdkResourceProvider(second.getSdkTracerProvider());
+        assertThat(borrowed).isSameAs(shared);
+        await()
+            .untilAsserted(
+                () -> assertThat(borrowed.getResource()).isEqualTo(Resource.getDefault()));
+      }
     }
   }
 
-  private static SdkResourceProvider blockingResourceProvider(
-      String key, CountDownLatch refreshStarted, AtomicBoolean interrupted) {
-    AtomicInteger calls = new AtomicInteger();
-    CountDownLatch release = new CountDownLatch(1);
-    return SdkResourceProvider.builder()
-        .addDetector(
-            () -> {
-              if (calls.incrementAndGet() > 1) {
-                refreshStarted.countDown();
-                try {
-                  release.await(10, TimeUnit.SECONDS);
-                } catch (InterruptedException e) {
-                  interrupted.set(true);
-                  Thread.currentThread().interrupt();
-                }
-              }
-              return Resource.create(Attributes.of(AttributeKey.stringKey(key), "v1"));
-            },
-            Duration.ofMillis(1),
-            key)
-        .build();
+  @Test
+  void shutdown_closesRegisteredProviderOnceEvenWhenAlsoAttached() {
+    SdkResourceProvider registered = mock(SdkResourceProvider.class);
+    when(registered.shutdown()).thenReturn(CompletableResultCode.ofSuccess());
+    SdkTracerProviderBuilder tracer = SdkTracerProvider.builder();
+    SdkTracerProviderUtil.setSdkResourceProvider(tracer, registered);
+    OpenTelemetrySdk sdk =
+        OpenTelemetrySdk.builder()
+            .setTracerProvider(tracer.build())
+            .addResourceProvider(registered)
+            .addResourceProvider(registered)
+            .build();
+
+    assertThat(sdk.shutdown().isSuccess()).isTrue();
+    verify(registered).shutdown();
+  }
+
+  @Test
+  @SuppressLogger(OpenTelemetrySdk.class)
+  void shutdown_attemptsAllProvidersAndReportsSignalFailure() {
+    IllegalStateException failure = new IllegalStateException("processor failed");
+    when(tracerProvider.shutdown()).thenThrow(failure);
+    when(meterProvider.shutdown()).thenReturn(CompletableResultCode.ofSuccess());
+    when(loggerProvider.shutdown()).thenReturn(CompletableResultCode.ofSuccess());
+    SdkResourceProvider registered = mock(SdkResourceProvider.class);
+    CompletableResultCode pending = new CompletableResultCode();
+    when(registered.shutdown()).thenReturn(pending);
+    OpenTelemetrySdk sdk =
+        OpenTelemetrySdk.builder()
+            .setTracerProvider(tracerProvider)
+            .setMeterProvider(meterProvider)
+            .setLoggerProvider(loggerProvider)
+            .addResourceProvider(registered)
+            .build();
+
+    CompletableResultCode result = sdk.shutdown();
+    logCapturer.assertContains("Exception shutting down SDK provider.");
+    verify(meterProvider).shutdown();
+    verify(loggerProvider).shutdown();
+    verify(registered).shutdown();
+    assertThat(result.isDone()).isFalse();
+    assertThat(sdk.shutdown()).isSameAs(result);
+    pending.succeed();
+    assertThat(result.isDone()).isTrue();
+    assertThat(result.isSuccess()).isFalse();
+    assertThat(result.getFailureThrowable()).isSameAs(failure);
+    assertThat(sdk.shutdown()).isSameAs(result);
+  }
+
+  @Test
+  void shutdown_rethrowsFatalErrorAfterInitiatingCleanupAndPreservesFailedResult() {
+    NoClassDefFoundError failure = new NoClassDefFoundError("processor dependency");
+    when(tracerProvider.shutdown()).thenThrow(failure);
+    when(meterProvider.shutdown()).thenReturn(CompletableResultCode.ofSuccess());
+    when(loggerProvider.shutdown()).thenReturn(CompletableResultCode.ofSuccess());
+    SdkResourceProvider registered = mock(SdkResourceProvider.class);
+    CompletableResultCode pending = new CompletableResultCode();
+    when(registered.shutdown()).thenReturn(pending);
+    OpenTelemetrySdk sdk =
+        OpenTelemetrySdk.builder()
+            .setTracerProvider(tracerProvider)
+            .setMeterProvider(meterProvider)
+            .setLoggerProvider(loggerProvider)
+            .addResourceProvider(registered)
+            .build();
+
+    assertThatThrownBy(sdk::shutdown).isSameAs(failure);
+    verify(meterProvider).shutdown();
+    verify(loggerProvider).shutdown();
+    verify(registered).shutdown();
+    CompletableResultCode retry = sdk.shutdown();
+    assertThat(retry.isDone()).isFalse();
+    pending.succeed();
+    assertThat(retry.isDone()).isTrue();
+    assertThat(retry.getFailureThrowable()).isSameAs(failure);
+    assertThat(sdk.shutdown()).isSameAs(retry);
+  }
+
+  @Test
+  void shutdown_recursiveCallIsNoopButConcurrentCallSharesResult() throws Exception {
+    OpenTelemetrySdk sdk = OpenTelemetrySdk.builder().setLoggerProvider(loggerProvider).build();
+    FutureTask<CompletableResultCode> concurrent = new FutureTask<>(sdk::shutdown);
+    CompletableResultCode pending = new CompletableResultCode();
+    when(loggerProvider.shutdown())
+        .thenAnswer(invocation -> {
+          new Thread(concurrent).start();
+          assertThat(concurrent.get(5, TimeUnit.SECONDS).isDone()).isFalse();
+          // A composite processor can wrap the recursive result before returning it to the SDK.
+          return CompletableResultCode.ofAll(Arrays.asList(sdk.shutdown(), pending));
+        });
+
+    CompletableResultCode result = sdk.shutdown();
+    assertThat(result).isSameAs(concurrent.get(5, TimeUnit.SECONDS));
+    assertThat(result.isDone()).isFalse();
+    pending.succeed();
+    assertThat(result.isSuccess()).isTrue();
+    verify(loggerProvider).shutdown();
+  }
+
+  @Test
+  void shutdown_doesNotWaitOnItsOwnResultForwardedByAnotherThread() {
+    OpenTelemetrySdk sdk = OpenTelemetrySdk.builder().setLoggerProvider(loggerProvider).build();
+    when(loggerProvider.shutdown())
+        .thenAnswer(invocation -> {
+          FutureTask<CompletableResultCode> nested = new FutureTask<>(sdk::shutdown);
+          new Thread(nested).start();
+          return nested.get(5, TimeUnit.SECONDS);
+        });
+
+    assertThat(sdk.shutdown().isSuccess()).isTrue();
+    verify(loggerProvider).shutdown();
+  }
+
+  @Test
+  void shutdown_loggingFailureDoesNotPreventCleanupOrMaskProcessorFailure() {
+    Logger logger = Logger.getLogger(OpenTelemetrySdk.class.getName());
+    Filter previous = logger.getFilter();
+    IllegalStateException failure = new IllegalStateException("processor failed");
+    when(loggerProvider.shutdown()).thenThrow(failure);
+    SdkResourceProvider registered = mock(SdkResourceProvider.class);
+    when(registered.shutdown()).thenReturn(CompletableResultCode.ofSuccess());
+    OpenTelemetrySdk sdk =
+        OpenTelemetrySdk.builder()
+            .setLoggerProvider(loggerProvider)
+            .addResourceProvider(registered)
+            .build();
+    try {
+      logger.setFilter(record -> {
+        throw new IllegalArgumentException("filter failed");
+      });
+      CompletableResultCode result = sdk.shutdown();
+      assertThat(result.getFailureThrowable()).isSameAs(failure);
+      assertThat(sdk.shutdown()).isSameAs(result);
+      verify(registered).shutdown();
+    } finally {
+      logger.setFilter(previous);
+    }
+  }
+
+  @Test
+  void shutdown_reportsUnsuccessfulResourceShutdown() {
+    SdkResourceProvider registered = mock(SdkResourceProvider.class);
+    when(registered.shutdown()).thenReturn(CompletableResultCode.ofFailure());
+    OpenTelemetrySdk sdk = OpenTelemetrySdk.builder().addResourceProvider(registered).build();
+
+    CompletableResultCode result = sdk.shutdown();
+    assertThat(result.isDone()).isTrue();
+    assertThat(result.isSuccess()).isFalse();
+    assertThat(result.getFailureThrowable()).isNull();
   }
 }

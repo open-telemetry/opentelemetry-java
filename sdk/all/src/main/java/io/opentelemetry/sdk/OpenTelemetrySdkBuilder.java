@@ -30,7 +30,7 @@ public final class OpenTelemetrySdkBuilder {
   @Nullable private Object configProvider;
   private final List<SdkResourceProvider> resourceProviders = new ArrayList<>();
 
-  private static final boolean INCUBATOR_AVAILABLE;
+  static final boolean INCUBATOR_AVAILABLE;
 
   static {
     boolean incubatorAvailable = false;
@@ -112,7 +112,10 @@ public final class OpenTelemetrySdkBuilder {
    * OpenTelemetrySdkBuilderUtil#addResourceProvider(OpenTelemetrySdkBuilder, SdkResourceProvider)}.
    */
   OpenTelemetrySdkBuilder addResourceProvider(SdkResourceProvider resourceProvider) {
-    this.resourceProviders.add(requireNonNull(resourceProvider, "resourceProvider"));
+    requireNonNull(resourceProvider, "resourceProvider");
+    if (!resourceProviders.contains(resourceProvider)) {
+      resourceProviders.add(resourceProvider);
+    }
     return this;
   }
 

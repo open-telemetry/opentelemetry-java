@@ -9,6 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
+import com.google.common.util.concurrent.Uninterruptibles;
 import io.github.netmikey.logunit.api.LogCapturer;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
@@ -24,12 +25,15 @@ import java.util.Collections;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
+import java.util.logging.Filter;
+import java.util.logging.Logger;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
 import org.junit.jupiter.api.Test;
@@ -37,6 +41,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.event.Level;
 
 class SdkResourceProviderTest {
@@ -612,15 +617,6 @@ class SdkResourceProviderTest {
     AtomicReference<Thread> workerThread = new AtomicReference<>();
     AtomicReference<Throwable> caughtFatal = new AtomicReference<>();
     CountDownLatch fatalUncaught = new CountDownLatch(1);
-    Thread.UncaughtExceptionHandler previousHandler = Thread.getDefaultUncaughtExceptionHandler();
-    Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
-      if (thread.equals(workerThread.get())) {
-        caughtFatal.set(throwable);
-        fatalUncaught.countDown();
-      } else if (previousHandler != null) {
-        previousHandler.uncaughtException(thread, throwable);
-      }
-    });
     try (SdkResourceProvider provider =
         SdkResourceProvider.builder()
             .setClock(clock)
@@ -631,7 +627,12 @@ class SdkResourceProviderTest {
             .addDetector(
                 () -> {
                   if (invocations.incrementAndGet() > 1) {
-                    workerThread.set(Thread.currentThread());
+                    Thread worker = Thread.currentThread();
+                    workerThread.set(worker);
+                    worker.setUncaughtExceptionHandler((thread, throwable) -> {
+                      caughtFatal.set(throwable);
+                      fatalUncaught.countDown();
+                    });
                   }
                   return secondSupplier.get().get();
                 },
@@ -655,9 +656,11 @@ class SdkResourceProviderTest {
       assertThat(caughtFatal.get()).isSameAs(expectedFatal).isInstanceOf(expectedType);
       await().until(() -> !workerThread.get().isAlive());
       assertThat(logs.getEvents())
-          .anySatisfy(event ->
-              assertThat(event.getMessage())
-                  .contains("Fatal error refreshing ResourceDetectors; halting refreshes."));
+          .anySatisfy(event -> {
+            assertThat(event.getLevel()).isEqualTo(Level.ERROR);
+            assertThat(event.getMessage())
+                .contains("Fatal error refreshing ResourceDetectors; halting refreshes.");
+          });
 
       // Fatal worker termination must halt subsequent refresh scheduling rather than respawning,
       // while safely serving the cached resource and completing shutdown cleanly.
@@ -666,8 +669,6 @@ class SdkResourceProviderTest {
       assertThat(provider.getResource()).isSameAs(initial);
       assertThat(invocations.get()).isEqualTo(2);
       assertThat(provider.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
-    } finally {
-      Thread.setDefaultUncaughtExceptionHandler(previousHandler);
     }
   }
 
@@ -950,6 +951,67 @@ class SdkResourceProviderTest {
   }
 
   @Test
+  void refreshAndShutdownDoNotInheritRequestState() throws Exception {
+    TestClock clock = TestClock.create();
+    InheritableThreadLocal<String> request =
+        new InheritableThreadLocal<String>() {
+          @Override
+          protected String childValue(String parentValue) {
+            throw new IllegalStateException("request state cannot be inherited");
+          }
+        };
+    AtomicInteger calls = new AtomicInteger();
+    CountDownLatch started = new CountDownLatch(1);
+    CountDownLatch finish = new CountDownLatch(1);
+    try (SdkResourceProvider provider =
+        SdkResourceProvider.builder()
+            .setClock(clock)
+            .addDetector(
+                () -> {
+                  if (calls.incrementAndGet() > 1) {
+                    started.countDown();
+                    Uninterruptibles.awaitUninterruptibly(finish);
+                  }
+                  return RESOURCE_A;
+                },
+                Duration.ofSeconds(1))
+            .build()) {
+      clock.advance(Duration.ofSeconds(1));
+      CompletableResultCode result;
+      request.set("request");
+      try {
+        provider.getResource();
+        boolean running = started.await(5, TimeUnit.SECONDS);
+        result = provider.shutdown();
+        assertThat(running).isTrue();
+        assertThat(result.isDone()).isFalse();
+      } finally {
+        request.remove();
+        finish.countDown();
+      }
+      assertThat(result.join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
+    }
+  }
+
+  @Test
+  void legacyThreadFactoryCapturesSetupContextAndStartsLazily() throws Exception {
+    InheritableThreadLocal<String> context = new InheritableThreadLocal<>();
+    AtomicReference<String> observed = new AtomicReference<>();
+    try {
+      context.set("setup");
+      ThreadFactory factory = ResourceProviderThreadFactory.createLegacy("test");
+      context.set("request");
+      Thread worker = factory.newThread(() -> observed.set(context.get()));
+      assertThat(worker.getState()).isEqualTo(Thread.State.NEW);
+      worker.start();
+      worker.join(5000);
+      assertThat(observed.get()).isEqualTo("setup");
+    } finally {
+      context.remove();
+    }
+  }
+
+  @Test
   void shutdown_cancelsInFlightRefreshQuietlyAndIsIdempotent() throws Exception {
     TestClock clock = TestClock.create();
     AtomicInteger invocations = new AtomicInteger();
@@ -995,9 +1057,11 @@ class SdkResourceProviderTest {
         .noneSatisfy(event -> assertThat(event.getLevel()).isEqualTo(Level.WARN));
   }
 
-  @Test
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
   @SuppressLogger(SdkResourceProvider.class)
-  void shutdown_hungNonInterruptibleRefresh_completesFailedWithinBoundedWait() throws Exception {
+  void shutdown_hungNonInterruptibleRefresh_completesFailedWithinBoundedWait(boolean logThrows)
+      throws Exception {
     TestClock clock = TestClock.create();
     AtomicInteger invocations = new AtomicInteger();
     CountDownLatch started = new CountDownLatch(1);
@@ -1033,7 +1097,16 @@ class SdkResourceProviderTest {
                 "hung")
             .build();
 
+    Logger logger = Logger.getLogger(SdkResourceProvider.class.getName());
+    Filter previous = logger.getFilter();
+    AtomicBoolean logAttempted = new AtomicBoolean();
     try {
+      if (logThrows) {
+        logger.setFilter(record -> {
+          logAttempted.set(true);
+          throw new IllegalStateException("filter failed");
+        });
+      }
       clock.advance(Duration.ofSeconds(10));
       assertThat(provider.getResource()).isEqualTo(RESOURCE_A);
       assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
@@ -1041,25 +1114,84 @@ class SdkResourceProviderTest {
       CompletableResultCode shutdown = provider.shutdown();
       assertThat(shutdown.join(9, TimeUnit.SECONDS).isDone()).isTrue();
       assertThat(shutdown.isSuccess()).isFalse();
-      assertThat(logs.getEvents())
-          .anySatisfy(event ->
-              assertThat(event.getMessage())
-                  .contains("Resource refresh worker did not terminate within"));
+      if (logThrows) {
+        await().untilTrue(logAttempted);
+      } else {
+        await()
+            .untilAsserted(() ->
+                assertThat(logs.getEvents())
+                    .anySatisfy(event ->
+                        assertThat(event.getMessage())
+                            .contains("Resource refresh worker did not terminate within")));
+      }
     } finally {
+      logger.setFilter(previous);
       releaseHungWorker.countDown();
     }
   }
 
   @Test
+  void shutdown_completionCallbackCanWaitForConcurrentShutdown() throws Exception {
+    TestClock clock = TestClock.create();
+    CountDownLatch started = new CountDownLatch(1);
+    CountDownLatch finish = new CountDownLatch(1);
+    CountDownLatch secondShutdown = new CountDownLatch(1);
+    CompletableResultCode callback = new CompletableResultCode();
+    AtomicInteger calls = new AtomicInteger();
+    try (SdkResourceProvider provider =
+        SdkResourceProvider.builder()
+            .setClock(clock)
+            .addDetector(
+                () -> {
+                  if (calls.incrementAndGet() > 1) {
+                    started.countDown();
+                    if (!Uninterruptibles.awaitUninterruptibly(finish, 10, TimeUnit.SECONDS)) {
+                      callback.fail();
+                    }
+                  }
+                  return RESOURCE_A;
+                },
+                Duration.ofSeconds(10))
+            .build()) {
+      clock.advance(Duration.ofSeconds(10));
+      provider.getResource();
+      assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+
+      CompletableResultCode result = provider.shutdown();
+      result.whenComplete(() -> {
+        new Thread(
+                () -> {
+                  if (provider.shutdown() == result) {
+                    secondShutdown.countDown();
+                  }
+                })
+            .start();
+        if (Uninterruptibles.awaitUninterruptibly(secondShutdown, 5, TimeUnit.SECONDS)) {
+          callback.succeed();
+        } else {
+          callback.fail();
+        }
+      });
+      finish.countDown();
+      assertThat(callback.join(10, TimeUnit.SECONDS).isSuccess()).isTrue();
+      assertThat(result.isSuccess()).isTrue();
+    } finally {
+      finish.countDown();
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("schedulingFailures")
   @SuppressLogger(SdkResourceProvider.class)
-  void getResource_executorRejection_recoversRefreshingFlagAndHandlesShutdownRace() {
+  void getResource_schedulingFailureServesCachedValueAndRetriesAfterCooldown(
+      RuntimeException failure) {
     TestClock clock = TestClock.create();
     AtomicInteger execCalls = new AtomicInteger();
-    AtomicReference<String> value = new AtomicReference<>("v1");
+    AtomicReference<Resource> value = new AtomicReference<>(RESOURCE_A);
     Executor flakyExecutor =
         task -> {
           if (execCalls.incrementAndGet() == 1) {
-            throw new RejectedExecutionException("busy");
+            throw failure;
           }
           task.run();
         };
@@ -1068,25 +1200,60 @@ class SdkResourceProviderTest {
         SdkResourceProvider.builder()
             .setClock(clock)
             .setRefreshExecutor(flakyExecutor)
-            .addDetector(
-                () -> Resource.create(Attributes.of(AttributeKey.stringKey("k"), value.get())),
-                Duration.ofSeconds(10),
-                "retryable")
+            .addDetector(value::get, Duration.ofSeconds(10))
             .build()) {
-
-      value.set("v2");
+      value.set(RESOURCE_B);
       clock.advance(Duration.ofSeconds(10));
+      assertThat(provider.getResource()).isSameAs(RESOURCE_A);
+      logs.assertContains("Failed to schedule async resource refresh.");
+      assertThat(provider.getResource()).isSameAs(RESOURCE_A);
+      assertThat(execCalls.get()).isOne();
 
-      assertThat(provider.getResource().getAttribute(AttributeKey.stringKey("k"))).isEqualTo("v1");
-      assertThat(logs.getEvents())
-          .anySatisfy(
-              event -> assertThat(event.getMessage()).contains("Async resource refresh rejected."));
-
-      // Refreshing flag must be cleared so subsequent read retries cleanly.
-      assertThat(provider.getResource().getAttribute(AttributeKey.stringKey("k"))).isEqualTo("v1");
-      assertThat(provider.getResource().getAttribute(AttributeKey.stringKey("k"))).isEqualTo("v2");
+      clock.advance(Duration.ofSeconds(10));
+      assertThat(provider.getResource()).isSameAs(RESOURCE_A);
+      assertThat(provider.getResource()).isSameAs(RESOURCE_B);
+      assertThat(execCalls.get()).isEqualTo(2);
     }
+  }
 
+  private static Stream<RuntimeException> schedulingFailures() {
+    return Stream.of(
+        new RejectedExecutionException("busy"),
+        new IllegalStateException("worker creation failed"));
+  }
+
+  @Test
+  void getResource_failedSchedulingAndLoggingStillUseCooldown() {
+    TestClock clock = TestClock.create();
+    AtomicInteger attempts = new AtomicInteger();
+    Logger logger = Logger.getLogger(SdkResourceProvider.class.getName());
+    Filter previous = logger.getFilter();
+    try (SdkResourceProvider provider =
+        SdkResourceProvider.builder()
+            .setClock(clock)
+            .setRefreshExecutor(task -> {
+              attempts.incrementAndGet();
+              throw new RejectedExecutionException("busy");
+            })
+            .addDetector(() -> RESOURCE_A, Duration.ofSeconds(1))
+            .build()) {
+      logger.setFilter(record -> {
+        throw new IllegalArgumentException("filter failed");
+      });
+      clock.advance(Duration.ofSeconds(1));
+      assertThat(provider.getResource()).isSameAs(RESOURCE_A);
+      assertThat(provider.getResource()).isSameAs(RESOURCE_A);
+      assertThat(attempts.get()).isOne();
+      clock.advance(Duration.ofSeconds(1));
+      assertThat(provider.getResource()).isSameAs(RESOURCE_A);
+      assertThat(attempts.get()).isEqualTo(2);
+    } finally {
+      logger.setFilter(previous);
+    }
+  }
+
+  @Test
+  void getResource_executorRejectedDuringShutdown() {
     TestClock raceClock = TestClock.create();
     AtomicReference<SdkResourceProvider> providerRef = new AtomicReference<>();
     SdkResourceProvider racingProvider =

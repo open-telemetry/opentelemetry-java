@@ -7,6 +7,9 @@ package io.opentelemetry.sdk.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
@@ -55,6 +58,34 @@ class ExtendedOpenTelemetrySdkTest {
   }
 
   @Test
+  void getSdkResourceProvider_sharedRefreshableProviderDoesNotReadSnapshots() {
+    try (SdkResourceProvider shared =
+            spy(
+                SdkResourceProvider.builder()
+                    .addDetector(() -> RESOURCE_A, Duration.ofMinutes(1))
+                    .build());
+        ExtendedOpenTelemetrySdk sdk = buildExtended(null, shared, null, shared, null, shared)) {
+      assertThat(sdk.getSdkResourceProvider()).isSameAs(shared);
+      verify(shared, never()).getResource();
+    }
+  }
+
+  @Test
+  void getSdkResourceProvider_distinctRefreshableProvidersWithEqualValuesCanDiverge() {
+    try (SdkResourceProvider first =
+            SdkResourceProvider.builder()
+                .addDetector(() -> RESOURCE_A, Duration.ofMinutes(1))
+                .build();
+        SdkResourceProvider second =
+            SdkResourceProvider.builder()
+                .addDetector(() -> RESOURCE_A, Duration.ofMinutes(1))
+                .build();
+        ExtendedOpenTelemetrySdk sdk = buildExtended(null, first, null, second, null, first)) {
+      assertThatThrownBy(sdk::getSdkResourceProvider).isInstanceOf(IllegalStateException.class);
+    }
+  }
+
+  @Test
   void getSdkResourceProvider_equivalentAutoWrappedResources_returnsFirst() {
     // Distinct RP instances resolving to the same Resource: composite check is equal-by-Resource
     // so this must succeed.
@@ -72,6 +103,12 @@ class ExtendedOpenTelemetrySdkTest {
     assertThatThrownBy(sdk::getSdkResourceProvider)
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("configured with different");
+  }
+
+  @Test
+  void shutdown_sharesResultWithWrappedSdk() {
+    ExtendedOpenTelemetrySdk sdk = buildExtended(null, null, null, null, null, null);
+    assertThat(sdk.shutdown()).isSameAs(sdk.getDelegate().shutdown());
   }
 
   @Test

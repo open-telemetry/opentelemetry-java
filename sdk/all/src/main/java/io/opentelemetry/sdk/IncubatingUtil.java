@@ -19,15 +19,19 @@ final class IncubatingUtil {
 
   private IncubatingUtil() {}
 
+  @Nullable
+  static OpenTelemetrySdk getDelegate(OpenTelemetrySdk sdk) {
+    return sdk instanceof ExtendedOpenTelemetrySdk
+        ? ((ExtendedOpenTelemetrySdk) sdk).getDelegate()
+        : null;
+  }
+
   static OpenTelemetrySdk createExtendedOpenTelemetrySdk(
       OpenTelemetrySdk openTelemetrySdk, @Nullable Object sdkConfigProvider) {
     SdkConfigProvider resolvedConfigProvider =
         sdkConfigProvider == null
             ? SdkConfigProvider.create(DeclarativeConfigProperties.empty())
             : (SdkConfigProvider) sdkConfigProvider;
-    OpenTelemetrySdk extended =
-        ExtendedOpenTelemetrySdk.create(openTelemetrySdk, resolvedConfigProvider);
-    extended.addRegisteredResourceProviders(openTelemetrySdk);
-    return extended;
+    return ExtendedOpenTelemetrySdk.create(openTelemetrySdk, resolvedConfigProvider);
   }
 }

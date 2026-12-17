@@ -38,8 +38,12 @@ public final class OpenTelemetrySdkBuilderUtil {
   }
 
   /**
-   * Reflectively register an {@link SdkResourceProvider} on the {@link OpenTelemetrySdkBuilder} so
-   * its lifecycle is managed by the built {@link OpenTelemetrySdk}.
+   * Registers a resource provider for shutdown by the built SDK. This does not attach it to any
+   * signal. Leave providers shared across SDKs unregistered and close them after all users finish.
+   *
+   * @param builder the SDK builder
+   * @param resourceProvider the resource provider whose lifecycle the SDK will manage
+   * @return the SDK builder
    */
   public static OpenTelemetrySdkBuilder addResourceProvider(
       OpenTelemetrySdkBuilder builder, SdkResourceProvider resourceProvider) {

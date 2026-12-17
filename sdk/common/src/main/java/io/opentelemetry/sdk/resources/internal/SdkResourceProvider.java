@@ -10,7 +10,6 @@ import static java.util.Objects.requireNonNull;
 import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.sdk.common.Clock;
 import io.opentelemetry.sdk.common.CompletableResultCode;
-import io.opentelemetry.sdk.common.impl.DaemonThreadFactory;
 import io.opentelemetry.sdk.common.internal.ThrowableUtil;
 import io.opentelemetry.sdk.resources.Resource;
 import java.io.Closeable;
@@ -20,7 +19,7 @@ import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
@@ -34,8 +33,13 @@ import javax.annotation.Nullable;
  * <p>All detectors are invoked once when the provider is built. Static resources are cached for the
  * lifetime of the provider; when refreshable detectors are configured, an expired read triggers an
  * asynchronous background refresh while continuing to return the cached {@link Resource} without
- * blocking callers. Call {@link #shutdown()} or {@link #close()} to stop the background worker when
- * this provider is no longer needed.
+ * blocking callers. A failed detector retains its last resource until the next refresh interval. A
+ * fatal error halts all future refreshes and is rethrown on the worker thread. Reads continue to
+ * return the last published resource.
+ *
+ * <p>Attaching a provider to a signal leaves its lifecycle with the caller. Unless registered for
+ * SDK shutdown, call {@link #shutdown()} or {@link #close()} after all users of the provider have
+ * finished.
  *
  * <p>This class is internal and experimental. Its APIs are unstable and can change at any time. Its
  * APIs (or a version of them) may be promoted to the public stable API in the future, but no
@@ -55,7 +59,7 @@ public final class SdkResourceProvider implements Closeable {
   private final DetectorSlot[] slots;
   @Nullable private final Executor refreshExecutor;
   @Nullable private final ExecutorService ownedExecutor;
-  private final Object lock = new Object();
+  @Nullable private final ThreadFactory shutdownThreadFactory;
   private final AtomicBoolean refreshing = new AtomicBoolean(false);
   private final AtomicBoolean isShutdown = new AtomicBoolean(false);
   private volatile boolean refreshHalted;
@@ -79,6 +83,10 @@ public final class SdkResourceProvider implements Closeable {
     this.snapshot = snapshot;
     this.refreshExecutor = refreshExecutor;
     this.ownedExecutor = ownedExecutor;
+    this.shutdownThreadFactory =
+        ownedExecutor == null
+            ? null
+            : ResourceProviderThreadFactory.create("SdkResourceProvider-shutdown");
   }
 
   static SdkResourceProvider createFromDetectors(
@@ -133,7 +141,8 @@ public final class SdkResourceProvider implements Closeable {
       resolvedExecutor = refreshExecutor;
     } else {
       ownedExecutor =
-          Executors.newSingleThreadExecutor(DaemonThreadFactory.create("SdkResourceProvider"));
+          Executors.newSingleThreadExecutor(
+              ResourceProviderThreadFactory.create("SdkResourceProvider"));
       resolvedExecutor = ownedExecutor;
     }
     return new SdkResourceProvider(
@@ -156,6 +165,16 @@ public final class SdkResourceProvider implements Closeable {
   public static SdkResourceProvider create(Resource resource) {
     requireNonNull(resource, "resource");
     return builder().addConstantResource(resource).build();
+  }
+
+  /**
+   * Returns whether both providers are guaranteed to supply the same resource. Distinct refreshable
+   * providers can diverge even when their current snapshots are equal.
+   *
+   * @param other the provider to compare with
+   */
+  public boolean isEquivalentTo(SdkResourceProvider other) {
+    return this == other || (staticResource != null && staticResource.equals(other.staticResource));
   }
 
   /**
@@ -182,74 +201,73 @@ public final class SdkResourceProvider implements Closeable {
     }
     if (isShutdown.get() || refreshHalted) {
       refreshing.set(false);
-      completePendingShutdown();
       return current.resource;
     }
     boolean submitted = false;
     try {
       requireNonNull(refreshExecutor).execute(this::runRefresh);
       submitted = true;
-    } catch (RejectedExecutionException e) {
-      logFailure("Async resource refresh rejected.", e);
+    } catch (Throwable t) {
+      // Starting the executor's first worker can also fail on the calling application thread.
+      ThrowableUtil.propagateIfFatal(t);
+      advanceNextRefreshOnFailure();
+      logFailure("Failed to schedule async resource refresh.", t);
     } finally {
       if (!submitted) {
         refreshing.set(false);
-        completePendingShutdown();
       }
     }
     return current.resource;
   }
 
   /**
-   * Initiates an orderly shutdown of any background refresh worker owned by this provider. Has no
-   * effect if called more than once.
+   * Stops scheduling refreshes and interrupts any worker owned by this provider. Subsequent reads
+   * return the last cached resource. Repeated calls return the same result.
    *
-   * @return a {@link CompletableResultCode} that completes once background refresh work stops or
-   *     fails if an uninterruptible worker does not terminate within the shutdown grace period
+   * @return a result that completes when refresh work has stopped, or fails if a running worker
+   *     does not terminate within five seconds. Idle providers complete immediately.
    */
   public CompletableResultCode shutdown() {
-    ExecutorService executorToAwait = null;
-    synchronized (lock) {
-      if (!isShutdown.compareAndSet(false, true)) {
-        logger.log(Level.INFO, "Multiple shutdown calls");
-        return shutdownResult;
-      }
-      if (ownedExecutor != null) {
-        List<Runnable> dropped = ownedExecutor.shutdownNow();
-        if (!dropped.isEmpty()) {
-          refreshing.set(false);
-        }
-        if (refreshing.get() && !ownedExecutor.isTerminated()) {
-          executorToAwait = ownedExecutor;
-        }
-      }
-      if (executorToAwait == null) {
-        shutdownResult.succeed();
-        return shutdownResult;
-      }
+    if (!isShutdown.compareAndSet(false, true)) {
+      return shutdownResult;
     }
-    ExecutorService targetExecutor = executorToAwait;
-    Thread shutdownWaiter =
-        DaemonThreadFactory.create("SdkResourceProvider-shutdown")
-            .newThread(() -> awaitTerminationAndComplete(targetExecutor));
-    shutdownWaiter.start();
-    return shutdownResult;
+    ExecutorService executor = ownedExecutor;
+    if (executor == null) {
+      return shutdownResult.succeed();
+    }
+    try {
+      long startNanos = System.nanoTime();
+      List<Runnable> dropped = executor.shutdownNow();
+      // An idle worker may still be exiting. Only an in-flight refresh needs a waiter.
+      if (dropped.isEmpty() && refreshing.get() && !executor.isTerminated()) {
+        requireNonNull(shutdownThreadFactory)
+            .newThread(() -> awaitTerminationAndComplete(executor, startNanos))
+            .start();
+        return shutdownResult;
+      }
+    } catch (Throwable t) {
+      shutdownResult.failExceptionally(t);
+      ThrowableUtil.propagateIfFatal(t);
+      return shutdownResult;
+    }
+    return shutdownResult.succeed();
   }
 
-  private void awaitTerminationAndComplete(ExecutorService executor) {
+  private void awaitTerminationAndComplete(ExecutorService executor, long startNanos) {
     try {
-      boolean terminated =
-          executor.awaitTermination(SHUTDOWN_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
-      if (!terminated && !shutdownResult.isDone()) {
-        logger.log(
+      long remaining =
+          TimeUnit.MILLISECONDS.toNanos(SHUTDOWN_TIMEOUT_MILLIS) - (System.nanoTime() - startNanos);
+      if (executor.awaitTermination(remaining, TimeUnit.NANOSECONDS)) {
+        shutdownResult.succeed();
+      } else {
+        shutdownResult.fail();
+        logSafely(
             Level.WARNING,
             "Resource refresh worker did not terminate within "
                 + SHUTDOWN_TIMEOUT_MILLIS
-                + " ms, proceeding with shutdown since worker threads are daemon threads.");
-        shutdownResult.fail();
-        return;
+                + " ms, proceeding with shutdown since worker threads are daemon threads.",
+            null);
       }
-      shutdownResult.succeed();
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       shutdownResult.fail();
@@ -265,21 +283,6 @@ public final class SdkResourceProvider implements Closeable {
     shutdown().join(10, TimeUnit.SECONDS);
   }
 
-  private void completePendingShutdown() {
-    if (!isShutdown.get()) {
-      return;
-    }
-    synchronized (lock) {
-      completePendingShutdownLocked();
-    }
-  }
-
-  private void completePendingShutdownLocked() {
-    if (isShutdown.get() && (ownedExecutor == null || !refreshing.get())) {
-      shutdownResult.succeed();
-    }
-  }
-
   private void runRefresh() {
     boolean haltOnExit = false;
     try {
@@ -289,11 +292,14 @@ public final class SdkResourceProvider implements Closeable {
         ThrowableUtil.propagateIfFatal(t);
       } catch (Error fatal) {
         haltOnExit = true;
-        logFatal(fatal);
+        logSafely(
+            isShutdown.get() ? Level.FINE : Level.SEVERE,
+            "Fatal error refreshing ResourceDetectors; halting refreshes.",
+            fatal);
         throw fatal;
       }
-      logFailure("Unexpected failure refreshing ResourceDetectors.", t);
       advanceNextRefreshOnFailure();
+      logFailure("Unexpected failure refreshing ResourceDetectors.", t);
     } finally {
       if (haltOnExit) {
         // Halt future refreshes before releasing refreshing so subsequent reads do not respawn and
@@ -301,16 +307,14 @@ public final class SdkResourceProvider implements Closeable {
         refreshHalted = true;
       }
       refreshing.set(false);
-      completePendingShutdown();
     }
   }
 
-  private void logFatal(Error fatal) {
+  private static void logSafely(Level level, String message, @Nullable Throwable failure) {
     try {
-      Level level = isShutdown.get() ? Level.FINE : Level.WARNING;
-      logger.log(level, "Fatal error refreshing ResourceDetectors; halting refreshes.", fatal);
+      logger.log(level, message, failure);
     } catch (RuntimeException | Error ignored) {
-      // Best-effort logging only; preserve original fatal error propagation.
+      // Best-effort diagnostics must preserve the original failure.
     }
   }
 
@@ -398,7 +402,7 @@ public final class SdkResourceProvider implements Closeable {
     try {
       Resource result = slot.detector.getResource();
       if (result == null) {
-        logNullResult(slot.detector.getName());
+        logFailure("ResourceDetector [" + slot.detector.getName() + "] returned null.", null);
       }
       return result;
     } catch (Throwable t) {
@@ -408,19 +412,15 @@ public final class SdkResourceProvider implements Closeable {
     }
   }
 
-  private void logNullResult(@Nullable String detectorName) {
-    if (isShutdown.get()) {
-      logger.log(Level.FINE, "ResourceDetector [" + detectorName + "] returned null.");
-    } else if (throttlingLogger.isLoggable(Level.WARNING)) {
-      throttlingLogger.log(Level.WARNING, "ResourceDetector [" + detectorName + "] returned null.");
-    }
-  }
-
-  private void logFailure(String message, Throwable t) {
-    if (isShutdown.get()) {
-      logger.log(Level.FINE, message, t);
-    } else if (throttlingLogger.isLoggable(Level.WARNING)) {
-      throttlingLogger.log(Level.WARNING, message, t);
+  private void logFailure(String message, @Nullable Throwable t) {
+    try {
+      if (isShutdown.get()) {
+        logger.log(Level.FINE, message, t);
+      } else {
+        throttlingLogger.log(Level.WARNING, message, t);
+      }
+    } catch (RuntimeException | Error ignored) {
+      // Diagnostics must not escape to the caller or abort the remaining detectors.
     }
   }
 
