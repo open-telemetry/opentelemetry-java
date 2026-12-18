@@ -9,14 +9,20 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Coalesces notifications for a single consumer that rechecks queued spans and flush requests.
+ * Coalesces notifications from multiple producers for a single consumer.
  *
- * <p>Producers must publish their work before calling {@link #signal()}. The consumer must recheck
- * that work after {@link #await(long)} returns, including on timeout, before waiting again. A
- * successful await means at least one notification was observed, not exactly one unit of work.
+ * <p>Pending work must be stored separately in a thread-safe queue or other safely published state.
+ * Producers must publish their work before calling {@link #signal()}. The consumer must recheck
+ * that state after {@link #await(long)} returns, including on timeout, before waiting again.
+ * Notifications may coalesce, so they must not be the sole mechanism for publishing work.
+ *
+ * <p>A successful await means at least one notification was observed, not exactly one unit of work.
+ * This helper neither stores nor counts work items.
  *
  * <p>Coalescing is best effort: racing producers may transiently publish more than one permit. The
  * consumer drains any extra permits after acquiring one, before rechecking the published work.
+ *
+ * <p>Signaling may wake a waiting consumer and is not guaranteed to be wait-free.
  */
 final class WorkerSignal {
   private final Semaphore notifications = new Semaphore(0);
