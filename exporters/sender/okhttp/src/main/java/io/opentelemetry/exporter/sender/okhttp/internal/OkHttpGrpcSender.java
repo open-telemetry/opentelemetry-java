@@ -371,8 +371,8 @@ public final class OkHttpGrpcSender implements GrpcSender {
           onResponse.accept(responseUnsupportedGrpcEncoding(encoding), false);
           return;
         }
+        GzipSource gzipSource = new GzipSource(wireBuffer);
         try {
-          GzipSource gzipSource = new GzipSource(wireBuffer);
           Buffer decompressedBuffer = new Buffer();
           while (decompressedBuffer.size() <= maxResponseBodySize) {
             long n = gzipSource.read(decompressedBuffer, readUpTo - decompressedBuffer.size());
@@ -387,6 +387,12 @@ public final class OkHttpGrpcSender implements GrpcSender {
           bodyBytes = decompressedBuffer.readByteArray();
         } catch (IOException e) {
           logger.log(Level.FINE, "Failed to decompress response body", e);
+        } finally {
+          try {
+            gzipSource.close();
+          } catch (IOException e) {
+            logger.log(Level.FINE, "Failed to close gzip response source", e);
+          }
         }
       }
       onResponse.accept(
