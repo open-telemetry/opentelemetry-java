@@ -11,19 +11,11 @@ otelJava.moduleName.set("io.opentelemetry.sdk.trace")
 otelJava.requireSuppressWarningsExplanation.set(false)
 otelJava.osgiOptionalPackages.set(listOf("io.opentelemetry.api.incubator"))
 
-sourceSets {
-  main {
-    val traceShadedDeps = project(":sdk:trace-shaded-deps")
-    output.dir(traceShadedDeps.file("build/extracted/shadow"), "builtBy" to ":sdk:trace-shaded-deps:extractShadowJar")
-  }
-}
-
 dependencies {
   api(project(":api:all"))
   api(project(":sdk:common"))
 
   compileOnly(project(":api:incubator"))
-  compileOnly(project(":sdk:trace-shaded-deps"))
 
   annotationProcessor("com.google.auto.value:auto-value")
 

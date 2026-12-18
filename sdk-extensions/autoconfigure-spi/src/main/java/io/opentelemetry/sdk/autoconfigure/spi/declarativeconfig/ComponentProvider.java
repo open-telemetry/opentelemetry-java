@@ -29,6 +29,8 @@ import io.opentelemetry.sdk.trace.samplers.Sampler;
  * <p>When {@link #getType()} is {@link Resource}, the provider is a resource detector: it is
  * referenced by {@link #getName()} in the list of resource detectors, and the configuration of that
  * list entry is passed to {@link #create(DeclarativeConfigProperties)}.
+ *
+ * @since 1.69.0
  */
 public interface ComponentProvider {
 

@@ -25,7 +25,6 @@ import io.opentelemetry.sdk.trace.SpanLimits;
 import io.opentelemetry.sdk.trace.SpanProcessor;
 import io.opentelemetry.sdk.trace.export.BatchSpanProcessor;
 import io.opentelemetry.sdk.trace.export.SpanExporter;
-import io.opentelemetry.sdk.trace.internal.JcTools;
 import io.opentelemetry.sdk.trace.samplers.Sampler;
 import java.io.Closeable;
 import java.util.ArrayList;
@@ -33,7 +32,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Queue;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -145,10 +143,7 @@ class TracerProviderConfigurationTest {
                 .extracting("exporterTimeoutNanos")
                 .isEqualTo(TimeUnit.MILLISECONDS.toNanos(30000));
             assertThat(worker).extracting("maxExportBatchSize").isEqualTo(512);
-            assertThat(worker)
-                .extracting("queue")
-                .isInstanceOfSatisfying(
-                    Queue.class, queue -> assertThat(JcTools.capacity(queue)).isEqualTo(2048));
+            assertThat(worker).extracting("maxQueueSize").isEqualTo(2048L);
             assertThat(worker).extracting("spanExporter").isEqualTo(mockSpanExporter);
           });
     }
@@ -178,10 +173,7 @@ class TracerProviderConfigurationTest {
                 .extracting("exporterTimeoutNanos")
                 .isEqualTo(TimeUnit.MILLISECONDS.toNanos(4));
             assertThat(worker).extracting("maxExportBatchSize").isEqualTo(2);
-            assertThat(worker)
-                .extracting("queue")
-                .isInstanceOfSatisfying(
-                    Queue.class, queue -> assertThat(JcTools.capacity(queue)).isEqualTo(2));
+            assertThat(worker).extracting("maxQueueSize").isEqualTo(2L);
             assertThat(worker).extracting("spanExporter").isEqualTo(mockSpanExporter);
           });
     }

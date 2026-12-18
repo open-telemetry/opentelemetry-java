@@ -15,6 +15,7 @@ import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.common.impl.ApiUsageLogger;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.context.Scope;
 import io.opentelemetry.context.propagation.ContextPropagators;
@@ -50,6 +51,34 @@ final class ExtendedSdkSpanBuilder extends SdkSpanBuilder implements ExtendedSpa
   @Override
   public ExtendedSpanBuilder setSpanKind(SpanKind spanKind) {
     super.setSpanKind(spanKind);
+    return this;
+  }
+
+  @Override
+  public ExtendedSpanBuilder setType(String type) {
+    if (type == null) {
+      ApiUsageLogger.logNullParam(ExtendedSpanBuilder.class, "setType", "type");
+      return this;
+    }
+    if (type.isEmpty()) {
+      setTypeInternal(null);
+      return this;
+    }
+    if (!isValidType(type)) {
+      ApiUsageLogger.logUsageIssue(
+          ExtendedSpanBuilder.class,
+          "setType",
+          "Span type \""
+              + (type.length() > MAX_TYPE_LENGTH
+                  ? type.substring(0, MAX_TYPE_LENGTH) + "..."
+                  : type)
+              + "\" is invalid, creating span without a type. Span types must consist of "
+              + MAX_TYPE_LENGTH
+              + " or fewer ASCII letters, digits, _, or ., and start with a letter.");
+      setTypeInternal(null);
+      return this;
+    }
+    setTypeInternal(type);
     return this;
   }
 
