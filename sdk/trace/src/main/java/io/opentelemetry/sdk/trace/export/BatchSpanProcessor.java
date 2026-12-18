@@ -23,8 +23,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Queue;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -191,7 +189,7 @@ public final class BatchSpanProcessor implements SpanProcessor {
     // exporter thread doesn't expect any signal initially, this value is initialized to
     // Integer.MAX_VALUE.
     private final AtomicInteger spansNeeded = new AtomicInteger(Integer.MAX_VALUE);
-    private final BlockingQueue<Boolean> signal;
+    private final WorkerSignal signal;
     private final AtomicReference<CompletableResultCode> flushRequested = new AtomicReference<>();
     private final AtomicBoolean isShutdown = new AtomicBoolean(false);
     private volatile boolean continueWork = true;
@@ -213,7 +211,7 @@ public final class BatchSpanProcessor implements SpanProcessor {
       this.maxExportBatchSize = maxExportBatchSize;
       this.exporterTimeoutNanos = exporterTimeoutNanos;
       this.queue = queue;
-      this.signal = new ArrayBlockingQueue<>(1);
+      this.signal = new WorkerSignal();
 
       spanProcessorInstrumentation =
           SpanProcessorInstrumentation.get(
@@ -234,7 +232,7 @@ public final class BatchSpanProcessor implements SpanProcessor {
         droppedSpanCount.incrementAndGet();
       } else {
         if (queueSize.incrementAndGet() >= spansNeeded.get()) {
-          signal.offer(true);
+          signal.signal();
         }
       }
     }
@@ -258,7 +256,7 @@ public final class BatchSpanProcessor implements SpanProcessor {
             long pollWaitTime = nextExportTime - System.nanoTime();
             if (pollWaitTime > 0) {
               spansNeeded.set(maxExportBatchSize - batch.size());
-              signal.poll(pollWaitTime, TimeUnit.NANOSECONDS);
+              signal.await(pollWaitTime);
               spansNeeded.set(Integer.MAX_VALUE);
             }
           } catch (InterruptedException e) {
@@ -322,7 +320,7 @@ public final class BatchSpanProcessor implements SpanProcessor {
       CompletableResultCode flushResult = new CompletableResultCode();
       // we set the atomic here to trigger the worker loop to do a flush of the entire queue.
       if (flushRequested.compareAndSet(null, flushResult)) {
-        signal.offer(true);
+        signal.signal();
       }
       CompletableResultCode possibleResult = flushRequested.get();
       // there's a race here where the flush happening in the worker loop could complete before we
