@@ -43,10 +43,12 @@ import io.opentelemetry.proto.trace.v1.Status;
 import io.opentelemetry.sdk.common.InstrumentationScopeInfo;
 import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.testing.trace.TestSpanData;
+import io.opentelemetry.sdk.trace.data.DelegatingSpanData;
 import io.opentelemetry.sdk.trace.data.EventData;
 import io.opentelemetry.sdk.trace.data.LinkData;
 import io.opentelemetry.sdk.trace.data.SpanData;
 import io.opentelemetry.sdk.trace.data.StatusData;
+import io.opentelemetry.sdk.trace.internal.ExtendedSpanData;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -54,9 +56,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.Locale;
+import java.util.stream.Stream;
+import javax.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class TraceRequestMarshalerTest {
 
@@ -368,6 +374,40 @@ class TraceRequestMarshalerTest {
         .isEqualTo(Status.newBuilder().setCode(STATUS_CODE_OK).build());
   }
 
+  @ParameterizedTest
+  @MethodSource("spanTypeCases")
+  void toProtoSpan_withType(
+      MarshalerSource marshalerSource, SpanData spanData, String expectedType) {
+    Span protoSpan = parse(Span.getDefaultInstance(), marshalerSource.create(spanData));
+
+    assertThat(protoSpan.getType()).isEqualTo(expectedType);
+  }
+
+  private static Stream<Arguments> spanTypeCases() {
+    SpanData spanData =
+        TestSpanData.builder()
+            .setName("GET /api/endpoint")
+            .setKind(SpanKind.SERVER)
+            .setStatus(StatusData.unset())
+            .setStartEpochNanos(12345)
+            .setEndEpochNanos(12349)
+            .setHasEnded(true)
+            .build();
+    return Stream.of(MarshalerSource.values())
+        .flatMap(source ->
+            Stream.of(
+                Arguments.argumentSet("not extended: " + source, source, spanData, ""),
+                Arguments.argumentSet(
+                    "null type: " + source, source, new SpanDataWithType(spanData, null), ""),
+                Arguments.argumentSet(
+                    "empty type: " + source, source, new SpanDataWithType(spanData, ""), ""),
+                Arguments.argumentSet(
+                    "set type: " + source,
+                    source,
+                    new SpanDataWithType(spanData, "http.server.request"),
+                    "http.server.request")));
+  }
+
   @Test
   void toProtoSpanKind() {
     assertThat(SpanMarshaler.toProtoSpanKind(SpanKind.INTERNAL))
@@ -646,6 +686,22 @@ class TraceRequestMarshalerTest {
         marshaler.writeTo(output, data, context);
       }
     };
+  }
+
+  private static final class SpanDataWithType extends DelegatingSpanData
+      implements ExtendedSpanData {
+    @Nullable private final String type;
+
+    private SpanDataWithType(SpanData delegate, @Nullable String type) {
+      super(delegate);
+      this.type = type;
+    }
+
+    @Nullable
+    @Override
+    public String getType() {
+      return type;
+    }
   }
 
   private enum MarshalerSource {

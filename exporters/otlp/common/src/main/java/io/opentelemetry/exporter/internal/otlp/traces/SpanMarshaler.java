@@ -16,6 +16,7 @@ import io.opentelemetry.exporter.internal.marshal.Serializer;
 import io.opentelemetry.exporter.internal.otlp.KeyValueMarshaler;
 import io.opentelemetry.proto.trace.v1.internal.Span;
 import io.opentelemetry.sdk.trace.data.SpanData;
+import io.opentelemetry.sdk.trace.internal.ExtendedSpanData;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import javax.annotation.Nullable;
@@ -39,6 +40,7 @@ final class SpanMarshaler extends MarshalerWithSize {
   private final SpanStatusMarshaler spanStatusMarshaler;
   private final TraceFlags flags;
   private final boolean isParentContextRemote;
+  private final byte[] typeUtf8;
 
   // Because SpanMarshaler is always part of a repeated field, it cannot return "null".
   static SpanMarshaler create(SpanData spanData) {
@@ -72,7 +74,9 @@ final class SpanMarshaler extends MarshalerWithSize {
         spanData.getTotalRecordedLinks() - spanData.getLinks().size(),
         SpanStatusMarshaler.create(spanData.getStatus()),
         spanData.getSpanContext().getTraceFlags(),
-        spanData.getParentSpanContext().isRemote());
+        spanData.getParentSpanContext().isRemote(),
+        MarshalerUtil.toBytes(
+            spanData instanceof ExtendedSpanData ? ((ExtendedSpanData) spanData).getType() : null));
   }
 
   private SpanMarshaler(
@@ -92,7 +96,8 @@ final class SpanMarshaler extends MarshalerWithSize {
       int droppedLinksCount,
       SpanStatusMarshaler spanStatusMarshaler,
       TraceFlags flags,
-      boolean isParentContextRemote) {
+      boolean isParentContextRemote,
+      byte[] typeUtf8) {
     super(
         calculateSize(
             traceId,
@@ -111,7 +116,8 @@ final class SpanMarshaler extends MarshalerWithSize {
             droppedLinksCount,
             spanStatusMarshaler,
             flags,
-            isParentContextRemote));
+            isParentContextRemote,
+            typeUtf8));
     this.traceId = traceId;
     this.spanId = spanId;
     this.traceStateUtf8 = traceStateUtf8;
@@ -129,6 +135,7 @@ final class SpanMarshaler extends MarshalerWithSize {
     this.spanStatusMarshaler = spanStatusMarshaler;
     this.flags = flags;
     this.isParentContextRemote = isParentContextRemote;
+    this.typeUtf8 = typeUtf8;
   }
 
   @Override
@@ -156,6 +163,7 @@ final class SpanMarshaler extends MarshalerWithSize {
     output.serializeMessage(Span.STATUS, spanStatusMarshaler);
     output.serializeFixed32(
         Span.FLAGS, SpanFlags.withParentIsRemoteFlags(flags, isParentContextRemote));
+    output.serializeString(Span.TYPE, typeUtf8);
   }
 
   private static int calculateSize(
@@ -175,7 +183,8 @@ final class SpanMarshaler extends MarshalerWithSize {
       int droppedLinksCount,
       SpanStatusMarshaler spanStatusMarshaler,
       TraceFlags flags,
-      boolean isParentContextRemote) {
+      boolean isParentContextRemote,
+      byte[] typeUtf8) {
     int size = 0;
     size += MarshalerUtil.sizeTraceId(Span.TRACE_ID, traceId);
     size += MarshalerUtil.sizeSpanId(Span.SPAN_ID, spanId);
@@ -201,6 +210,7 @@ final class SpanMarshaler extends MarshalerWithSize {
     size +=
         MarshalerUtil.sizeFixed32(
             Span.FLAGS, SpanFlags.withParentIsRemoteFlags(flags, isParentContextRemote));
+    size += MarshalerUtil.sizeBytes(Span.TYPE, typeUtf8);
     return size;
   }
 
