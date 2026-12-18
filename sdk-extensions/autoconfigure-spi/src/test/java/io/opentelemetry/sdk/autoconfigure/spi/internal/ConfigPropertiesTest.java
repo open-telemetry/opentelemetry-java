@@ -10,7 +10,9 @@ import static java.util.Collections.emptyMap;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.entry;
+import static org.slf4j.event.Level.WARN;
 
+import io.github.netmikey.logunit.api.LogCapturer;
 import io.opentelemetry.common.ComponentLoader;
 import io.opentelemetry.sdk.autoconfigure.spi.ConfigProperties;
 import io.opentelemetry.sdk.autoconfigure.spi.ConfigurationException;
@@ -20,6 +22,9 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junitpioneer.jupiter.SetSystemProperty;
 
 /**
@@ -30,6 +35,9 @@ class ConfigPropertiesTest {
 
   private static final ComponentLoader COMPONENT_LOADER =
       ComponentLoader.forClassLoader(ConfigPropertiesTest.class.getClassLoader());
+
+  @RegisterExtension
+  LogCapturer logs = LogCapturer.create().captureForType(DefaultConfigProperties.class, WARN);
 
   @Test
   void allValid() {
@@ -236,6 +244,33 @@ class ConfigPropertiesTest {
             DefaultConfigProperties.createFromMap(Collections.singletonMap("duration", "8   ms"))
                 .getDuration("duration"))
         .isEqualTo(Duration.ofMillis(8));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"yes", "1", "true "})
+  void unrecognizedBooleanIsFalseAndLogsWarning(String value) {
+    ConfigProperties config =
+        DefaultConfigProperties.createFromMap(Collections.singletonMap("bool", value));
+
+    assertThat(config.getBoolean("bool")).isFalse();
+    logs.assertContains(
+        "Invalid value for property bool. Must be true or false. Interpreting as false.");
+  }
+
+  @Test
+  void recognizedBooleanDoesNotLog() {
+    Map<String, String> properties = new HashMap<>();
+    properties.put("upper.true", "TRUE");
+    properties.put("lower.false", "false");
+    properties.put("upper.false", "FALSE");
+    properties.put("empty", "");
+    ConfigProperties config = DefaultConfigProperties.createFromMap(properties);
+
+    assertThat(config.getBoolean("upper.true")).isTrue();
+    assertThat(config.getBoolean("lower.false")).isFalse();
+    assertThat(config.getBoolean("upper.false")).isFalse();
+    assertThat(config.getBoolean("empty")).isNull();
+    assertThat(logs.getEvents()).isEmpty();
   }
 
   @Test
