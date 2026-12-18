@@ -244,12 +244,12 @@ public final class SdkMeterProvider implements MeterProvider, Closeable {
     }
 
     @Override
-    public Collection<MetricData> produce(Resource unused) {
+    public Collection<MetricData> produce(Resource resource) {
       Collection<SdkMeter> meters = registry.getComponents();
       List<MetricData> result = new ArrayList<>();
       long collectTime = sharedState.getClock().now();
       for (SdkMeter meter : meters) {
-        result.addAll(meter.collectAll(registeredReader, collectTime));
+        result.addAll(meter.collectAll(registeredReader, resource, collectTime));
       }
       registeredReader.setLastCollectEpochNanos(collectTime);
       return Collections.unmodifiableCollection(result);

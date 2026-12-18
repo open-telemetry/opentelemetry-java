@@ -13,6 +13,7 @@ import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.LoggerProvider
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.MeterProviderModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.OpenTelemetryConfigurationModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.TracerProviderModel;
+import io.opentelemetry.sdk.internal.OpenTelemetrySdkBuilderUtil;
 import io.opentelemetry.sdk.logs.SdkLoggerProviderBuilder;
 import io.opentelemetry.sdk.logs.internal.SdkLoggerProviderUtil;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
@@ -78,11 +79,13 @@ final class OpenTelemetryConfigurationFactory
     }
 
     SdkResourceProvider resourceProvider =
-        model.getResource() != null
-            ? ResourceFactory.getInstance().create(model.getResource(), context)
-            : SdkResourceProvider.builder()
-                .addConstantResource(Resource.getDefault(), "default")
-                .build();
+        context.addCloseable(
+            model.getResource() != null
+                ? ResourceFactory.getInstance().create(model.getResource(), context)
+                : SdkResourceProvider.builder()
+                    .addConstantResource(Resource.getDefault(), "default")
+                    .build());
+    OpenTelemetrySdkBuilderUtil.addResourceProvider(builder, resourceProvider);
 
     MeterProviderModel meterProviderModel = model.getMeterProvider();
     if (meterProviderModel == null) {

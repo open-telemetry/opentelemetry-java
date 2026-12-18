@@ -32,6 +32,7 @@ import io.opentelemetry.sdk.metrics.internal.MeterConfig;
 import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
 import io.opentelemetry.sdk.metrics.internal.view.ViewRegistry;
 import io.opentelemetry.sdk.resources.Resource;
+import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import io.opentelemetry.sdk.testing.time.TestClock;
 import java.time.Duration;
@@ -86,6 +87,27 @@ class SdkMeterProviderTest {
     SdkMeterProvider sdkMeterProvider =
         sdkMeterProviderBuilder.registerMetricReader(InMemoryMetricReader.create()).build();
     assertThat(sdkMeterProvider.get(null)).isSameAs(sdkMeterProvider.get("unknown"));
+  }
+
+  @Test
+  void collectAllMetrics_usesOneResourceSnapshotAcrossMeters(@Mock SdkResourceProvider provider) {
+    when(provider.getResource()).thenReturn(RESOURCE, Resource.empty());
+    InMemoryMetricReader reader = InMemoryMetricReader.create();
+    try (SdkMeterProvider meters =
+        SdkMeterProvider.builder()
+            .setSdkResourceProvider(provider)
+            .registerMetricReader(reader)
+            .build()) {
+      meters.get("first").counterBuilder("one").build().add(1);
+      meters.get("second").counterBuilder("two").build().add(2);
+
+      assertThat(reader.collectAllMetrics())
+          .hasSize(2)
+          .allSatisfy(metric -> assertThat(metric).hasResource(RESOURCE));
+      assertThat(reader.collectAllMetrics())
+          .hasSize(2)
+          .allSatisfy(metric -> assertThat(metric).hasResource(Resource.empty()));
+    }
   }
 
   @Test

@@ -19,6 +19,13 @@ final class IncubatingUtil {
 
   private IncubatingUtil() {}
 
+  @Nullable
+  static OpenTelemetrySdk getDelegate(OpenTelemetrySdk sdk) {
+    return sdk instanceof ExtendedOpenTelemetrySdk
+        ? ((ExtendedOpenTelemetrySdk) sdk).getDelegate()
+        : null;
+  }
+
   static OpenTelemetrySdk createExtendedOpenTelemetrySdk(
       OpenTelemetrySdk openTelemetrySdk, @Nullable Object sdkConfigProvider) {
     SdkConfigProvider resolvedConfigProvider =
