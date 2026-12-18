@@ -10,6 +10,7 @@ import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.InternalTelemetryVersion;
 import io.opentelemetry.sdk.common.impl.DaemonThreadFactory;
+import io.opentelemetry.sdk.common.impl.JcTools;
 import io.opentelemetry.sdk.common.internal.ComponentId;
 import io.opentelemetry.sdk.common.internal.ThrowableUtil;
 import io.opentelemetry.sdk.logs.LogRecordProcessor;
@@ -66,6 +67,7 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
       int maxQueueSize,
       int maxExportBatchSize,
       long exporterTimeoutNanos) {
+    Queue<ReadWriteLogRecord> queue = JcTools.newFixedSizeQueue(maxQueueSize);
     this.worker =
         new Worker(
             logRecordExporter,
@@ -74,8 +76,8 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
             scheduleDelayNanos,
             maxExportBatchSize,
             exporterTimeoutNanos,
-            new ArrayBlockingQueue<>(maxQueueSize),
-            maxQueueSize); // TODO: use JcTools.newFixedSizeQueue(..)
+            queue,
+            JcTools.capacity(queue));
     Thread workerThread = DaemonThreadFactory.create(WORKER_THREAD_NAME).newThread(worker);
     workerThread.start();
   }
@@ -203,9 +205,7 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
         if (flushRequested.get() != null) {
           flush();
         }
-        while (!queue.isEmpty() && batch.size() < maxExportBatchSize) {
-          batch.add(queue.poll().toLogRecordData());
-        }
+        drain(maxExportBatchSize - batch.size());
         if (batch.size() >= maxExportBatchSize || System.nanoTime() >= nextExportTime) {
           exportCurrentBatch();
           updateNextExportTime();
@@ -226,13 +226,14 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
       }
     }
 
+    private int drain(int limit) {
+      return JcTools.drain(queue, limit, log -> batch.add(log.toLogRecordData()));
+    }
+
     private void flush() {
       int logsToFlush = queue.size();
       while (logsToFlush > 0) {
-        ReadWriteLogRecord logRecord = queue.poll();
-        assert logRecord != null;
-        batch.add(logRecord.toLogRecordData());
-        logsToFlush--;
+        logsToFlush -= drain(Math.min(logsToFlush, maxExportBatchSize - batch.size()));
         if (batch.size() >= maxExportBatchSize) {
           exportCurrentBatch();
         }

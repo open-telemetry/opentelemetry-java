@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package io.opentelemetry.sdk.trace.internal;
+package io.opentelemetry.sdk.common.impl;
 
 import java.io.FileDescriptor;
 import java.net.InetAddress;
@@ -14,9 +14,7 @@ import java.security.Permission;
  * A security manager which disallows access to classes in sun.misc. Running the tests with a
  * standard security manager is too invasive.
  */
-public class SunMiscProhibitedSecurityManager extends SecurityManager {
-
-  public SunMiscProhibitedSecurityManager() {}
+class SunMiscProhibitedSecurityManager extends SecurityManager {
 
   @Override
   protected Class<?>[] getClassContext() {

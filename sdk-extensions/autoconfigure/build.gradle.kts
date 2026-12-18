@@ -36,7 +36,6 @@ dependencies {
 
   annotationProcessor("com.google.auto.value:auto-value")
 
-  testImplementation(project(":sdk:trace-shaded-deps"))
   testImplementation(project(":sdk:testing"))
 
   testImplementation("com.google.guava:guava")
@@ -78,7 +77,6 @@ testing {
           exclude(group = "io.prometheus", module = "prometheus-metrics-exposition-formats")
         }
         implementation(project(":sdk:testing"))
-        implementation(project(":sdk:trace-shaded-deps"))
         implementation(project(":sdk-extensions:jaeger-remote-sampler"))
         implementation(project(":sdk-extensions:incubator"))
         implementation(project(":sdk-extensions:declarative-config"))

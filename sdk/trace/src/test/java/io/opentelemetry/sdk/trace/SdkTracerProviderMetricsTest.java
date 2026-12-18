@@ -779,6 +779,30 @@ class SdkTracerProviderMetricsTest {
   }
 
   @Test
+  void batchReportsRoundedQueueCapacity() {
+    InMemoryMetricReader reader = InMemoryMetricReader.create();
+    try (SdkMeterProvider meterProvider =
+            SdkMeterProvider.builder().registerMetricReader(reader).build();
+        SdkTracerProvider tracerProvider =
+            SdkTracerProvider.builder()
+                .addSpanProcessor(
+                    BatchSpanProcessor.builder(InMemorySpanExporter.create())
+                        .setMaxQueueSize(1000)
+                        .setInternalTelemetryVersion(InternalTelemetryVersion.LATEST)
+                        .setMeterProvider(() -> meterProvider)
+                        .build())
+                .build()) {
+      tracerProvider.get("test").spanBuilder("span").startSpan().end();
+
+      assertThat(reader.collectAllMetrics())
+          .anySatisfy(m ->
+              assertThat(m)
+                  .hasName("otel.sdk.processor.span.queue.capacity")
+                  .hasLongSumSatisfying(s -> s.hasPointsSatisfying(p -> p.hasValue(1024))));
+    }
+  }
+
+  @Test
   @SuppressLogger(BatchSpanProcessor.class)
   void batch() throws Exception {
     InMemoryMetricReader metricReader = InMemoryMetricReader.create();
