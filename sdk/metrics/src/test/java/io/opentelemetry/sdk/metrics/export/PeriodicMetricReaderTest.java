@@ -113,6 +113,30 @@ class PeriodicMetricReaderTest {
   }
 
   @Test
+  void workerThreadFactory() throws Exception {
+    BlockingQueue<String> exportThreads = new LinkedBlockingQueue<>();
+    when(metricExporter.export(any()))
+        .thenAnswer(invocation -> {
+          exportThreads.add(Thread.currentThread().getName());
+          return CompletableResultCode.ofSuccess();
+        });
+    when(metricExporter.flush()).thenReturn(CompletableResultCode.ofSuccess());
+    when(metricExporter.shutdown()).thenReturn(CompletableResultCode.ofSuccess());
+    PeriodicMetricReader reader =
+        PeriodicMetricReader.builder(metricExporter)
+            .setInterval(Duration.ofMillis(100))
+            .setWorkerThreadFactory(r -> new Thread(r, "managed-metrics-worker"))
+            .build();
+
+    try {
+      reader.register(collectionRegistration);
+      assertThat(exportThreads.poll(5, TimeUnit.SECONDS)).isEqualTo("managed-metrics-worker");
+    } finally {
+      reader.shutdown();
+    }
+  }
+
+  @Test
   void build_withInternalTelemetryVersion() {
     WaitingMetricExporter exporter = new WaitingMetricExporter();
 
@@ -470,6 +494,10 @@ class PeriodicMetricReaderTest {
     assertThatThrownBy(() -> PeriodicMetricReader.builder(metricExporter).setExecutor(null))
         .isInstanceOf(NullPointerException.class)
         .hasMessage("executor");
+    assertThatThrownBy(
+            () -> PeriodicMetricReader.builder(metricExporter).setWorkerThreadFactory(null))
+        .isInstanceOf(NullPointerException.class)
+        .hasMessage("workerThreadFactory");
   }
 
   @Test
