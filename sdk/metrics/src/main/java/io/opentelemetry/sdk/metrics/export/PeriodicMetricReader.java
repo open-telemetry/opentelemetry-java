@@ -10,7 +10,6 @@ import io.opentelemetry.sdk.common.Clock;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.InternalTelemetryVersion;
 import io.opentelemetry.sdk.common.export.MemoryMode;
-import io.opentelemetry.sdk.common.impl.DaemonThreadFactory;
 import io.opentelemetry.sdk.common.internal.ComponentId;
 import io.opentelemetry.sdk.metrics.Aggregation;
 import io.opentelemetry.sdk.metrics.InstrumentType;
@@ -23,6 +22,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
@@ -90,6 +90,7 @@ public final class PeriodicMetricReader implements MetricReader {
       long intervalNanos,
       long exporterTimeoutNanos,
       ScheduledExecutorService scheduler,
+      ThreadFactory workerThreadFactory,
       int maxExportBatchSize,
       InternalTelemetryVersion internalTelemetryVersion) {
     this.exporter = exporter;
@@ -98,8 +99,7 @@ public final class PeriodicMetricReader implements MetricReader {
     this.scheduler = scheduler;
     this.maxExportBatchSize = maxExportBatchSize;
     this.internalTelemetryVersion = internalTelemetryVersion;
-    this.worker =
-        DaemonThreadFactory.create("PeriodicMetricReader-worker").newThread(this::workerLoop);
+    this.worker = workerThreadFactory.newThread(this::workerLoop);
   }
 
   @Override
