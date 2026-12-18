@@ -20,10 +20,13 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import io.github.netmikey.logunit.api.LogCapturer;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.ContextKey;
 import io.opentelemetry.internal.testing.slf4j.SuppressLogger;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.stream.Stream;
@@ -44,9 +47,12 @@ class GuardedLoggerTest {
   void delegation() {
     GuardedLogger logger = new GuardedLogger(Logger.getLogger(GuardedLoggerTest.class.getName()));
     RuntimeException failure = new RuntimeException("failure");
+    Context original = Context.current();
 
-    logger.log(Level.WARNING, "warning");
-    logger.log(Level.FINE, "details", failure);
+    logger.log(original, Level.WARNING, "warning");
+    logger.log(original, Level.FINE, "details", failure);
+
+    assertThat(Context.current()).isSameAs(original);
 
     assertThat(
             logs.assertContains(event -> event.getLevel() == org.slf4j.event.Level.WARN, "warning")
@@ -63,8 +69,8 @@ class GuardedLoggerTest {
     Logger delegate = mock(Logger.class);
     GuardedLogger logger = new GuardedLogger(delegate);
 
-    assertThat(logger.isLoggable(Level.FINE)).isFalse();
-    logger.log(Level.FINE, "disabled");
+    assertThat(logger.isLoggable(Context.current(), Level.FINE)).isFalse();
+    logger.log(Context.current(), Level.FINE, "disabled");
 
     verify(delegate, never()).log(any(), anyString(), nullable(Throwable.class));
   }
@@ -85,17 +91,23 @@ class GuardedLoggerTest {
     Logger otherDelegate = mock(Logger.class);
     when(otherDelegate.isLoggable(Level.FINE)).thenReturn(true);
     GuardedLogger nestedLogger = differentInstance ? new GuardedLogger(otherDelegate) : logger;
+    ContextKey<String> contextKey = ContextKey.named("test-key");
+    Context original = Context.current();
+    Context context = original.with(contextKey, "value");
     doAnswer(
             invocation -> {
-              assertThat(nestedLogger.isLoggable(Level.FINE)).isFalse();
-              nestedLogger.log(Level.FINE, "nested", new RuntimeException());
+              assertThat(Context.current().get(contextKey)).isEqualTo("value");
+              assertThat(nestedLogger.isLoggable(Context.current(), Level.FINE)).isFalse();
+              nestedLogger.log(Context.current(), Level.FINE, "nested", new RuntimeException());
               return null;
             })
         .when(delegate)
         .log(Level.WARNING, "outer", (Throwable) null);
 
-    logger.log(Level.WARNING, "outer");
-    logger.log(Level.WARNING, "later");
+    logger.log(context, Level.WARNING, "outer");
+    logger.log(context, Level.WARNING, "later");
+
+    assertThat(Context.current()).isSameAs(original);
 
     verify(delegate).log(Level.WARNING, "outer", (Throwable) null);
     verify(delegate).log(Level.WARNING, "later", (Throwable) null);
@@ -117,14 +129,56 @@ class GuardedLoggerTest {
     GuardedLogger logger = new GuardedLogger(delegate);
     doThrow(failure).when(delegate).log(Level.WARNING, "fails", (Throwable) null);
 
-    assertThatThrownBy(() -> logger.log(Level.WARNING, "fails")).isSameAs(failure);
-    logger.log(Level.WARNING, "later");
+    Context original = Context.current();
+    Context context = original.with(ContextKey.named("test-key"), "value");
+    assertThatThrownBy(() -> logger.log(context, Level.WARNING, "fails")).isSameAs(failure);
+    assertThat(Context.current()).isSameAs(original);
+    logger.log(context, Level.WARNING, "later");
 
     verify(delegate).log(Level.WARNING, "later", (Throwable) null);
   }
 
   @Test
-  void doesNotSuppressOtherThreads() {
+  void suppressesPropagatedLogging() throws Exception {
+    Logger delegate = mock(Logger.class);
+    when(delegate.isLoggable(Level.WARNING)).thenReturn(true);
+    GuardedLogger logger = new GuardedLogger(delegate);
+    Logger otherDelegate = mock(Logger.class);
+    when(otherDelegate.isLoggable(Level.WARNING)).thenReturn(true);
+    GuardedLogger nestedLogger = new GuardedLogger(otherDelegate);
+    AtomicReference<Context> capturedContext = new AtomicReference<>();
+    doAnswer(
+            invocation -> {
+              capturedContext.set(Context.current());
+              return null;
+            })
+        .when(delegate)
+        .log(Level.WARNING, "outer", (Throwable) null);
+
+    logger.log(Context.current(), Level.WARNING, "outer");
+
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      executor
+          .submit(() -> {
+            Context context = capturedContext.get();
+            assertThat(nestedLogger.isLoggable(context, Level.WARNING)).isFalse();
+            nestedLogger.log(context, Level.WARNING, "propagated");
+          })
+          .get(10, TimeUnit.SECONDS);
+      verifyNoInteractions(otherDelegate);
+
+      executor
+          .submit(() -> nestedLogger.log(Context.current(), Level.WARNING, "independent"))
+          .get(10, TimeUnit.SECONDS);
+      verify(otherDelegate).log(Level.WARNING, "independent", (Throwable) null);
+    } finally {
+      executor.shutdownNow();
+    }
+  }
+
+  @Test
+  void doesNotSuppressOtherThreadsWithoutPropagation() {
     Logger delegate = mock(Logger.class);
     when(delegate.isLoggable(Level.WARNING)).thenReturn(true);
     GuardedLogger logger = new GuardedLogger(delegate);
@@ -133,14 +187,14 @@ class GuardedLoggerTest {
       doAnswer(
               invocation -> {
                 executor
-                    .submit(() -> logger.log(Level.WARNING, "other thread"))
+                    .submit(() -> logger.log(Context.current(), Level.WARNING, "other thread"))
                     .get(10, TimeUnit.SECONDS);
                 return null;
               })
           .when(delegate)
           .log(Level.WARNING, "outer", (Throwable) null);
 
-      logger.log(Level.WARNING, "outer");
+      logger.log(Context.current(), Level.WARNING, "outer");
 
       verify(delegate).log(Level.WARNING, "other thread", (Throwable) null);
     } finally {

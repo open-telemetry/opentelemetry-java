@@ -5,24 +5,29 @@
 
 package io.opentelemetry.sdk.logs.internal;
 
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.ContextKey;
+import io.opentelemetry.context.Scope;
 import java.util.Objects;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.annotation.Nullable;
 
 /**
- * A JUL logger that suppresses synchronous reentrant diagnostics across all instances on a thread.
+ * A JUL logger that suppresses diagnostic feedback loops across all instances using the supplied
+ * context. Suppression follows context propagation, including across threads.
  *
  * <p>This class is internal and is hence not for public use. Its APIs are unstable and can change
  * at any time.
  */
 public final class GuardedLogger {
-  private static final ThreadLocal<Boolean> logInProgress = new ThreadLocal<>();
+  private static final ContextKey<Boolean> LOG_IN_PROGRESS =
+      ContextKey.named("opentelemetry-logs-diagnostic-in-progress");
 
   private final Logger delegate;
 
   /**
-   * Creates a logger that prevents synchronous diagnostic feedback loops.
+   * Creates a logger that prevents diagnostic feedback loops.
    *
    * @param delegate the logger to wrap
    */
@@ -31,41 +36,41 @@ public final class GuardedLogger {
   }
 
   /**
-   * Logs a message unless another guarded diagnostic is being emitted on this thread.
+   * Logs a message unless the supplied context suppresses guarded diagnostics.
    *
+   * @param context the context associated with the operation
    * @param level the log level
    * @param message the diagnostic message
    */
-  public void log(Level level, String message) {
-    log(level, message, null);
+  public void log(Context context, Level level, String message) {
+    log(context, level, message, null);
   }
 
   /**
-   * Logs a message and throwable unless another guarded diagnostic is being emitted on this thread.
+   * Logs a message and throwable unless the supplied context suppresses guarded diagnostics.
    *
+   * @param context the context associated with the operation
    * @param level the log level
    * @param message the diagnostic message
    * @param throwable the failure, or null
    */
-  public void log(Level level, String message, @Nullable Throwable throwable) {
-    if (!isLoggable(level)) {
+  public void log(Context context, Level level, String message, @Nullable Throwable throwable) {
+    if (!isLoggable(context, level)) {
       return;
     }
-    logInProgress.set(Boolean.TRUE);
-    try {
+    try (Scope unused = context.with(LOG_IN_PROGRESS, Boolean.TRUE).makeCurrent()) {
       delegate.log(level, message, throwable);
-    } finally {
-      logInProgress.remove();
     }
   }
 
   /**
-   * Returns whether the level is enabled and no guarded diagnostic is being emitted on this thread.
+   * Returns whether the level is enabled and the supplied context permits guarded diagnostics.
    *
+   * @param context the context associated with the operation
    * @param level the log level
    * @return whether a diagnostic at this level can be emitted
    */
-  public boolean isLoggable(Level level) {
-    return !Boolean.TRUE.equals(logInProgress.get()) && delegate.isLoggable(level);
+  public boolean isLoggable(Context context, Level level) {
+    return !Boolean.TRUE.equals(context.get(LOG_IN_PROGRESS)) && delegate.isLoggable(level);
   }
 }

@@ -101,10 +101,10 @@ instrument name without echoing an arbitrarily long argument.
 
 Use
 [`GuardedLogger`](../../sdk/logs/src/main/java/io/opentelemetry/sdk/logs/internal/GuardedLogger.java)
-for diagnostics on the Logs SDK hot path, including synchronous processor and exporter callbacks, at
-every log level. It suppresses synchronous reentrant diagnostics across its instances on the same
-thread. Bridges can forward SDK diagnostics back into the pipeline and cause a `StackOverflowError`.
-Do not assume they prevent this.
+for Logs SDK hot-path diagnostics at every log level. Logging bridges can feed SDK diagnostics back
+into the log pipeline. `GuardedLogger` prevents feedback loops by propagating suppression through
+context, including across threads. Pass the operation's context to `log` and `isLoggable`, or
+`Context.current()` when none is available.
 
 ```java
 private static final GuardedLogger logger =

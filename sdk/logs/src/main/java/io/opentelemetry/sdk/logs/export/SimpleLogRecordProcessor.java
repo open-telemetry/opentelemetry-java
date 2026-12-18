@@ -108,12 +108,12 @@ public final class SimpleLogRecordProcessor implements LogRecordProcessor {
       result.whenComplete(() -> {
         pendingExports.remove(result);
         if (!result.isSuccess()) {
-          logger.log(Level.FINE, "Exporter failed");
+          logger.log(context, Level.FINE, "Exporter failed");
         }
       });
     } catch (Throwable t) {
       ThrowableUtil.propagateIfFatal(t);
-      logger.log(Level.WARNING, "Exporter threw an Exception", t);
+      logger.log(context, Level.WARNING, "Exporter threw an Exception", t);
     }
   }
 
