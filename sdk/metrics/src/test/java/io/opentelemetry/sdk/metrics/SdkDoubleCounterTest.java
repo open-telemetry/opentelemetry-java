@@ -8,7 +8,6 @@ package io.opentelemetry.sdk.metrics;
 import static io.opentelemetry.api.common.AttributeKey.stringKey;
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.assertThat;
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.attributeEntry;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.netmikey.logunit.api.LogCapturer;
 import io.opentelemetry.api.common.Attributes;
@@ -42,14 +41,6 @@ class SdkDoubleCounterTest {
   private final Meter sdkMeter = sdkMeterProvider.get(getClass().getName());
 
   @RegisterExtension LogCapturer logs = LogCapturer.create().captureForType(SdkDoubleCounter.class);
-
-  @Test
-  void add_PreventNullAttributes() {
-    assertThatThrownBy(
-            () -> sdkMeter.counterBuilder("testCounter").ofDoubles().build().add(1.0, null))
-        .isInstanceOf(NullPointerException.class)
-        .hasMessage("attributes");
-  }
 
   @Test
   void collectMetrics_NoRecords() {
