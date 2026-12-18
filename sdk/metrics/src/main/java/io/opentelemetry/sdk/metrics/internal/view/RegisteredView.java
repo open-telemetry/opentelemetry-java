@@ -7,9 +7,11 @@ package io.opentelemetry.sdk.metrics.internal.view;
 
 import com.google.auto.value.AutoValue;
 import io.opentelemetry.api.common.Attributes;
+import io.opentelemetry.sdk.metrics.Aggregation;
 import io.opentelemetry.sdk.metrics.InstrumentSelector;
 import io.opentelemetry.sdk.metrics.View;
 import io.opentelemetry.sdk.metrics.internal.debug.SourceInfo;
+import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.Immutable;
@@ -24,24 +26,27 @@ import javax.annotation.concurrent.Immutable;
 @Immutable
 public abstract class RegisteredView {
 
-  public static RegisteredView create(
-      InstrumentSelector selector,
-      View view,
-      UnaryOperator<Attributes> attributesFilter,
-      int cardinalityLimit,
-      SourceInfo viewSourceInfo) {
-    return create(selector, view, attributesFilter, cardinalityLimit, viewSourceInfo, null);
-  }
-
+  @SuppressWarnings("TooManyParameters")
   public static RegisteredView create(
       InstrumentSelector selector,
       View view,
       UnaryOperator<Attributes> attributesFilter,
       int cardinalityLimit,
       SourceInfo viewSourceInfo,
-      @Nullable Boolean enabled) {
+      @Nullable Boolean enabled,
+      @Nullable Aggregation explicitAggregation,
+      @Nullable Predicate<String> explicitAttributeFilter,
+      @Nullable Integer explicitCardinalityLimit) {
     return new AutoValue_RegisteredView(
-        selector, view, attributesFilter, cardinalityLimit, viewSourceInfo, enabled);
+        selector,
+        view,
+        attributesFilter,
+        cardinalityLimit,
+        viewSourceInfo,
+        enabled,
+        explicitAggregation,
+        explicitAttributeFilter,
+        explicitCardinalityLimit);
   }
 
   RegisteredView() {}
@@ -71,6 +76,15 @@ public abstract class RegisteredView {
    */
   @Nullable
   public abstract Boolean getEnabled();
+
+  @Nullable
+  public abstract Aggregation getExplicitAggregation();
+
+  @Nullable
+  public abstract Predicate<String> getExplicitAttributeFilter();
+
+  @Nullable
+  public abstract Integer getExplicitCardinalityLimit();
 
   @Override
   public final String toString() {

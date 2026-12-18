@@ -32,6 +32,7 @@ import io.opentelemetry.api.metrics.DoubleHistogram;
 import io.opentelemetry.api.metrics.Meter;
 import io.opentelemetry.api.metrics.ObservableDoubleMeasurement;
 import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
+import io.opentelemetry.sdk.metrics.internal.view.ViewMatchingMode;
 import io.opentelemetry.sdk.testing.assertj.AbstractPointAssert;
 import io.opentelemetry.sdk.testing.assertj.MetricAssert;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
@@ -396,6 +397,70 @@ class OptInAdviceTest {
     doubleUpDownCounter.add(1.0);
 
     assertThat(reader.collectAllMetrics()).isEmpty();
+  }
+
+  @Test
+  void optInComposableViewsEndToEnd() {
+    InMemoryMetricReader reader = InMemoryMetricReader.create();
+    ViewBuilder enableView = View.builder();
+    SdkMeterProviderUtil.setEnabled(enableView, /* enabled= */ true);
+    ViewBuilder disableOverrideView = View.builder();
+    SdkMeterProviderUtil.setEnabled(disableOverrideView, /* enabled= */ false);
+
+    SdkMeterProviderBuilder providerBuilder =
+        SdkMeterProvider.builder()
+            .registerMetricReader(reader)
+            .registerView(
+                InstrumentSelector.builder().setName("opt_in_*").build(),
+                View.builder().setDescription("composed description").build())
+            .registerView(
+                InstrumentSelector.builder().setName("opt_in_enabled").build(), enableView.build())
+            .registerView(
+                InstrumentSelector.builder().setName("opt_in_disabled").build(), enableView.build())
+            .registerView(
+                InstrumentSelector.builder().setName("opt_in_disabled").build(),
+                disableOverrideView.build());
+    SdkMeterProviderUtil.setViewMatchingMode(providerBuilder, ViewMatchingMode.COMPOSABLE);
+    meterProvider = providerBuilder.build();
+
+    Meter meter = meterProvider.get("meter");
+    ExtendedLongCounter enabledCounter =
+        (ExtendedLongCounter)
+            ((ExtendedLongCounterBuilder) meter.counterBuilder("opt_in_enabled"))
+                .setOptInAdvice(true)
+                .setAttributesAdvice(asList(stringKey("key1"), stringKey("key2")))
+                .build();
+    ExtendedLongCounter disabledCounter =
+        (ExtendedLongCounter)
+            ((ExtendedLongCounterBuilder) meter.counterBuilder("opt_in_disabled"))
+                .setOptInAdvice(true)
+                .build();
+    ExtendedLongCounter unmatchedOptIn =
+        (ExtendedLongCounter)
+            ((ExtendedLongCounterBuilder) meter.counterBuilder("unmatched_opt_in"))
+                .setOptInAdvice(true)
+                .build();
+
+    assertThat(enabledCounter.isEnabled()).isTrue();
+    assertThat(disabledCounter.isEnabled()).isFalse();
+    assertThat(unmatchedOptIn.isEnabled()).isFalse();
+
+    enabledCounter.add(5L, ATTRIBUTES);
+    disabledCounter.add(10L, ATTRIBUTES);
+    unmatchedOptIn.add(15L, ATTRIBUTES);
+
+    assertThat(reader.collectAllMetrics())
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasName("opt_in_enabled")
+                .hasDescription("composed description")
+                .hasLongSumSatisfying(sum ->
+                    sum.hasPointsSatisfying(point ->
+                        point
+                            .hasValue(5L)
+                            .hasAttributesSatisfyingExactly(
+                                equalTo(stringKey("key1"), "1"),
+                                equalTo(stringKey("key2"), "2")))));
   }
 
   static Stream<Arguments> instruments() {
