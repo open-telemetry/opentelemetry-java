@@ -5,6 +5,8 @@
 
 package io.opentelemetry.sdk.logs.export;
 
+import static java.util.Objects.requireNonNull;
+
 import io.opentelemetry.api.metrics.MeterProvider;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.CompletableResultCode;
@@ -25,9 +27,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import javax.annotation.Nullable;
 
 /**
  * Implementation of the {@link LogRecordProcessor} that batches logs exported by the SDK then
@@ -66,6 +70,26 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
       int maxQueueSize,
       int maxExportBatchSize,
       long exporterTimeoutNanos) {
+    this(
+        logRecordExporter,
+        meterProvider,
+        telemetryVersion,
+        scheduleDelayNanos,
+        maxQueueSize,
+        maxExportBatchSize,
+        exporterTimeoutNanos,
+        null);
+  }
+
+  BatchLogRecordProcessor(
+      LogRecordExporter logRecordExporter,
+      Supplier<MeterProvider> meterProvider,
+      InternalTelemetryVersion telemetryVersion,
+      long scheduleDelayNanos,
+      int maxQueueSize,
+      int maxExportBatchSize,
+      long exporterTimeoutNanos,
+      @Nullable Runnable beforeOfferHook) {
     this.worker =
         new Worker(
             logRecordExporter,
@@ -75,7 +99,8 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
             maxExportBatchSize,
             exporterTimeoutNanos,
             new ArrayBlockingQueue<>(maxQueueSize),
-            maxQueueSize); // TODO: use JcTools.newFixedSizeQueue(..)
+            maxQueueSize,
+            beforeOfferHook); // TODO: use JcTools.newFixedSizeQueue(..)
     Thread workerThread = DaemonThreadFactory.create(WORKER_THREAD_NAME).newThread(worker);
     workerThread.start();
   }
@@ -110,6 +135,11 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
   // Visible for testing
   List<LogRecordData> getBatch() {
     return worker.batch;
+  }
+
+  // Visible for testing
+  boolean hasQueuedShutdownLockWaiter() {
+    return worker.shutdownLock.hasQueuedThreads();
   }
 
   @Override
@@ -153,9 +183,12 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
     private final BlockingQueue<Boolean> signal;
     private final AtomicReference<CompletableResultCode> flushRequested = new AtomicReference<>();
     private final AtomicBoolean isShutdown = new AtomicBoolean(false);
+    private final ReentrantReadWriteLock shutdownLock = new ReentrantReadWriteLock();
+    @Nullable private volatile CompletableResultCode shutdownFlush;
     private volatile boolean continueWork = true;
     private final ArrayList<LogRecordData> batch;
     private final long maxQueueSize;
+    @Nullable private final Runnable beforeOfferHook;
 
     private Worker(
         LogRecordExporter logRecordExporter,
@@ -165,7 +198,8 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
         int maxExportBatchSize,
         long exporterTimeoutNanos,
         Queue<ReadWriteLogRecord> queue,
-        long maxQueueSize) {
+        long maxQueueSize,
+        @Nullable Runnable beforeOfferHook) {
       this.logRecordExporter = logRecordExporter;
       this.scheduleDelayNanos = scheduleDelayNanos;
       this.maxExportBatchSize = maxExportBatchSize;
@@ -178,6 +212,7 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
       this.maxQueueSize = maxQueueSize;
 
       this.batch = new ArrayList<>(this.maxExportBatchSize);
+      this.beforeOfferHook = beforeOfferHook;
     }
 
     private void addLog(ReadWriteLogRecord logData) {
@@ -186,12 +221,32 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
         return;
       }
       logProcessorInstrumentation.buildQueueMetricsOnce(maxQueueSize, queue::size);
-      if (!queue.offer(logData)) {
-        logProcessorInstrumentation.dropLogsQueueFull(1);
-      } else {
-        if (queue.size() >= logsNeeded.get()) {
-          signal.offer(true);
+
+      boolean droppedShutdown = false;
+      boolean droppedQueueFull = false;
+      shutdownLock.readLock().lock();
+      try {
+        if (isShutdown.get()) {
+          droppedShutdown = true;
+        } else {
+          if (beforeOfferHook != null) {
+            beforeOfferHook.run();
+          }
+          if (!queue.offer(logData)) {
+            droppedQueueFull = true;
+          } else {
+            if (queue.size() >= logsNeeded.get()) {
+              signal.offer(true);
+            }
+          }
         }
+      } finally {
+        shutdownLock.readLock().unlock();
+      }
+      if (droppedShutdown) {
+        logProcessorInstrumentation.dropLogsAlreadyShutdown(1);
+      } else if (droppedQueueFull) {
+        logProcessorInstrumentation.dropLogsQueueFull(1);
       }
     }
 
@@ -200,8 +255,11 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
       updateNextExportTime();
 
       while (continueWork) {
-        if (flushRequested.get() != null) {
+        while (continueWork && flushRequested.get() != null) {
           flush();
+        }
+        if (!continueWork) {
+          break;
         }
         while (!queue.isEmpty() && batch.size() < maxExportBatchSize) {
           batch.add(queue.poll().toLogRecordData());
@@ -227,6 +285,10 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
     }
 
     private void flush() {
+      CompletableResultCode flushResult = flushRequested.getAndSet(null);
+      if (flushResult == null) {
+        return;
+      }
       int logsToFlush = queue.size();
       while (logsToFlush > 0) {
         ReadWriteLogRecord logRecord = queue.poll();
@@ -238,11 +300,7 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
         }
       }
       exportCurrentBatch();
-      CompletableResultCode flushResult = flushRequested.get();
-      if (flushResult != null) {
-        flushResult.succeed();
-        flushRequested.set(null);
-      }
+      flushResult.succeed();
     }
 
     private void updateNextExportTime() {
@@ -250,14 +308,22 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
     }
 
     private CompletableResultCode shutdown() {
-      if (isShutdown.getAndSet(true)) {
-        return CompletableResultCode.ofSuccess();
+      CompletableResultCode flushResult;
+      shutdownLock.writeLock().lock();
+      try {
+        if (isShutdown.getAndSet(true)) {
+          return CompletableResultCode.ofSuccess();
+        }
+        flushResult = requestFlush();
+        shutdownFlush = flushResult;
+      } finally {
+        shutdownLock.writeLock().unlock();
       }
-      CompletableResultCode result = new CompletableResultCode();
 
-      CompletableResultCode flushResult = forceFlush();
+      CompletableResultCode result = new CompletableResultCode();
       flushResult.whenComplete(() -> {
         continueWork = false;
+        signal.offer(true);
         CompletableResultCode shutdownResult = logRecordExporter.shutdown();
         shutdownResult.whenComplete(() -> {
           if (!flushResult.isSuccess() || !shutdownResult.isSuccess()) {
@@ -272,16 +338,32 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
     }
 
     private CompletableResultCode forceFlush() {
-      CompletableResultCode flushResult = new CompletableResultCode();
-      // we set the atomic here to trigger the worker loop to do a flush of the entire queue.
-      if (flushRequested.compareAndSet(null, flushResult)) {
-        signal.offer(true);
+      shutdownLock.readLock().lock();
+      try {
+        if (isShutdown.get()) {
+          return requireNonNull(shutdownFlush, "shutdownFlush");
+        }
+        return requestFlush();
+      } finally {
+        shutdownLock.readLock().unlock();
       }
-      CompletableResultCode possibleResult = flushRequested.get();
-      // there's a race here where the flush happening in the worker loop could complete before we
-      // get what's in the atomic. In that case, just return success, since we know it succeeded in
-      // the interim.
-      return possibleResult == null ? CompletableResultCode.ofSuccess() : possibleResult;
+    }
+
+    private CompletableResultCode requestFlush() {
+      CompletableResultCode flushResult = null;
+      while (true) {
+        CompletableResultCode current = flushRequested.get();
+        if (current != null) {
+          return current;
+        }
+        if (flushResult == null) {
+          flushResult = new CompletableResultCode();
+        }
+        if (flushRequested.compareAndSet(null, flushResult)) {
+          signal.offer(true);
+          return flushResult;
+        }
+      }
     }
 
     private void exportCurrentBatch() {

@@ -20,8 +20,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.opentelemetry.api.internal.GuardedBy;
+import io.opentelemetry.api.metrics.MeterProvider;
 import io.opentelemetry.internal.testing.slf4j.SuppressLogger;
 import io.opentelemetry.sdk.common.CompletableResultCode;
+import io.opentelemetry.sdk.common.InternalTelemetryVersion;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
 import io.opentelemetry.sdk.logs.data.LogRecordData;
 import java.time.Duration;
@@ -29,10 +31,13 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import javax.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -511,6 +516,317 @@ class BatchLogRecordProcessorTest {
                 + "}");
   }
 
+  @Test
+  void shutdown_whileForceFlushInFlight_exportsLogsEmittedBeforeShutdown() {
+    CompletableLogRecordExporter exporter = new CompletableLogRecordExporter();
+    BatchLogRecordProcessor processor =
+        BatchLogRecordProcessor.builder(exporter).setScheduleDelay(10, TimeUnit.SECONDS).build();
+    SdkLoggerProvider sdkLoggerProvider =
+        SdkLoggerProvider.builder().addLogRecordProcessor(processor).build();
+
+    emitLog(sdkLoggerProvider, LOG_MESSAGE_1);
+    CompletableResultCode firstFlush = processor.forceFlush();
+
+    // Wait until the worker enters exportCurrentBatch() for LOG_MESSAGE_1 during flush().
+    await()
+        .untilAsserted(() ->
+            assertThat(exporter.getExported())
+                .satisfiesExactly(log -> assertThat(log).hasBody(LOG_MESSAGE_1)));
+
+    // Log 2 is emitted while the first forceFlush() is still in flight, before shutdown() is
+    // called.
+    emitLog(sdkLoggerProvider, LOG_MESSAGE_2);
+
+    // Trigger shutdown while the first forceFlush() is in flight.
+    CompletableResultCode shutdownResult = processor.shutdown();
+
+    // Unblock the in-flight export.
+    exporter.succeed();
+
+    firstFlush.join(10, TimeUnit.SECONDS);
+    shutdownResult.join(10, TimeUnit.SECONDS);
+    assertThat(firstFlush.isSuccess()).isTrue();
+    assertThat(shutdownResult.isSuccess()).isTrue();
+    assertThat(exporter.getExported())
+        .satisfiesExactly(
+            log -> assertThat(log).hasBody(LOG_MESSAGE_1),
+            log -> assertThat(log).hasBody(LOG_MESSAGE_2));
+    sdkLoggerProvider.shutdown().join(10, TimeUnit.SECONDS);
+  }
+
+  @Test
+  void forceFlush_whileForceFlushInFlight_queuesBehindIt() {
+    CompletableLogRecordExporter exporter = new CompletableLogRecordExporter();
+    BatchLogRecordProcessor processor =
+        BatchLogRecordProcessor.builder(exporter).setScheduleDelay(10, TimeUnit.SECONDS).build();
+    SdkLoggerProvider sdkLoggerProvider =
+        SdkLoggerProvider.builder().addLogRecordProcessor(processor).build();
+
+    emitLog(sdkLoggerProvider, LOG_MESSAGE_1);
+    CompletableResultCode firstFlush = processor.forceFlush();
+
+    await()
+        .untilAsserted(() ->
+            assertThat(exporter.getExported())
+                .satisfiesExactly(log -> assertThat(log).hasBody(LOG_MESSAGE_1)));
+
+    emitLog(sdkLoggerProvider, LOG_MESSAGE_2);
+    CompletableResultCode secondFlush = processor.forceFlush();
+    CompletableResultCode thirdFlush = processor.forceFlush();
+
+    // Complete only the first export; secondFlush and thirdFlush must wait for the second export.
+    exporter.completeExport(0);
+    firstFlush.join(10, TimeUnit.SECONDS);
+    assertThat(firstFlush.isSuccess()).isTrue();
+
+    await()
+        .untilAsserted(() ->
+            assertThat(exporter.getExported())
+                .satisfiesExactly(
+                    log -> assertThat(log).hasBody(LOG_MESSAGE_1),
+                    log -> assertThat(log).hasBody(LOG_MESSAGE_2)));
+    assertThat(secondFlush.isDone()).isFalse();
+    assertThat(thirdFlush.isDone()).isFalse();
+
+    exporter.succeed();
+    secondFlush.join(10, TimeUnit.SECONDS);
+    thirdFlush.join(10, TimeUnit.SECONDS);
+    assertThat(secondFlush.isSuccess()).isTrue();
+    assertThat(thirdFlush.isSuccess()).isTrue();
+    sdkLoggerProvider.shutdown().join(10, TimeUnit.SECONDS);
+  }
+
+  @Test
+  void forceFlush_fromWhenCompleteCallback_exportsNewlyQueuedLogs() {
+    CompletableLogRecordExporter exporter = new CompletableLogRecordExporter();
+    BatchLogRecordProcessor processor =
+        BatchLogRecordProcessor.builder(exporter).setScheduleDelay(10, TimeUnit.SECONDS).build();
+    SdkLoggerProvider sdkLoggerProvider =
+        SdkLoggerProvider.builder().addLogRecordProcessor(processor).build();
+
+    emitLog(sdkLoggerProvider, LOG_MESSAGE_1);
+    CompletableResultCode firstFlush = processor.forceFlush();
+    AtomicReference<CompletableResultCode> secondFlushRef = new AtomicReference<>();
+
+    firstFlush.whenComplete(() -> {
+      emitLog(sdkLoggerProvider, LOG_MESSAGE_2);
+      secondFlushRef.set(processor.forceFlush());
+    });
+
+    await()
+        .untilAsserted(() ->
+            assertThat(exporter.getExported())
+                .satisfiesExactly(log -> assertThat(log).hasBody(LOG_MESSAGE_1)));
+
+    exporter.succeed();
+
+    firstFlush.join(10, TimeUnit.SECONDS);
+    assertThat(firstFlush.isSuccess()).isTrue();
+    await().untilAsserted(() -> assertThat(secondFlushRef.get()).isNotNull());
+    CompletableResultCode secondFlush = secondFlushRef.get();
+    secondFlush.join(10, TimeUnit.SECONDS);
+    assertThat(secondFlush.isSuccess()).isTrue();
+    assertThat(exporter.getExported())
+        .satisfiesExactly(
+            log -> assertThat(log).hasBody(LOG_MESSAGE_1),
+            log -> assertThat(log).hasBody(LOG_MESSAGE_2));
+    sdkLoggerProvider.shutdown().join(10, TimeUnit.SECONDS);
+  }
+
+  @Test
+  void forceFlush_afterShutdown_completes() {
+    BatchLogRecordProcessor processor =
+        BatchLogRecordProcessor.builder(mockLogRecordExporter).build();
+    CompletableResultCode shutdownResult = processor.shutdown();
+    shutdownResult.join(10, TimeUnit.SECONDS);
+    assertThat(shutdownResult.isSuccess()).isTrue();
+
+    CompletableResultCode secondShutdownResult = processor.shutdown();
+    secondShutdownResult.join(1, TimeUnit.SECONDS);
+    assertThat(secondShutdownResult.isDone()).isTrue();
+    assertThat(secondShutdownResult.isSuccess()).isTrue();
+
+    CompletableResultCode flushAfterShutdown = processor.forceFlush();
+    flushAfterShutdown.join(1, TimeUnit.SECONDS);
+    assertThat(flushAfterShutdown.isDone()).isTrue();
+    assertThat(flushAfterShutdown.isSuccess()).isTrue();
+  }
+
+  @Test
+  void forceFlush_whileShutdownExportInFlight_completes() {
+    CompletableLogRecordExporter exporter = new CompletableLogRecordExporter();
+    BatchLogRecordProcessor processor =
+        BatchLogRecordProcessor.builder(exporter).setScheduleDelay(10, TimeUnit.SECONDS).build();
+    SdkLoggerProvider sdkLoggerProvider =
+        SdkLoggerProvider.builder().addLogRecordProcessor(processor).build();
+
+    emitLog(sdkLoggerProvider, LOG_MESSAGE_1);
+    CompletableResultCode shutdownResult = processor.shutdown();
+
+    // Wait until the worker enters exportCurrentBatch() for log1 during shutdown flush.
+    await()
+        .untilAsserted(() ->
+            assertThat(exporter.getExported())
+                .satisfiesExactly(log -> assertThat(log).hasBody(LOG_MESSAGE_1)));
+
+    // Queue a trailing forceFlush() while the shutdown export is in flight
+    CompletableResultCode trailingFlush = processor.forceFlush();
+    assertThat(trailingFlush.isDone()).isFalse();
+
+    // Unblock the export
+    exporter.succeed();
+
+    shutdownResult.join(10, TimeUnit.SECONDS);
+    trailingFlush.join(10, TimeUnit.SECONDS);
+
+    assertThat(shutdownResult.isSuccess()).isTrue();
+    assertThat(trailingFlush.isSuccess()).isTrue();
+
+    sdkLoggerProvider.shutdown().join(10, TimeUnit.SECONDS);
+  }
+
+  @Test
+  void shutdown_whileAddLogInProgress_waitsAndExportsAcceptedLog() throws Exception {
+    WaitingLogRecordExporter exporter =
+        new WaitingLogRecordExporter(1, CompletableResultCode.ofSuccess());
+    CountDownLatch enteredOfferLatch = new CountDownLatch(1);
+    CountDownLatch allowOfferLatch = new CountDownLatch(1);
+    AtomicBoolean hookTriggered = new AtomicBoolean(false);
+
+    BatchLogRecordProcessor processor =
+        new BatchLogRecordProcessor(
+            exporter,
+            MeterProvider::noop,
+            InternalTelemetryVersion.LATEST,
+            TimeUnit.SECONDS.toNanos(10),
+            2048,
+            512,
+            TimeUnit.SECONDS.toNanos(30),
+            () -> {
+              if (hookTriggered.compareAndSet(false, true)) {
+                enteredOfferLatch.countDown();
+                try {
+                  if (!allowOfferLatch.await(10, TimeUnit.SECONDS)) {
+                    throw new AssertionError("Timed out waiting for allowOfferLatch");
+                  }
+                } catch (InterruptedException e) {
+                  Thread.currentThread().interrupt();
+                  throw new AssertionError(e);
+                }
+              }
+            });
+    SdkLoggerProvider sdkLoggerProvider =
+        SdkLoggerProvider.builder().addLogRecordProcessor(processor).build();
+
+    Thread producerThread = new Thread(() -> emitLog(sdkLoggerProvider, LOG_MESSAGE_1));
+    producerThread.start();
+
+    assertThat(enteredOfferLatch.await(10, TimeUnit.SECONDS)).isTrue();
+
+    AtomicReference<CompletableResultCode> shutdownResultRef = new AtomicReference<>();
+    Thread shutdownThread = new Thread(() -> shutdownResultRef.set(processor.shutdown()));
+    shutdownThread.start();
+
+    await().until(processor::hasQueuedShutdownLockWaiter);
+    assertThat(exporter.getExported()).isEmpty();
+    assertThat(exporter.shutDownCalled.get()).isFalse();
+
+    allowOfferLatch.countDown();
+    producerThread.join(10_000);
+    shutdownThread.join(10_000);
+
+    CompletableResultCode shutdownResult = shutdownResultRef.get();
+    assertThat(shutdownResult).isNotNull();
+    shutdownResult.join(10, TimeUnit.SECONDS);
+    assertThat(shutdownResult.isSuccess()).isTrue();
+    assertThat(exporter.shutDownCalled.get()).isTrue();
+    assertThat(exporter.getExported())
+        .satisfiesExactly(log -> assertThat(log).hasBody(LOG_MESSAGE_1));
+
+    sdkLoggerProvider.shutdown().join(10, TimeUnit.SECONDS);
+  }
+
+  @Test
+  void forceFlush_fromWhenCompleteCallbackCoalescedWithShutdown_completes() {
+    CompletableLogRecordExporter exporter = new CompletableLogRecordExporter();
+    BatchLogRecordProcessor processor =
+        BatchLogRecordProcessor.builder(exporter).setScheduleDelay(10, TimeUnit.SECONDS).build();
+    SdkLoggerProvider sdkLoggerProvider =
+        SdkLoggerProvider.builder().addLogRecordProcessor(processor).build();
+
+    emitLog(sdkLoggerProvider, LOG_MESSAGE_1);
+    CompletableResultCode flush0 = processor.forceFlush();
+    await()
+        .untilAsserted(() ->
+            assertThat(exporter.getExported())
+                .satisfiesExactly(log -> assertThat(log).hasBody(LOG_MESSAGE_1)));
+
+    emitLog(sdkLoggerProvider, LOG_MESSAGE_2);
+    CompletableResultCode firstFlush = processor.forceFlush();
+    AtomicReference<CompletableResultCode> secondFlushRef = new AtomicReference<>();
+    firstFlush.whenComplete(() -> secondFlushRef.set(processor.forceFlush()));
+
+    CompletableResultCode shutdownResult = processor.shutdown();
+
+    exporter.succeed();
+
+    flush0.join(10, TimeUnit.SECONDS);
+    firstFlush.join(10, TimeUnit.SECONDS);
+    shutdownResult.join(10, TimeUnit.SECONDS);
+    assertThat(flush0.isSuccess()).isTrue();
+    assertThat(firstFlush.isSuccess()).isTrue();
+    assertThat(shutdownResult.isSuccess()).isTrue();
+
+    await().untilAsserted(() -> assertThat(secondFlushRef.get()).isNotNull());
+    CompletableResultCode secondFlush = secondFlushRef.get();
+    secondFlush.join(10, TimeUnit.SECONDS);
+    assertThat(secondFlush.isSuccess()).isTrue();
+    assertThat(exporter.getExported())
+        .satisfiesExactly(
+            log -> assertThat(log).hasBody(LOG_MESSAGE_1),
+            log -> assertThat(log).hasBody(LOG_MESSAGE_2));
+
+    sdkLoggerProvider.shutdown().join(10, TimeUnit.SECONDS);
+  }
+
+  @Test
+  void addLog_meterProviderCallsShutdown_doesNotDeadlock() {
+    WaitingLogRecordExporter exporter =
+        new WaitingLogRecordExporter(0, CompletableResultCode.ofSuccess());
+    AtomicReference<BatchLogRecordProcessor> processorRef = new AtomicReference<>();
+    AtomicReference<CompletableResultCode> shutdownResultRef = new AtomicReference<>();
+    AtomicBoolean triggered = new AtomicBoolean(false);
+    Supplier<MeterProvider> meterProviderSupplier =
+        () -> {
+          if (triggered.compareAndSet(false, true)) {
+            CompletableResultCode shutdownResult = processorRef.get().shutdown();
+            shutdownResult.join(10, TimeUnit.SECONDS);
+            shutdownResultRef.set(shutdownResult);
+          }
+          return MeterProvider.noop();
+        };
+
+    BatchLogRecordProcessor processor =
+        BatchLogRecordProcessor.builder(exporter)
+            .setMeterProvider(meterProviderSupplier)
+            .setScheduleDelay(10, TimeUnit.SECONDS)
+            .build();
+    processorRef.set(processor);
+    SdkLoggerProvider sdkLoggerProvider =
+        SdkLoggerProvider.builder().addLogRecordProcessor(processor).build();
+
+    emitLog(sdkLoggerProvider, LOG_MESSAGE_1);
+
+    CompletableResultCode shutdownResult = shutdownResultRef.get();
+    assertThat(shutdownResult).isNotNull();
+    assertThat(shutdownResult.isDone()).isTrue();
+    assertThat(shutdownResult.isSuccess()).isTrue();
+    assertThat(exporter.shutDownCalled.get()).isTrue();
+    assertThat(exporter.getExported()).isEmpty();
+
+    sdkLoggerProvider.shutdown().join(10, TimeUnit.SECONDS);
+  }
+
   private static final class BlockingLogRecordExporter implements LogRecordExporter {
 
     final Object monitor = new Object();
@@ -574,9 +890,11 @@ class BatchLogRecordProcessorTest {
 
   private static class CompletableLogRecordExporter implements LogRecordExporter {
 
-    private final List<CompletableResultCode> results = new ArrayList<>();
+    private final Object lock = new Object();
 
-    private final List<LogRecordData> exported = new ArrayList<>();
+    private final List<CompletableResultCode> results = new CopyOnWriteArrayList<>();
+
+    private final List<LogRecordData> exported = new CopyOnWriteArrayList<>();
 
     private volatile boolean succeeded;
 
@@ -584,20 +902,31 @@ class BatchLogRecordProcessorTest {
       return exported;
     }
 
+    void completeExport(int index) {
+      results.get(index).succeed();
+    }
+
     void succeed() {
-      succeeded = true;
-      results.forEach(CompletableResultCode::succeed);
+      List<CompletableResultCode> toComplete;
+      synchronized (lock) {
+        succeeded = true;
+        toComplete = new ArrayList<>(results);
+      }
+      toComplete.forEach(CompletableResultCode::succeed);
     }
 
     @Override
     public CompletableResultCode export(Collection<LogRecordData> logs) {
-      exported.addAll(logs);
-      if (succeeded) {
-        return CompletableResultCode.ofSuccess();
+      synchronized (lock) {
+        if (succeeded) {
+          exported.addAll(logs);
+          return CompletableResultCode.ofSuccess();
+        }
+        CompletableResultCode result = new CompletableResultCode();
+        results.add(result);
+        exported.addAll(logs);
+        return result;
       }
-      CompletableResultCode result = new CompletableResultCode();
-      results.add(result);
-      return result;
     }
 
     @Override
