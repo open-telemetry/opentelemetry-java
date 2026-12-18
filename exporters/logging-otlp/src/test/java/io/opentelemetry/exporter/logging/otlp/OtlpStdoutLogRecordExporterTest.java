@@ -5,6 +5,7 @@
 
 package io.opentelemetry.exporter.logging.otlp;
 
+import io.opentelemetry.exporter.logging.otlp.internal.OutputStreamMapper;
 import io.opentelemetry.exporter.logging.otlp.internal.logs.OtlpStdoutLogRecordExporter;
 import io.opentelemetry.exporter.logging.otlp.internal.logs.OtlpStdoutLogRecordExporterBuilder;
 import io.opentelemetry.sdk.autoconfigure.spi.logs.ConfigurableLogRecordExporterProvider;
@@ -44,5 +45,23 @@ class OtlpStdoutLogRecordExporterTest
       builder.setOutput(Logger.getLogger(exporterClass.getName()));
     }
     return builder.build();
+  }
+
+  @Override
+  protected OtlpStdoutLogRecordExporter createExporter(
+      OutputStream outputStream, OutputStreamMapper outputStreamMapper) {
+    return OtlpStdoutLogRecordExporter.builder()
+        .setOutput(outputStream)
+        .setOutputStreamMapper(outputStreamMapper)
+        .build();
+  }
+
+  @Override
+  protected OtlpStdoutLogRecordExporter createExporterWithMapperBeforeOutput(
+      OutputStream outputStream, OutputStreamMapper outputStreamMapper) {
+    return OtlpStdoutLogRecordExporter.builder()
+        .setOutputStreamMapper(outputStreamMapper)
+        .setOutput(outputStream)
+        .build();
   }
 }
