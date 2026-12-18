@@ -30,6 +30,16 @@ public final class JcTools {
   }
 
   /**
+   * Returns the actual capacity of a queue created by {@link #newFixedSizeQueue(int)}.
+   *
+   * @param queue the queue to inspect
+   * @return the capacity after rounding up to a power of two
+   */
+  public static long capacity(Queue<?> queue) {
+    return ((MessagePassingQueue<?>) queue).capacity();
+  }
+
+  /**
    * Removes up to {@code limit} elements from the queue and passes them to the consumer.
    *
    * @param queue the queue to drain

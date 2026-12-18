@@ -90,6 +90,7 @@ public final class BatchSpanProcessor implements SpanProcessor {
       int maxExportBatchSize,
       long exporterTimeoutNanos) {
     this.exportUnsampledSpans = exportUnsampledSpans;
+    Queue<ReadableSpan> queue = JcTools.newFixedSizeQueue(maxQueueSize);
     this.worker =
         new Worker(
             spanExporter,
@@ -98,8 +99,8 @@ public final class BatchSpanProcessor implements SpanProcessor {
             scheduleDelayNanos,
             maxExportBatchSize,
             exporterTimeoutNanos,
-            JcTools.newFixedSizeQueue(maxQueueSize),
-            maxQueueSize);
+            queue,
+            JcTools.capacity(queue));
     Thread workerThread = DaemonThreadFactory.create(WORKER_THREAD_NAME).newThread(worker);
     workerThread.start();
   }

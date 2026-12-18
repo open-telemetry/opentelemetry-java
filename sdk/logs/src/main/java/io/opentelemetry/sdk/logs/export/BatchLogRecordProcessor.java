@@ -67,6 +67,7 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
       int maxQueueSize,
       int maxExportBatchSize,
       long exporterTimeoutNanos) {
+    Queue<ReadWriteLogRecord> queue = JcTools.newFixedSizeQueue(maxQueueSize);
     this.worker =
         new Worker(
             logRecordExporter,
@@ -75,8 +76,8 @@ public final class BatchLogRecordProcessor implements LogRecordProcessor {
             scheduleDelayNanos,
             maxExportBatchSize,
             exporterTimeoutNanos,
-            JcTools.newFixedSizeQueue(maxQueueSize),
-            maxQueueSize);
+            queue,
+            JcTools.capacity(queue));
     Thread workerThread = DaemonThreadFactory.create(WORKER_THREAD_NAME).newThread(worker);
     workerThread.start();
   }

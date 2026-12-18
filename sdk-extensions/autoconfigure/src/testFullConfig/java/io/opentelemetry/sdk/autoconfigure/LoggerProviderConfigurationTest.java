@@ -14,6 +14,7 @@ import io.opentelemetry.internal.testing.CleanupExtension;
 import io.opentelemetry.sdk.autoconfigure.internal.SpiHelper;
 import io.opentelemetry.sdk.autoconfigure.spi.internal.DefaultConfigProperties;
 import io.opentelemetry.sdk.common.InternalTelemetryVersion;
+import io.opentelemetry.sdk.common.impl.JcTools;
 import io.opentelemetry.sdk.logs.LogRecordProcessor;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
 import io.opentelemetry.sdk.logs.SdkLoggerProviderBuilder;
@@ -27,6 +28,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -66,7 +68,11 @@ class LoggerProviderConfigurationTest {
                         .extracting("exporterTimeoutNanos")
                         .isEqualTo(TimeUnit.MILLISECONDS.toNanos(30000));
                     assertThat(worker).extracting("maxExportBatchSize").isEqualTo(512);
-                    assertThat(worker).extracting("maxQueueSize").isEqualTo(2048L);
+                    assertThat(worker)
+                        .extracting("queue")
+                        .isInstanceOfSatisfying(
+                            Queue.class,
+                            queue -> assertThat(JcTools.capacity(queue)).isEqualTo(2048));
                   }));
       assertThat(closeables)
           .hasExactlyElementsOfTypes(
@@ -130,7 +136,10 @@ class LoggerProviderConfigurationTest {
                 .extracting("exporterTimeoutNanos")
                 .isEqualTo(TimeUnit.MILLISECONDS.toNanos(4));
             assertThat(worker).extracting("maxExportBatchSize").isEqualTo(2);
-            assertThat(worker).extracting("maxQueueSize").isEqualTo(2L);
+            assertThat(worker)
+                .extracting("queue")
+                .isInstanceOfSatisfying(
+                    Queue.class, queue -> assertThat(JcTools.capacity(queue)).isEqualTo(2));
             assertThat(worker)
                 .extracting("logRecordExporter")
                 .isInstanceOf(SystemOutLogRecordExporter.class);

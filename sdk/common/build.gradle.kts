@@ -1,4 +1,3 @@
-import aQute.bnd.gradle.BundleTaskExtension
 import io.opentelemetry.gradle.OtelVersionClassPlugin
 
 plugins {
@@ -12,6 +11,7 @@ apply<OtelVersionClassPlugin>()
 description = "OpenTelemetry SDK Common"
 otelJava.moduleName.set("io.opentelemetry.sdk.common")
 otelJava.osgiOptionalPackages.set(listOf("io.opentelemetry.api.incubator"))
+otelJava.osgiExcludedExports.set(listOf("io.opentelemetry.sdk.common.internal.shaded.jctools"))
 
 val shadedDeps = project(":sdk:common-shaded-deps")
 val shadedClasses = shadedDeps.layout.buildDirectory.dir("extracted/shadow")
@@ -31,14 +31,6 @@ configurations.apiElements {
     artifact(shadedClasses) {
       type = ArtifactTypeDefinition.JVM_CLASS_DIRECTORY
       builtBy(extractShadowJar)
-    }
-  }
-}
-
-afterEvaluate {
-  tasks.jar {
-    extensions.configure<BundleTaskExtension> {
-      bnd("-exportcontents: !io.opentelemetry.sdk.common.internal.shaded.jctools.*,io.opentelemetry.*")
     }
   }
 }

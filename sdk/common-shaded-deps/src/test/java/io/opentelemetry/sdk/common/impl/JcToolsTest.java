@@ -72,6 +72,6 @@ class JcToolsTest {
     Queue<Object> queue = JcTools.newFixedSizeQueue(10);
 
     assertThat(queue).isInstanceOf(MpscAtomicArrayQueue.class);
-    assertThat(((MpscAtomicArrayQueue<?>) queue).capacity()).isEqualTo(16);
+    assertThat(JcTools.capacity(queue)).isEqualTo(16);
   }
 }
