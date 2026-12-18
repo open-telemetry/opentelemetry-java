@@ -119,13 +119,9 @@ public final class ViewRegistry {
           if (Boolean.FALSE.equals(entry.getEnabled())
               || (descriptor.getAdvice().isOptIn() && !Boolean.TRUE.equals(entry.getEnabled()))) {
             result.add(applyDropAggregation(entry));
-          } else if (Boolean.TRUE.equals(entry.getEnabled())
-              && descriptor.getAdvice().hasAttributes()
+          } else if (descriptor.getAdvice().hasAttributes()
               && entry.getView().getAttributeFilter().equals(StringPredicates.ALL)) {
-            // When a view enables an instrument without configuring an attribute filter, apply the
-            // instrument's attributes advice so enabling an opt-in instrument respects its other
-            // advisory parameters.
-            result.add(applyAdviceToDefaultView(entry, descriptor.getAdvice()));
+            result.add(applyAttributesAdvice(entry, descriptor.getAdvice()));
           } else {
             // Otherwise, use the matched view as configured.
             result.add(entry);
@@ -175,8 +171,7 @@ public final class ViewRegistry {
 
     // if the user defined an attributes advice, use it
     if (descriptor.getAdvice().hasAttributes()) {
-      instrumentDefaultView =
-          applyAdviceToDefaultView(instrumentDefaultView, descriptor.getAdvice());
+      instrumentDefaultView = applyAttributesAdvice(instrumentDefaultView, descriptor.getAdvice());
     }
 
     return Collections.singletonList(instrumentDefaultView);
@@ -217,7 +212,7 @@ public final class ViewRegistry {
         || selector.getMeterSchemaUrl().equals(meterScope.getSchemaUrl());
   }
 
-  private static RegisteredView applyAdviceToDefaultView(
+  private static RegisteredView applyAttributesAdvice(
       RegisteredView registeredView, Advice advice) {
     return RegisteredView.create(
         registeredView.getInstrumentSelector(),
