@@ -16,6 +16,7 @@ import static org.mockito.Mockito.when;
 import com.google.common.collect.ImmutableList;
 import io.github.netmikey.logunit.api.LogCapturer;
 import io.opentelemetry.api.config.DeclarativeConfigProperties;
+import io.opentelemetry.exporter.logging.otlp.internal.OutputStreamMapper;
 import io.opentelemetry.sdk.autoconfigure.spi.ConfigProperties;
 import io.opentelemetry.sdk.autoconfigure.spi.ConfigurationException;
 import io.opentelemetry.sdk.autoconfigure.spi.declarativeconfig.ComponentProvider;
@@ -34,8 +35,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Function;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
@@ -91,10 +91,10 @@ abstract class AbstractOtlpStdoutExporterTest<T> {
       @Nullable OutputStream outputStream, MemoryMode memoryMode, boolean wrapperJsonObject);
 
   protected abstract T createExporter(
-      OutputStream outputStream, Function<OutputStream, OutputStream> outputStreamMapper);
+      OutputStream outputStream, OutputStreamMapper outputStreamMapper);
 
   protected abstract T createExporterWithMapperBeforeOutput(
-      OutputStream outputStream, Function<OutputStream, OutputStream> outputStreamMapper);
+      OutputStream outputStream, OutputStreamMapper outputStreamMapper);
 
   protected abstract T createDefaultExporter();
 
@@ -438,111 +438,211 @@ abstract class AbstractOtlpStdoutExporterTest<T> {
         .orElseThrow(() -> new IllegalStateException("No provider found"));
   }
 
-  @Test
-  void exportWithOutputStreamMapper() throws Exception {
-    ByteArrayOutputStream baos = new ByteArrayOutputStream();
-    AtomicInteger writeCount = new AtomicInteger();
-    T exporter =
-        createExporter(
-            baos,
-            out ->
-                new FilterOutputStream(out) {
-                  @Override
-                  public void write(int b) throws IOException {
-                    writeCount.incrementAndGet();
-                    super.write(b);
-                  }
-
-                  @Override
-                  public void write(byte[] b, int off, int len) throws IOException {
-                    writeCount.addAndGet(len);
-                    super.write(b, off, len);
-                  }
-                });
-
-    testDataExporter.export(exporter);
-    testDataExporter.flush(exporter);
-
-    String output = new String(baos.toByteArray(), StandardCharsets.UTF_8).trim();
-    String expectedJson = testDataExporter.getExpectedJson(/* withWrapper= */ true);
-    JSONAssert.assertEquals("Got \n" + output, expectedJson, output, false);
-    assertThat(writeCount.get()).isGreaterThan(0);
+  enum StreamTransformation {
+    GZIP,
+    PREFIX_SUFFIX_FRAMING,
+    TRUNCATION
   }
 
-  @Test
-  void exportWithOutputStreamMapperBeforeSetOutput() throws Exception {
-    ByteArrayOutputStream baos = new ByteArrayOutputStream();
-    AtomicInteger writeCount = new AtomicInteger();
-    T exporter =
-        createExporterWithMapperBeforeOutput(
-            baos,
-            out ->
-                new FilterOutputStream(out) {
-                  @Override
-                  public void write(int b) throws IOException {
-                    writeCount.incrementAndGet();
-                    super.write(b);
-                  }
-
-                  @Override
-                  public void write(byte[] b, int off, int len) throws IOException {
-                    writeCount.addAndGet(len);
-                    super.write(b, off, len);
-                  }
-                });
-
-    testDataExporter.export(exporter);
-    testDataExporter.flush(exporter);
-
-    String output = new String(baos.toByteArray(), StandardCharsets.UTF_8).trim();
-    String expectedJson = testDataExporter.getExpectedJson(/* withWrapper= */ true);
-    JSONAssert.assertEquals("Got \n" + output, expectedJson, output, false);
-    assertThat(writeCount.get()).isGreaterThan(0);
+  static Stream<Arguments> outputStreamMapperTestCases() {
+    ImmutableList.Builder<Arguments> builder = ImmutableList.builder();
+    for (StreamTransformation transformation : StreamTransformation.values()) {
+      for (boolean mapperBeforeOutput : new boolean[] {false, true}) {
+        builder.add(
+            Arguments.argumentSet(
+                "transformation=" + transformation + ", mapperBeforeOutput=" + mapperBeforeOutput,
+                transformation,
+                mapperBeforeOutput));
+      }
+    }
+    return builder.build().stream();
   }
 
-  @Test
-  void exportWithOutputStreamMapperGzip() throws Exception {
+  @ParameterizedTest
+  @MethodSource("outputStreamMapperTestCases")
+  void exportWithOutputStreamMapper(StreamTransformation transformation, boolean mapperBeforeOutput)
+      throws Exception {
     ByteArrayOutputStream baos = new ByteArrayOutputStream();
-    T exporter =
-        createExporter(
-            baos,
+    OutputStreamMapper mapper;
+    switch (transformation) {
+      case GZIP:
+        mapper = GZIPOutputStream::new;
+        break;
+      case PREFIX_SUFFIX_FRAMING:
+        mapper =
             out -> {
-              try {
-                return new GZIPOutputStream(out);
-              } catch (IOException e) {
-                throw new UncheckedIOException(e);
-              }
-            });
+              out.write("PREFIX:".getBytes(StandardCharsets.UTF_8));
+              return new FilterOutputStream(out) {
+                @Override
+                public void write(byte[] b, int off, int len) throws IOException {
+                  out.write(b, off, len);
+                }
 
+                @Override
+                public void close() throws IOException {
+                  out.write(":SUFFIX".getBytes(StandardCharsets.UTF_8));
+                  super.close();
+                }
+              };
+            };
+        break;
+      case TRUNCATION:
+        mapper =
+            out ->
+                new FilterOutputStream(out) {
+                  private int remaining = 32;
+
+                  @Override
+                  public void write(int b) throws IOException {
+                    if (remaining > 0) {
+                      remaining--;
+                      out.write(b);
+                    }
+                  }
+
+                  @Override
+                  public void write(byte[] b, int off, int len) throws IOException {
+                    int toWrite = Math.min(len, remaining);
+                    if (toWrite > 0) {
+                      remaining -= toWrite;
+                      out.write(b, off, toWrite);
+                    }
+                  }
+                };
+        break;
+      default:
+        throw new IllegalStateException("Unexpected transformation: " + transformation);
+    }
+
+    T exporter =
+        mapperBeforeOutput
+            ? createExporterWithMapperBeforeOutput(baos, mapper)
+            : createExporter(baos, mapper);
+
+    // Export twice to verify whole-stream transformation behavior across consecutive exports
+    testDataExporter.export(exporter);
     testDataExporter.export(exporter);
     testDataExporter.shutdown(exporter);
 
-    ByteArrayInputStream bais = new ByteArrayInputStream(baos.toByteArray());
-    GZIPInputStream gzipIn = new GZIPInputStream(bais);
-    ByteArrayOutputStream decompressed = new ByteArrayOutputStream();
-    byte[] buffer = new byte[1024];
-    int len;
-    while ((len = gzipIn.read(buffer)) != -1) {
-      decompressed.write(buffer, 0, len);
-    }
-    String output = new String(decompressed.toByteArray(), StandardCharsets.UTF_8).trim();
     String expectedJson = testDataExporter.getExpectedJson(/* withWrapper= */ true);
-    JSONAssert.assertEquals("Got \n" + output, expectedJson, output, false);
+    switch (transformation) {
+      case GZIP:
+        String decompressed = gunzip(baos.toByteArray()).trim();
+        String[] gzipLines = decompressed.split("\n");
+        assertThat(gzipLines).hasSize(2);
+        for (String line : gzipLines) {
+          JSONAssert.assertEquals("Got \n" + line, expectedJson, line, false);
+        }
+        break;
+      case PREFIX_SUFFIX_FRAMING:
+        String framed = new String(baos.toByteArray(), StandardCharsets.UTF_8);
+        assertThat(framed).startsWith("PREFIX:").endsWith(":SUFFIX");
+        String inner =
+            framed.substring("PREFIX:".length(), framed.length() - ":SUFFIX".length()).trim();
+        String[] framedLines = inner.split("\n");
+        assertThat(framedLines).hasSize(2);
+        for (String line : framedLines) {
+          JSONAssert.assertEquals("Got \n" + line, expectedJson, line, false);
+        }
+        break;
+      case TRUNCATION:
+        byte[] truncatedBytes = baos.toByteArray();
+        assertThat(truncatedBytes).hasSize(32);
+        assertThat(new String(truncatedBytes, StandardCharsets.UTF_8)).startsWith("{\"resource");
+        break;
+    }
+  }
+
+  private static String gunzip(byte[] compressed) throws IOException {
+    try (GZIPInputStream gzipIn = new GZIPInputStream(new ByteArrayInputStream(compressed))) {
+      ByteArrayOutputStream decompressed = new ByteArrayOutputStream();
+      byte[] buffer = new byte[1024];
+      int len;
+      while ((len = gzipIn.read(buffer)) != -1) {
+        decompressed.write(buffer, 0, len);
+      }
+      return new String(decompressed.toByteArray(), StandardCharsets.UTF_8);
+    }
   }
 
   @Test
+  @SuppressWarnings("SystemOut")
+  void mappedSystemOutAndSystemErrNotClosedOnShutdown() throws Exception {
+    PrintStream prevOut = System.out;
+    PrintStream prevErr = System.err;
+    try {
+      AtomicBoolean outClosed = new AtomicBoolean();
+      ByteArrayOutputStream outBytes = new ByteArrayOutputStream();
+      System.setOut(
+          new PrintStream(outBytes, /* autoFlush= */ false, StandardCharsets.UTF_8.name()) {
+            @Override
+            public void close() {
+              outClosed.set(true);
+              super.close();
+            }
+          });
+      T stdoutExporter = createExporter(System.out, BufferedOutputStream::new);
+      testDataExporter.export(stdoutExporter);
+      testDataExporter.shutdown(stdoutExporter);
+      assertThat(outClosed).isFalse();
+      String stdoutOutput = new String(outBytes.toByteArray(), StandardCharsets.UTF_8).trim();
+      JSONAssert.assertEquals(
+          "Got \n" + stdoutOutput,
+          testDataExporter.getExpectedJson(/* withWrapper= */ true),
+          stdoutOutput,
+          false);
+
+      AtomicBoolean errClosed = new AtomicBoolean();
+      ByteArrayOutputStream errBytes = new ByteArrayOutputStream();
+      System.setErr(
+          new PrintStream(errBytes, /* autoFlush= */ false, StandardCharsets.UTF_8.name()) {
+            @Override
+            public void close() {
+              errClosed.set(true);
+              super.close();
+            }
+          });
+      T stderrExporter = createExporter(System.err, GZIPOutputStream::new);
+      testDataExporter.export(stderrExporter);
+      testDataExporter.shutdown(stderrExporter);
+      assertThat(errClosed).isFalse();
+      String stderrOutput = gunzip(errBytes.toByteArray()).trim();
+      JSONAssert.assertEquals(
+          "Got \n" + stderrOutput,
+          testDataExporter.getExpectedJson(/* withWrapper= */ true),
+          stderrOutput,
+          false);
+    } finally {
+      System.setOut(prevOut);
+      System.setErr(prevErr);
+    }
+  }
+
+  @Test
+  @SuppressWarnings("NullAway")
   void outputStreamMapperNull() {
-    assertThatThrownBy(() ->
-            createExporter(
-                new ByteArrayOutputStream(), (Function<OutputStream, OutputStream>) null))
+    assertThatThrownBy(() -> createExporter(new ByteArrayOutputStream(), null))
         .isInstanceOf(NullPointerException.class)
         .hasMessage("outputStreamMapper");
   }
 
   @Test
+  @SuppressWarnings("NullAway")
   void outputStreamMapperReturnsNull() {
     assertThatThrownBy(() -> createExporter(new ByteArrayOutputStream(), out -> null))
         .isInstanceOf(NullPointerException.class)
         .hasMessage("outputStreamMapper returned null");
+  }
+
+  @Test
+  void outputStreamMapperThrowsIoException() {
+    assertThatThrownBy(() ->
+            createExporter(
+                new ByteArrayOutputStream(),
+                out -> {
+                  throw new IOException("boom");
+                }))
+        .isInstanceOf(UncheckedIOException.class)
+        .hasCauseInstanceOf(IOException.class);
   }
 }

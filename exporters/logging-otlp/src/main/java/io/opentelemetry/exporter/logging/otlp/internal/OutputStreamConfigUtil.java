@@ -5,11 +5,15 @@
 
 package io.opentelemetry.exporter.logging.otlp.internal;
 
+import static java.util.Objects.requireNonNull;
+
 import io.opentelemetry.api.config.DeclarativeConfigProperties;
 import io.opentelemetry.sdk.autoconfigure.spi.ConfigurationException;
 import java.io.BufferedOutputStream;
+import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.file.FileSystemNotFoundException;
@@ -18,6 +22,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.util.function.Consumer;
+import javax.annotation.Nullable;
 
 /**
  * Utilities for configuring the output stream of the OTLP file exporters.
@@ -83,6 +88,37 @@ public final class OutputStreamConfigUtil {
     return "Unrecognized output_stream: "
         + outputStream
         + ". Expected \"stdout\" or a file:// URI.";
+  }
+
+  /**
+   * Applies the {@code mapper} to {@code outputStream}, protecting {@link System#out} and {@link
+   * System#err} from being closed when the mapped stream is closed.
+   */
+  @SuppressWarnings({"SystemOut", "ReferenceEquality"})
+  public static OutputStream mapOutputStream(
+      OutputStream outputStream, @Nullable OutputStreamMapper mapper) {
+    if (mapper == null) {
+      return outputStream;
+    }
+    OutputStream targetStream =
+        (outputStream == System.out || outputStream == System.err)
+            ? new FilterOutputStream(outputStream) {
+              @Override
+              public void write(byte[] b, int off, int len) throws IOException {
+                out.write(b, off, len);
+              }
+
+              @Override
+              public void close() throws IOException {
+                out.flush();
+              }
+            }
+            : outputStream;
+    try {
+      return requireNonNull(mapper.map(targetStream), "outputStreamMapper returned null");
+    } catch (IOException e) {
+      throw new UncheckedIOException("Failed to map output stream", e);
+    }
   }
 
   private OutputStreamConfigUtil() {}

@@ -8,6 +8,8 @@ package io.opentelemetry.exporter.logging.otlp.internal.metrics;
 import static java.util.Objects.requireNonNull;
 
 import io.opentelemetry.exporter.logging.otlp.OtlpJsonLoggingMetricExporter;
+import io.opentelemetry.exporter.logging.otlp.internal.OutputStreamConfigUtil;
+import io.opentelemetry.exporter.logging.otlp.internal.OutputStreamMapper;
 import io.opentelemetry.exporter.logging.otlp.internal.writer.JsonWriter;
 import io.opentelemetry.exporter.logging.otlp.internal.writer.LoggerJsonWriter;
 import io.opentelemetry.exporter.logging.otlp.internal.writer.StreamJsonWriter;
@@ -17,7 +19,6 @@ import io.opentelemetry.sdk.metrics.export.AggregationTemporalitySelector;
 import io.opentelemetry.sdk.metrics.export.DefaultAggregationSelector;
 import io.opentelemetry.sdk.metrics.export.MetricExporter;
 import java.io.OutputStream;
-import java.util.function.Function;
 import java.util.logging.Logger;
 import javax.annotation.Nullable;
 
@@ -43,7 +44,7 @@ public final class OtlpStdoutMetricExporterBuilder {
   private final Logger logger;
   @Nullable private OutputStream outputStream;
   @Nullable private Logger outputLogger;
-  private Function<OutputStream, OutputStream> outputStreamMapper = Function.identity();
+  @Nullable private OutputStreamMapper outputStreamMapper;
   private boolean wrapperJsonObject = true;
   private MemoryMode memoryMode = MemoryMode.IMMUTABLE_DATA;
 
@@ -98,7 +99,7 @@ public final class OtlpStdoutMetricExporterBuilder {
   }
 
   /**
-   * Sets the {@link Function} to map the output stream before writing.
+   * Sets the {@link OutputStreamMapper} to map the output stream before writing.
    *
    * <p>This can be used to customize the stream, for example to apply compression:
    *
@@ -106,11 +107,11 @@ public final class OtlpStdoutMetricExporterBuilder {
    * builder.setOutputStreamMapper(GZIPOutputStream::new)
    * }</pre>
    *
-   * @param outputStreamMapper the function to map the output stream
+   * @param outputStreamMapper the mapper to transform the output stream
    * @return this
    */
   public OtlpStdoutMetricExporterBuilder setOutputStreamMapper(
-      Function<OutputStream, OutputStream> outputStreamMapper) {
+      OutputStreamMapper outputStreamMapper) {
     requireNonNull(outputStreamMapper, "outputStreamMapper");
     this.outputStreamMapper = outputStreamMapper;
     return this;
@@ -160,9 +161,7 @@ public final class OtlpStdoutMetricExporterBuilder {
     if (outputStream != null) {
       jsonWriter =
           new StreamJsonWriter(
-              requireNonNull(
-                  outputStreamMapper.apply(outputStream), "outputStreamMapper returned null"),
-              TYPE);
+              OutputStreamConfigUtil.mapOutputStream(outputStream, outputStreamMapper), TYPE);
     } else {
       jsonWriter = new LoggerJsonWriter(requireNonNull(outputLogger), TYPE);
     }
