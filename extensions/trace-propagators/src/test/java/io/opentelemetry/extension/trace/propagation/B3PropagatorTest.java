@@ -765,8 +765,12 @@ class B3PropagatorTest {
         setter);
     assertThat(carrier).containsEntry(B3Propagator.TRACE_ID_HEADER, TRACE_ID);
     assertThat(carrier).containsEntry(B3Propagator.SPAN_ID_HEADER, SPAN_ID);
-    assertThat(carrier).containsEntry(B3Propagator.SAMPLED_HEADER, Common.TRUE_INT);
     assertThat(carrier).containsEntry(B3Propagator.DEBUG_HEADER, Common.TRUE_INT);
+    assertThat(carrier).doesNotContainKey(B3Propagator.SAMPLED_HEADER);
+
+    Context extracted = b3Propagator.extract(Context.root(), carrier, getter);
+    assertThat(getSpanContext(extracted).isSampled()).isTrue();
+    assertThat(extracted.get(DEBUG_CONTEXT_KEY)).isTrue();
   }
 
   @Test
