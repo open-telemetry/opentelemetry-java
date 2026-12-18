@@ -18,6 +18,7 @@ import io.opentelemetry.api.trace.TraceState;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.context.propagation.TextMapGetter;
 import io.opentelemetry.context.propagation.TextMapSetter;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -719,6 +720,70 @@ class B3PropagatorTest {
             SpanContext.createFromRemoteParent(
                 TRACE_ID, SPAN_ID, TraceFlags.getSampled(), TraceState.getDefault()));
     assertThat(context.get(DEBUG_CONTEXT_KEY)).isTrue();
+  }
+
+  @Test
+  void extract_NonDebugHeadersClearInheritedDebugContext() {
+    for (String sampled : Arrays.asList(Common.TRUE_INT, Common.FALSE_INT, null)) {
+      for (boolean singleHeader : Arrays.asList(true, false)) {
+        Map<String, String> input = new LinkedHashMap<>();
+        if (singleHeader) {
+          String value = TRACE_ID + "-" + SPAN_ID;
+          input.put(B3Propagator.COMBINED_HEADER, sampled == null ? value : value + "-" + sampled);
+        } else {
+          input.put(B3Propagator.TRACE_ID_HEADER, TRACE_ID);
+          input.put(B3Propagator.SPAN_ID_HEADER, SPAN_ID);
+          if (sampled != null) {
+            input.put(B3Propagator.SAMPLED_HEADER, sampled);
+          }
+        }
+
+        Context baseContext = Context.root().with(DEBUG_CONTEXT_KEY, true);
+        Context extracted = b3Propagator.extract(baseContext, input, getter);
+        assertThat(extracted.get(DEBUG_CONTEXT_KEY)).isFalse();
+
+        Map<String, String> singleHeaderOutput = new LinkedHashMap<>();
+        b3PropagatorSingleHeader.inject(extracted, singleHeaderOutput, setter);
+        String expectedFlag = Common.TRUE_INT.equals(sampled) ? Common.TRUE_INT : Common.FALSE_INT;
+        assertThat(singleHeaderOutput)
+            .containsEntry(
+                B3Propagator.COMBINED_HEADER, TRACE_ID + "-" + SPAN_ID + "-" + expectedFlag);
+
+        Map<String, String> multiHeaderOutput = new LinkedHashMap<>();
+        b3Propagator.inject(extracted, multiHeaderOutput, setter);
+        assertThat(multiHeaderOutput)
+            .doesNotContainKey(B3Propagator.DEBUG_HEADER)
+            .containsEntry(B3Propagator.SAMPLED_HEADER, expectedFlag);
+      }
+    }
+  }
+
+  @Test
+  void extract_NonDebugFlagsClearInheritedDebugContext() {
+    Context baseContext = Context.root().with(DEBUG_CONTEXT_KEY, true);
+    Map<String, String> input = new LinkedHashMap<>();
+    input.put(B3Propagator.TRACE_ID_HEADER, TRACE_ID);
+    input.put(B3Propagator.SPAN_ID_HEADER, SPAN_ID);
+    for (String flag : Arrays.asList(Common.FALSE_INT, "")) {
+      input.put(B3Propagator.DEBUG_HEADER, flag);
+      Context extracted = b3Propagator.extract(baseContext, input, getter);
+      assertThat(extracted.get(DEBUG_CONTEXT_KEY)).isFalse();
+      assertThat(getSpanContext(extracted).isSampled()).isFalse();
+    }
+  }
+
+  @Test
+  void extract_NoOrInvalidB3HeadersPreserveInheritedDebugContext() {
+    SpanContext span = Common.buildSpanContext(TRACE_ID, SPAN_ID, Common.TRUE_INT);
+    Context baseContext = withSpanContext(span, Context.root().with(DEBUG_CONTEXT_KEY, true));
+    for (Map<String, String> input :
+        Arrays.asList(
+            Collections.<String, String>emptyMap(),
+            Collections.singletonMap(B3Propagator.COMBINED_HEADER, "invalid"))) {
+      Context extracted = b3Propagator.extract(baseContext, input, getter);
+      assertThat(extracted.get(DEBUG_CONTEXT_KEY)).isTrue();
+      assertThat(getSpanContext(extracted)).isEqualTo(span);
+    }
   }
 
   @Test
