@@ -16,6 +16,7 @@ import io.opentelemetry.exporter.internal.marshal.StatelessMarshalerUtil;
 import io.opentelemetry.exporter.internal.otlp.AttributeKeyValueStatelessMarshaler;
 import io.opentelemetry.proto.trace.v1.internal.Span;
 import io.opentelemetry.sdk.trace.data.SpanData;
+import io.opentelemetry.sdk.trace.internal.ExtendedSpanData;
 import java.io.IOException;
 
 /** See {@link SpanMarshaler}. */
@@ -67,6 +68,9 @@ final class SpanStatelessMarshaler implements StatelessMarshaler<SpanData> {
         Span.FLAGS,
         SpanFlags.withParentIsRemoteFlags(
             span.getSpanContext().getTraceFlags(), span.getParentSpanContext().isRemote()));
+    if (span instanceof ExtendedSpanData) {
+      output.serializeStringWithContext(Span.TYPE, ((ExtendedSpanData) span).getType(), context);
+    }
   }
 
   @Override
@@ -119,6 +123,12 @@ final class SpanStatelessMarshaler implements StatelessMarshaler<SpanData> {
             Span.FLAGS,
             SpanFlags.withParentIsRemoteFlags(
                 span.getSpanContext().getTraceFlags(), span.getParentSpanContext().isRemote()));
+
+    if (span instanceof ExtendedSpanData) {
+      size +=
+          StatelessMarshalerUtil.sizeStringWithContext(
+              Span.TYPE, ((ExtendedSpanData) span).getType(), context);
+    }
 
     return size;
   }

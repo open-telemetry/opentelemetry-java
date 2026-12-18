@@ -86,7 +86,7 @@ val DEPENDENCIES = listOf(
   "io.opentelemetry.instrumentation:opentelemetry-resources:2.28.1-alpha",
   "io.opentelemetry.contrib:opentelemetry-aws-xray-propagator:1.63.0-alpha",
   "io.opentelemetry.semconv:opentelemetry-semconv-incubating:1.45.0-alpha",
-  "io.opentelemetry.proto:opentelemetry-proto:1.11.1-alpha",
+  "io.opentelemetry.proto:opentelemetry-proto:1.12.0-alpha",
   "io.opentracing:opentracing-api:0.33.0",
   "io.opentracing:opentracing-noop:0.33.0",
   "io.zipkin.brave:brave:6.3.1",
