@@ -65,9 +65,25 @@ public interface SpanExporter extends Closeable {
   }
 
   /**
-   * Called to export sampled {@code Span}s. Note that export operations can be performed
-   * simultaneously depending on the type of span processor being used. However, the {@link
-   * BatchSpanProcessor} will ensure that only one export can occur at a time.
+   * Returns whether this exporter controls admission of asynchronous exports.
+   *
+   * <p>By default, {@link BatchSpanProcessor} waits for each export to complete or time out. An
+   * exporter returning {@code true} allows the processor to submit the next batch as soon as {@link
+   * #export} returns, even if earlier results are still pending. The exporter must block the
+   * calling thread when it cannot accept another batch and complete each result when its export
+   * finishes. The processor still invokes {@code export} from a single worker. During flush and
+   * shutdown it waits up to the configured exporter timeout for all outstanding results together.
+   * This timeout does not interrupt a blocking call to {@code export}.
+   *
+   * @since 1.70.0
+   */
+  default boolean supportsExportBackpressure() {
+    return false;
+  }
+
+  /**
+   * Called to export sampled {@code Span}s. Export operations can overlap depending on the
+   * processor and {@link #supportsExportBackpressure()}.
    *
    * @param spans the collection of sampled Spans to be exported.
    * @return the result of the export, which is often an asynchronous operation.
@@ -77,8 +93,7 @@ public interface SpanExporter extends Closeable {
   /**
    * Exports the collection of sampled {@code Span}s that have not yet been exported. Note that
    * export operations can be performed simultaneously depending on the type of span processor being
-   * used. However, the {@link BatchSpanProcessor} will ensure that only one export can occur at a
-   * time.
+   * used. See {@link #supportsExportBackpressure()}.
    *
    * @return the result of the flush, which is often an asynchronous operation.
    */
