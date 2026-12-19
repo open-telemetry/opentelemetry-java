@@ -1,5 +1,5 @@
 val snapshot = true
-val apidiffBaselineVersion = "1.69.0"
+val apidiffBaselineVersion = "1.69.1"
 
 allprojects {
   var ver = "1.70.0"

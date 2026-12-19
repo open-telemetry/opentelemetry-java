@@ -6,7 +6,9 @@
 package io.opentelemetry.sdk;
 
 import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.incubator.trace.ExtendedSpanBuilder;
 import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanBuilder;
 import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.api.trace.TraceFlags;
 import io.opentelemetry.api.trace.TraceState;
@@ -19,6 +21,7 @@ import io.opentelemetry.sdk.trace.samplers.Sampler;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import javax.annotation.Nullable;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.Fork;
 import org.openjdk.jmh.annotations.Group;
@@ -38,7 +41,7 @@ import org.openjdk.jmh.annotations.Warmup;
  *
  * <ul>
  *   <li>{@link BenchmarkState#spanSize}: the size of the span, which is a composite of the number
- *       of attributes, events, and links attached to the span.
+ *       of attributes, events, and links attached to the span, and whether the span type is set.
  * </ul>
  *
  * <p>Each operation consists of recording {@link SpanRecordBenchmark#RECORDS_PER_INVOCATION} spans.
@@ -54,12 +57,15 @@ public class SpanRecordBenchmark {
   private static final int RECORDS_PER_INVOCATION = BenchmarkUtils.RECORDS_PER_INVOCATION;
   private static final int MAX_THREADS = 4;
   private static final int QUEUE_SIZE = RECORDS_PER_INVOCATION * MAX_THREADS;
+  // Longest span type in semantic conventions.
+  private static final String SPAN_TYPE = "dotnet.http.request.wait_for_connection.internal";
 
   @State(Scope.Benchmark)
   public static class BenchmarkState {
 
-    // Encode a variety of dimensions (# attributes, # events, # links) into a single enum to
-    // benchmark various shapes of spans without combinatorial explosion.
+    // Encode a variety of dimensions (# attributes, # events, # links, span type) into a single
+    // enum
+    // to benchmark various shapes of spans without combinatorial explosion.
     @Param SpanSize spanSize;
 
     SdkTracerProvider tracerProvider;
@@ -144,7 +150,11 @@ public class SpanRecordBenchmark {
 
   private static void record(BenchmarkState benchmarkState) {
     for (int i = 0; i < RECORDS_PER_INVOCATION; i++) {
-      Span span = benchmarkState.tracer.spanBuilder("test span name").startSpan();
+      SpanBuilder builder = benchmarkState.tracer.spanBuilder("test span name");
+      if (benchmarkState.spanSize.type != null) {
+        ((ExtendedSpanBuilder) builder).setType(benchmarkState.spanSize.type);
+      }
+      Span span = builder.startSpan();
       for (int j = 0; j < benchmarkState.attributeKeys.size(); j++) {
         span.setAttribute(
             benchmarkState.attributeKeys.get(j), benchmarkState.attributeValues.get(j));
@@ -160,18 +170,20 @@ public class SpanRecordBenchmark {
   }
 
   public enum SpanSize {
-    SMALL(0, 0, 0),
-    MEDIUM(10, 1, 0),
-    LARGE(100, 10, 5);
+    SMALL(0, 0, 0, null),
+    MEDIUM(10, 1, 0, SPAN_TYPE),
+    LARGE(100, 10, 5, SPAN_TYPE);
 
     private final int attributes;
     private final int events;
     private final int links;
+    @Nullable private final String type;
 
-    SpanSize(int attributes, int events, int links) {
+    SpanSize(int attributes, int events, int links, @Nullable String type) {
       this.attributes = attributes;
       this.events = events;
       this.links = links;
+      this.type = type;
     }
   }
 }

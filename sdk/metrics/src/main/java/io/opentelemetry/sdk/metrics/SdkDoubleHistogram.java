@@ -40,6 +40,14 @@ class SdkDoubleHistogram extends AbstractInstrument implements DoubleHistogram {
 
   @Override
   public void record(double value, Attributes attributes, Context context) {
+    if (attributes == null) {
+      ApiUsageLogger.logNullParam(DoubleHistogram.class, "record", "attributes");
+      return;
+    }
+    if (context == null) {
+      ApiUsageLogger.logNullParam(DoubleHistogram.class, "record", "context");
+      return;
+    }
     if (!validateNonNegative(value)) {
       return;
     }
