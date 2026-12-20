@@ -46,6 +46,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.annotation.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -114,10 +115,20 @@ class PeriodicMetricReaderTest {
 
   @Test
   void workerThreadFactory() throws Exception {
-    BlockingQueue<String> exportThreads = new LinkedBlockingQueue<>();
+    AtomicInteger factoryCalls = new AtomicInteger();
+    AtomicReference<Thread> workerThread = new AtomicReference<>();
+    AtomicReference<Thread> collectionThread = new AtomicReference<>();
+    AtomicReference<Thread> exportThread = new AtomicReference<>();
+    BlockingQueue<Boolean> exported = new LinkedBlockingQueue<>();
+    when(collectionRegistration.collectAllMetrics())
+        .thenAnswer(invocation -> {
+          collectionThread.set(Thread.currentThread());
+          return Collections.singletonList(METRIC_DATA);
+        });
     when(metricExporter.export(any()))
         .thenAnswer(invocation -> {
-          exportThreads.add(Thread.currentThread().getName());
+          exportThread.set(Thread.currentThread());
+          exported.add(true);
           return CompletableResultCode.ofSuccess();
         });
     when(metricExporter.flush()).thenReturn(CompletableResultCode.ofSuccess());
@@ -125,15 +136,131 @@ class PeriodicMetricReaderTest {
     PeriodicMetricReader reader =
         PeriodicMetricReader.builder(metricExporter)
             .setInterval(Duration.ofMillis(100))
-            .setWorkerThreadFactory(r -> new Thread(r, "managed-metrics-worker"))
+            .setWorkerThreadFactory(r -> {
+              factoryCalls.incrementAndGet();
+              Thread thread = new Thread(r, "managed-metrics-worker");
+              thread.setDaemon(true);
+              workerThread.set(thread);
+              return thread;
+            })
             .build();
+
+    // The factory is invoked once during construction, not at registration.
+    assertThat(factoryCalls.get()).isEqualTo(1);
+    Thread worker = workerThread.get();
+    assertThat(worker.getName()).isEqualTo("managed-metrics-worker");
 
     try {
       reader.register(collectionRegistration);
-      assertThat(exportThreads.poll(5, TimeUnit.SECONDS)).isEqualTo("managed-metrics-worker");
+      assertThat(exported.poll(5, TimeUnit.SECONDS)).isTrue();
+      // Both collection and export run on the thread returned by the factory.
+      assertThat(collectionThread.get()).isSameAs(worker);
+      assertThat(exportThread.get()).isSameAs(worker);
     } finally {
       reader.shutdown();
     }
+    // Successful shutdown terminates the worker.
+    worker.join(TimeUnit.SECONDS.toMillis(5));
+    assertThat(worker.isAlive()).isFalse();
+    assertThat(factoryCalls.get()).isEqualTo(1);
+  }
+
+  @Test
+  void workerThreadFactory_lastConfiguredFactoryWins() throws Exception {
+    AtomicInteger firstFactoryCalls = new AtomicInteger();
+    AtomicInteger secondFactoryCalls = new AtomicInteger();
+    AtomicReference<Thread> workerThread = new AtomicReference<>();
+    BlockingQueue<Boolean> exported = new LinkedBlockingQueue<>();
+    when(metricExporter.export(any()))
+        .thenAnswer(invocation -> {
+          exported.add(true);
+          return CompletableResultCode.ofSuccess();
+        });
+    when(metricExporter.flush()).thenReturn(CompletableResultCode.ofSuccess());
+    when(metricExporter.shutdown()).thenReturn(CompletableResultCode.ofSuccess());
+
+    PeriodicMetricReader reader =
+        PeriodicMetricReader.builder(metricExporter)
+            .setInterval(Duration.ofMillis(100))
+            .setWorkerThreadFactory(r -> {
+              firstFactoryCalls.incrementAndGet();
+              Thread thread = new Thread(r, "first-metrics-worker");
+              thread.setDaemon(true);
+              return thread;
+            })
+            .setWorkerThreadFactory(r -> {
+              secondFactoryCalls.incrementAndGet();
+              Thread thread = new Thread(r, "second-metrics-worker");
+              thread.setDaemon(true);
+              workerThread.set(thread);
+              return thread;
+            })
+            .build();
+
+    assertThat(firstFactoryCalls.get()).isEqualTo(0);
+    assertThat(secondFactoryCalls.get()).isEqualTo(1);
+    assertThat(workerThread.get().getName()).isEqualTo("second-metrics-worker");
+    try {
+      reader.register(collectionRegistration);
+      assertThat(exported.poll(5, TimeUnit.SECONDS)).isTrue();
+      assertThat(workerThread.get().isAlive()).isTrue();
+    } finally {
+      reader.shutdown();
+    }
+  }
+
+  @Test
+  void workerThreadFactory_returningNullFailsConstruction() {
+    assertThatThrownBy(() ->
+            PeriodicMetricReader.builder(metricExporter).setWorkerThreadFactory(r -> null).build())
+        .isInstanceOf(NullPointerException.class)
+        .hasMessage("workerThreadFactory.newThread() returned null");
+  }
+
+  @Test
+  void workerThreadFactory_throwingFactoryPropagatesFailure() {
+    IllegalStateException failure = new IllegalStateException("thread creation rejected");
+    assertThatThrownBy(() ->
+            PeriodicMetricReader.builder(metricExporter)
+                .setWorkerThreadFactory(r -> {
+                  throw failure;
+                })
+                .build())
+        .isSameAs(failure);
+  }
+
+  @Test
+  @Timeout(15)
+  void workerThreadFactory_externallyInterruptedWorkerTerminates() throws Exception {
+    AtomicReference<Thread> workerThread = new AtomicReference<>();
+    when(metricExporter.export(any())).thenReturn(CompletableResultCode.ofSuccess());
+    when(metricExporter.flush()).thenReturn(CompletableResultCode.ofSuccess());
+    when(metricExporter.shutdown()).thenReturn(CompletableResultCode.ofSuccess());
+    PeriodicMetricReader reader =
+        PeriodicMetricReader.builder(metricExporter)
+            .setInterval(Duration.ofSeconds(Integer.MAX_VALUE))
+            .setWorkerThreadFactory(r -> {
+              Thread thread = new Thread(r, "interruptible-metrics-worker");
+              thread.setDaemon(true);
+              workerThread.set(thread);
+              return thread;
+            })
+            .build();
+    reader.register(collectionRegistration);
+    assertThat(reader.forceFlush().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
+
+    Thread worker = workerThread.get();
+    worker.interrupt();
+    worker.join(TimeUnit.SECONDS.toMillis(5));
+    assertThat(worker.isAlive()).isFalse();
+
+    // The reader does not create a replacement worker, so subsequent flush requests never
+    // complete.
+    CompletableResultCode flushAfterInterrupt = reader.forceFlush();
+    assertThat(flushAfterInterrupt.join(200, TimeUnit.MILLISECONDS).isDone()).isFalse();
+
+    // Shutdown still completes, reporting failure because the final flush cannot run.
+    assertThat(reader.shutdown().join(10, TimeUnit.SECONDS).isSuccess()).isFalse();
   }
 
   @Test

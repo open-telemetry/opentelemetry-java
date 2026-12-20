@@ -36,7 +36,7 @@ public final class PeriodicMetricReaderBuilder {
 
   @Nullable private ScheduledExecutorService executor;
 
-  @Nullable private ThreadFactory workerThreadFactory;
+  @Nullable private ThreadFactory workerThreadFactoryOverride;
 
   private int maxExportBatchSize;
 
@@ -108,11 +108,17 @@ public final class PeriodicMetricReaderBuilder {
    * metrics. If unset, defaults to a daemon thread named {@code PeriodicMetricReader-worker}.
    *
    * <p>The provided factory is used as-is, so it is responsible for any thread naming, daemon, or
-   * context class loader settings.
+   * context class loader settings. It is invoked once during {@link #build()}; if it returns {@code
+   * null} or throws, construction fails.
+   *
+   * <p>Interrupting the worker thread terminates it, and the reader does not create a replacement
+   * worker.
+   *
+   * <p>Calling this method more than once overrides the previously configured factory.
    */
   public PeriodicMetricReaderBuilder setWorkerThreadFactory(ThreadFactory workerThreadFactory) {
     requireNonNull(workerThreadFactory, "workerThreadFactory");
-    this.workerThreadFactory = workerThreadFactory;
+    this.workerThreadFactoryOverride = workerThreadFactory;
     return this;
   }
 
@@ -138,10 +144,10 @@ public final class PeriodicMetricReaderBuilder {
       executor =
           Executors.newScheduledThreadPool(1, DaemonThreadFactory.create("PeriodicMetricReader"));
     }
-    ThreadFactory workerThreadFactory = this.workerThreadFactory;
-    if (workerThreadFactory == null) {
-      workerThreadFactory = DaemonThreadFactory.create("PeriodicMetricReader-worker");
-    }
+    ThreadFactory workerThreadFactory =
+        workerThreadFactoryOverride != null
+            ? workerThreadFactoryOverride
+            : DaemonThreadFactory.create("PeriodicMetricReader-worker");
     return new PeriodicMetricReader(
         metricExporter,
         intervalNanos,

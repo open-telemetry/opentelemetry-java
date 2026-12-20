@@ -5,6 +5,8 @@
 
 package io.opentelemetry.sdk.metrics.export;
 
+import static java.util.Objects.requireNonNull;
+
 import io.opentelemetry.api.metrics.MeterProvider;
 import io.opentelemetry.sdk.common.Clock;
 import io.opentelemetry.sdk.common.CompletableResultCode;
@@ -99,7 +101,10 @@ public final class PeriodicMetricReader implements MetricReader {
     this.scheduler = scheduler;
     this.maxExportBatchSize = maxExportBatchSize;
     this.internalTelemetryVersion = internalTelemetryVersion;
-    this.worker = workerThreadFactory.newThread(this::workerLoop);
+    this.worker =
+        requireNonNull(
+            workerThreadFactory.newThread(this::workerLoop),
+            "workerThreadFactory.newThread() returned null");
   }
 
   @Override
