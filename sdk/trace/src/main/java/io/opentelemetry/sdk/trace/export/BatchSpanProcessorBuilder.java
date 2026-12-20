@@ -79,8 +79,13 @@ public final class BatchSpanProcessorBuilder {
   }
 
   /**
-   * Sets the maximum time an export will be allowed to run before being cancelled. If unset,
-   * defaults to {@value DEFAULT_EXPORT_TIMEOUT_MILLIS}ms.
+   * Sets how long the processor waits for each export result. For exporters that {@link
+   * SpanExporter#managesExportAdmission() manage admission}, the timeout instead applies to all
+   * outstanding results together during flush or shutdown. A timed-out flush fails and later
+   * flushes and shutdown no longer wait for those results.
+   *
+   * <p>The timeout does not cancel exports or interrupt a blocking call to {@code export}. Zero
+   * disables the timeout. The default is {@value DEFAULT_EXPORT_TIMEOUT_MILLIS}ms.
    */
   public BatchSpanProcessorBuilder setExporterTimeout(long timeout, TimeUnit unit) {
     requireNonNull(unit, "unit");
@@ -90,8 +95,13 @@ public final class BatchSpanProcessorBuilder {
   }
 
   /**
-   * Sets the maximum time an export will be allowed to run before being cancelled. If unset,
-   * defaults to {@value DEFAULT_EXPORT_TIMEOUT_MILLIS}ms.
+   * Sets how long the processor waits for each export result. For exporters that {@link
+   * SpanExporter#managesExportAdmission() manage admission}, the timeout instead applies to all
+   * outstanding results together during flush or shutdown. A timed-out flush fails and later
+   * flushes and shutdown no longer wait for those results.
+   *
+   * <p>The timeout does not cancel exports or interrupt a blocking call to {@code export}. Zero
+   * disables the timeout. The default is {@value DEFAULT_EXPORT_TIMEOUT_MILLIS}ms.
    */
   public BatchSpanProcessorBuilder setExporterTimeout(Duration timeout) {
     requireNonNull(timeout, "timeout");

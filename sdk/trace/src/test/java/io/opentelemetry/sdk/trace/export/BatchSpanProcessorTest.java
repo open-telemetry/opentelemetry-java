@@ -21,6 +21,7 @@ import static org.mockito.Mockito.when;
 
 import io.github.netmikey.logunit.api.LogCapturer;
 import io.opentelemetry.api.internal.GuardedBy;
+import io.opentelemetry.api.metrics.MeterProvider;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.Tracer;
 import io.opentelemetry.internal.testing.slf4j.SuppressLogger;
@@ -35,6 +36,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -673,7 +675,7 @@ class BatchSpanProcessorTest {
 
   @Test
   void waitsForExportByDefault() throws InterruptedException {
-    assertThat(SpanExporter.noop().supportsExportBackpressure()).isFalse();
+    assertThat(SpanExporter.noop().managesExportAdmission()).isFalse();
     CompletableResultCode pending = new CompletableResultCode();
     CountDownLatch first = new CountDownLatch(1);
     CountDownLatch second = new CountDownLatch(1);
@@ -704,7 +706,7 @@ class BatchSpanProcessorTest {
   @Test
   void exporterControlsBackpressureAndFlushWaitsForOutstandingBatches()
       throws InterruptedException {
-    when(mockSpanExporter.supportsExportBackpressure()).thenReturn(true);
+    when(mockSpanExporter.managesExportAdmission()).thenReturn(true);
     CompletableResultCode first = new CompletableResultCode();
     CompletableResultCode second = new CompletableResultCode();
     List<Collection<SpanData>> batches = new ArrayList<>();
@@ -737,7 +739,7 @@ class BatchSpanProcessorTest {
 
   @Test
   void blockedExporterStopsAdmissionUntilCapacityReturns() throws InterruptedException {
-    when(mockSpanExporter.supportsExportBackpressure()).thenReturn(true);
+    when(mockSpanExporter.managesExportAdmission()).thenReturn(true);
     CountDownLatch started = new CountDownLatch(1);
     CountDownLatch capacity = new CountDownLatch(1);
     CompletableResultCode pending = new CompletableResultCode();
@@ -774,7 +776,7 @@ class BatchSpanProcessorTest {
 
   @Test
   void repeatedShutdownWaitsForOutstandingExport() throws InterruptedException {
-    when(mockSpanExporter.supportsExportBackpressure()).thenReturn(true);
+    when(mockSpanExporter.managesExportAdmission()).thenReturn(true);
     CompletableResultCode pending = new CompletableResultCode();
     CountDownLatch started = new CountDownLatch(1);
     when(mockSpanExporter.export(anyList()))
@@ -801,21 +803,111 @@ class BatchSpanProcessorTest {
   }
 
   @Test
-  void flushTimesOutWaitingForOutstandingExport() {
-    when(mockSpanExporter.supportsExportBackpressure()).thenReturn(true);
+  void timedOutExportDoesNotBlockLaterFlushes() {
+    when(mockSpanExporter.managesExportAdmission()).thenReturn(true);
     CompletableResultCode pending = new CompletableResultCode();
-    when(mockSpanExporter.export(anyList())).thenReturn(pending);
+    when(mockSpanExporter.export(anyList())).thenReturn(pending, CompletableResultCode.ofSuccess());
     BatchSpanProcessor processor =
         BatchSpanProcessor.builder(mockSpanExporter)
             .setExporterTimeout(10, TimeUnit.MILLISECONDS)
             .build();
     sdkTracerProvider = SdkTracerProvider.builder().addSpanProcessor(processor).build();
+    try {
+      createEndedSpan(SPAN_NAME_1);
+      CompletableResultCode flush = processor.forceFlush().join(10, TimeUnit.SECONDS);
+      assertThat(flush.isDone()).isTrue();
+      assertThat(flush.isSuccess()).isFalse();
+      createEndedSpan(SPAN_NAME_2);
+      assertThat(processor.forceFlush().join(10, TimeUnit.SECONDS).isSuccess()).isTrue();
+      verify(mockSpanExporter, times(2)).export(anyList());
+      assertThat(pending.isDone()).isFalse();
+    } finally {
+      pending.succeed();
+    }
+  }
+
+  @Test
+  void laterFlushCoversSpansQueuedDuringActiveFlush() throws InterruptedException {
+    when(mockSpanExporter.managesExportAdmission()).thenReturn(true);
+    CountDownLatch started = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    List<String> exported = new ArrayList<>();
+    when(mockSpanExporter.export(anyList()))
+        .thenAnswer(invocation -> {
+          Collection<SpanData> spans = invocation.getArgument(0);
+          for (SpanData span : spans) {
+            exported.add(span.getName());
+          }
+          started.countDown();
+          release.await(10, TimeUnit.SECONDS);
+          return CompletableResultCode.ofSuccess();
+        });
+    BatchSpanProcessor processor =
+        BatchSpanProcessor.builder(mockSpanExporter).setScheduleDelay(1, TimeUnit.MINUTES).build();
+    sdkTracerProvider = SdkTracerProvider.builder().addSpanProcessor(processor).build();
     createEndedSpan(SPAN_NAME_1);
-    CompletableResultCode flush = processor.forceFlush().join(10, TimeUnit.SECONDS);
-    pending.succeed();
-    assertThat(flush.isDone()).isTrue();
-    assertThat(flush.isSuccess()).isFalse();
-    assertThat(processor.forceFlush().join(10, TimeUnit.SECONDS).isSuccess()).isTrue();
+    CompletableResultCode first = processor.forceFlush();
+    CompletableResultCode second;
+    try {
+      assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
+      createEndedSpan(SPAN_NAME_2);
+      second = processor.forceFlush();
+      assertThat(second).isNotSameAs(first);
+    } finally {
+      release.countDown();
+    }
+    assertThat(first.join(10, TimeUnit.SECONDS).isSuccess()).isTrue();
+    assertThat(second.join(10, TimeUnit.SECONDS).isSuccess()).isTrue();
+    assertThat(exported).containsExactly(SPAN_NAME_1, SPAN_NAME_2);
+  }
+
+  @Test
+  void shutdownWaitsForAdmissionBeforeFinalDrain() throws Exception {
+    CountDownLatch entered = new CountDownLatch(1);
+    CountDownLatch resume = new CountDownLatch(1);
+    // The first queue metric is registered between admission and queue.offer().
+    BatchSpanProcessor processor =
+        BatchSpanProcessor.builder(mockSpanExporter)
+            .setMeterProvider(() -> {
+              entered.countDown();
+              try {
+                resume.await(10, TimeUnit.SECONDS);
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+              return MeterProvider.noop();
+            })
+            .build();
+    sdkTracerProvider = SdkTracerProvider.builder().addSpanProcessor(processor).build();
+    CompletableFuture<Void> producer =
+        CompletableFuture.runAsync(() -> createEndedSpan(SPAN_NAME_1));
+    CompletableResultCode shutdown;
+    try {
+      assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+      shutdown = processor.shutdown();
+      assertThat(shutdown.join(100, TimeUnit.MILLISECONDS).isDone()).isFalse();
+    } finally {
+      resume.countDown();
+    }
+    producer.get(10, TimeUnit.SECONDS);
+    assertThat(shutdown.join(10, TimeUnit.SECONDS).isSuccess()).isTrue();
+    createEndedSpan(SPAN_NAME_2);
+    verify(mockSpanExporter).export(anyList());
+    assertThat(processor.getQueue()).isEmpty();
+  }
+
+  @Test
+  void throwingExporterCompletesSharedShutdownExceptionally() {
+    IllegalStateException failure = new IllegalStateException("shutdown failed");
+    when(mockSpanExporter.shutdown()).thenThrow(failure);
+    BatchSpanProcessor processor = BatchSpanProcessor.builder(mockSpanExporter).build();
+    CompletableResultCode result = processor.shutdown().join(5, TimeUnit.SECONDS);
+    assertThat(result.isDone()).isTrue();
+    assertThat(result.isSuccess()).isFalse();
+    assertThat(result.getFailureThrowable()).isSameAs(failure);
+    assertThat(processor.shutdown()).isSameAs(result);
+    assertThat(processor.forceFlush()).isSameAs(result);
+    verify(mockSpanExporter).shutdown();
   }
 
   @Test

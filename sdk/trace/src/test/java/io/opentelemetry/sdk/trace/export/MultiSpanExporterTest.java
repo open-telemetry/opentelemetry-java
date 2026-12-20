@@ -32,6 +32,16 @@ class MultiSpanExporterTest {
       Collections.singletonList(TestUtils.makeBasicSpan());
 
   @Test
+  void allDelegatesMustManageAdmission() {
+    when(spanExporter1.managesExportAdmission()).thenReturn(true);
+    assertThat(SpanExporter.composite(spanExporter1, spanExporter2).managesExportAdmission())
+        .isFalse();
+    when(spanExporter2.managesExportAdmission()).thenReturn(true);
+    assertThat(SpanExporter.composite(spanExporter1, spanExporter2).managesExportAdmission())
+        .isTrue();
+  }
+
+  @Test
   void empty() {
     SpanExporter multiSpanExporter = SpanExporter.composite(Collections.emptyList());
     multiSpanExporter.export(SPAN_LIST);
