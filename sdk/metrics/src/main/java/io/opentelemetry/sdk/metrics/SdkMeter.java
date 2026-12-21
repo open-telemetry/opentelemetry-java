@@ -35,7 +35,7 @@ import io.opentelemetry.sdk.metrics.internal.state.MetricStorageRegistry;
 import io.opentelemetry.sdk.metrics.internal.state.SdkObservableMeasurement;
 import io.opentelemetry.sdk.metrics.internal.state.SynchronousMetricStorage;
 import io.opentelemetry.sdk.metrics.internal.state.WriteableMetricStorage;
-import io.opentelemetry.sdk.metrics.internal.view.RegisteredView;
+import io.opentelemetry.sdk.metrics.internal.view.ResolvedStream;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -301,24 +301,21 @@ final class SdkMeter implements Meter {
         readerStorageRegistries.entrySet()) {
       RegisteredReader reader = entry.getKey();
       MetricStorageRegistry registry = entry.getValue();
-      for (RegisteredView registeredView :
+      for (ResolvedStream stream :
           reader.getViewRegistry().findViews(instrument, getInstrumentationScopeInfo())) {
-        if (Aggregation.drop() == registeredView.getView().getAggregation()) {
+        if (Aggregation.drop() == stream.getView().getAggregation()) {
           continue;
         }
-        SynchronousMetricStorage storage =
+        registeredStorages.add(
             registry.register(
                 SynchronousMetricStorage.create(
                     reader,
-                    registeredView,
+                    stream,
                     meterProviderSharedState.getClock(),
                     instrument,
                     meterProviderSharedState.getExemplarFilter(),
                     meterEnabled,
-                    getContextScopedAttributesFilter()));
-        if (!registeredStorages.contains(storage)) {
-          registeredStorages.add(storage);
-        }
+                    getContextScopedAttributesFilter())));
       }
     }
 
@@ -338,23 +335,20 @@ final class SdkMeter implements Meter {
         readerStorageRegistries.entrySet()) {
       RegisteredReader reader = entry.getKey();
       MetricStorageRegistry registry = entry.getValue();
-      for (RegisteredView registeredView :
+      for (ResolvedStream stream :
           reader.getViewRegistry().findViews(instrumentDescriptor, getInstrumentationScopeInfo())) {
-        if (Aggregation.drop() == registeredView.getView().getAggregation()) {
+        if (Aggregation.drop() == stream.getView().getAggregation()) {
           continue;
         }
-        AsynchronousMetricStorage<?> storage =
+        registeredStorages.add(
             registry.register(
                 AsynchronousMetricStorage.create(
                     reader,
-                    registeredView,
+                    stream,
                     meterProviderSharedState.getClock(),
                     instrumentDescriptor,
                     meterProviderSharedState.getExemplarFilter(),
-                    meterEnabled));
-        if (!registeredStorages.contains(storage)) {
-          registeredStorages.add(storage);
-        }
+                    meterEnabled)));
       }
     }
 

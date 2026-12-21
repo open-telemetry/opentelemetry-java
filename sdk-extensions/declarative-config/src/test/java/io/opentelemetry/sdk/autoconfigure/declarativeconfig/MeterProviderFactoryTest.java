@@ -31,12 +31,19 @@ import io.opentelemetry.sdk.common.internal.ScopeConfiguratorBuilder;
 import io.opentelemetry.sdk.metrics.ExemplarFilter;
 import io.opentelemetry.sdk.metrics.InstrumentSelector;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
-import io.opentelemetry.sdk.metrics.View;
+import io.opentelemetry.sdk.metrics.data.MetricData;
 import io.opentelemetry.sdk.metrics.export.PeriodicMetricReader;
 import io.opentelemetry.sdk.metrics.internal.MeterConfig;
+import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
+import io.opentelemetry.sdk.metrics.internal.aggregator.ExplicitBucketHistogramUtils;
+import io.opentelemetry.sdk.metrics.internal.view.StreamConfig;
 import io.opentelemetry.sdk.metrics.internal.view.ViewMatchingMode;
+import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
+import java.io.ByteArrayInputStream;
 import java.io.Closeable;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.stream.Stream;
@@ -45,6 +52,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class MeterProviderFactoryTest {
 
@@ -118,21 +126,67 @@ class MeterProviderFactoryTest {
                                     .setConfig(
                                         new ExperimentalMeterConfigModel().setEnabled(true)))))
                 .setExemplarFilter(ExemplarFilterModel.ALWAYS_ON),
-            setMeterConfigurator(
-                    SdkMeterProvider.builder(),
-                    ScopeConfigurator.<MeterConfig>builder()
-                        .setDefault(MeterConfig.disabled())
-                        .addCondition(
-                            ScopeConfiguratorBuilder.nameMatchesGlob("foo"), MeterConfig.enabled())
-                        .build())
-                .setExemplarFilter(ExemplarFilter.alwaysOn())
-                .registerMetricReader(
-                    PeriodicMetricReader.builder(
-                            OtlpHttpMetricExporter.builder().setComponentLoader(context).build())
-                        .build())
-                .registerView(
+            SdkMeterProviderUtil.registerStream(
+                    setMeterConfigurator(
+                            SdkMeterProvider.builder(),
+                            ScopeConfigurator.<MeterConfig>builder()
+                                .setDefault(MeterConfig.disabled())
+                                .addCondition(
+                                    ScopeConfiguratorBuilder.nameMatchesGlob("foo"),
+                                    MeterConfig.enabled())
+                                .build())
+                        .setExemplarFilter(ExemplarFilter.alwaysOn())
+                        .registerMetricReader(
+                            PeriodicMetricReader.builder(
+                                    OtlpHttpMetricExporter.builder()
+                                        .setComponentLoader(context)
+                                        .build())
+                                .build()),
                     InstrumentSelector.builder().setName("instrument-name").build(),
-                    View.builder().setName("stream-name").build())
+                    StreamConfig.builder().setName("stream-name").build())
                 .build()));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void composeYamlViews(boolean resetAggregation) {
+    String yaml =
+        "file_format: \"1.2\"\n"
+            + "meter_provider:\n"
+            + "  view_matching_mode/development: composable\n"
+            + "  views:\n"
+            + "    - selector: {instrument_name: duration}\n"
+            + "      stream:\n"
+            + "        aggregation:\n"
+            + "          explicit_bucket_histogram: {boundaries: [0.1, 0.3]}\n"
+            + "    - selector: {instrument_name: duration}\n"
+            + "      stream:\n"
+            + "        name: latency\n"
+            + (resetAggregation ? "        aggregation: {default: {}}\n" : "");
+    MeterProviderModel model =
+        DeclarativeConfiguration.parse(
+                new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)))
+            .getMeterProvider();
+    InMemoryMetricReader reader = InMemoryMetricReader.create();
+    SdkMeterProvider provider =
+        MeterProviderFactory.getInstance()
+            .create(model, context)
+            .registerMetricReader(reader)
+            .build();
+    cleanup.addCloseable(provider);
+
+    provider.get("test").histogramBuilder("duration").build().record(0.2);
+    Collection<MetricData> metrics = reader.collectAllMetrics();
+    assertThat(metrics).hasSize(1);
+    MetricData metric = metrics.iterator().next();
+    assertThat(metric.getName()).isEqualTo("latency");
+    List<Double> boundaries =
+        metric.getHistogramData().getPoints().iterator().next().getBoundaries();
+    if (resetAggregation) {
+      assertThat(boundaries)
+          .isEqualTo(ExplicitBucketHistogramUtils.DEFAULT_HISTOGRAM_BUCKET_BOUNDARIES);
+    } else {
+      assertThat(boundaries).containsExactly(0.1, 0.3);
+    }
   }
 }

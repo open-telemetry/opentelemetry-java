@@ -17,8 +17,8 @@ import io.opentelemetry.sdk.metrics.internal.MeterConfig;
 import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
 import io.opentelemetry.sdk.metrics.internal.debug.SourceInfo;
 import io.opentelemetry.sdk.metrics.internal.exemplar.ExemplarFilterInternal;
-import io.opentelemetry.sdk.metrics.internal.view.AttributesFilters;
 import io.opentelemetry.sdk.metrics.internal.view.RegisteredView;
+import io.opentelemetry.sdk.metrics.internal.view.StreamConfig;
 import io.opentelemetry.sdk.metrics.internal.view.ViewMatchingMode;
 import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
@@ -167,17 +167,22 @@ public final class SdkMeterProviderBuilder {
   public SdkMeterProviderBuilder registerView(InstrumentSelector selector, View view) {
     Objects.requireNonNull(selector, "selector");
     Objects.requireNonNull(view, "view");
-    registeredViews.add(
-        RegisteredView.create(
-            selector,
-            view,
-            AttributesFilters.byKeyName(view.getAttributeFilter()),
-            view.getCardinalityLimit(),
-            SourceInfo.fromCurrentStack(),
-            view.getEnabled(),
-            view.getExplicitAggregation(),
-            view.getExplicitAttributeFilter(),
-            view.getExplicitCardinalityLimit()));
+    // Legacy views have already applied defaults. Treat those values as explicit, since a caller
+    // may have deliberately selected the default to override an earlier matching view.
+    return registerStream(
+        selector,
+        StreamConfig.builder()
+            .setName(view.getName())
+            .setDescription(view.getDescription())
+            .setAggregation(view.getAggregation())
+            .setAttributeFilter(view.getAttributeFilter())
+            .setCardinalityLimit(view.getCardinalityLimit())
+            .setEnabled(view.getEnabled())
+            .build());
+  }
+
+  SdkMeterProviderBuilder registerStream(InstrumentSelector selector, StreamConfig config) {
+    registeredViews.add(RegisteredView.create(selector, config, SourceInfo.fromCurrentStack()));
     return this;
   }
 

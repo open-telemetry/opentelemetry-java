@@ -6,8 +6,8 @@
 package io.opentelemetry.sdk.metrics.internal.view;
 
 import static io.opentelemetry.api.common.AttributeKey.stringKey;
-import static io.opentelemetry.sdk.metrics.internal.view.ViewRegistry.DEFAULT_REGISTERED_VIEW;
-import static io.opentelemetry.sdk.metrics.internal.view.ViewRegistry.DROP_REGISTERED_VIEW;
+import static io.opentelemetry.sdk.metrics.internal.view.ViewRegistry.DEFAULT_STREAM;
+import static io.opentelemetry.sdk.metrics.internal.view.ViewRegistry.DROP_STREAM;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.netmikey.logunit.api.LogCapturer;
@@ -17,15 +17,15 @@ import io.opentelemetry.api.common.AttributesBuilder;
 import io.opentelemetry.internal.testing.slf4j.SuppressLogger;
 import io.opentelemetry.sdk.common.InstrumentationScopeInfo;
 import io.opentelemetry.sdk.metrics.Aggregation;
+import io.opentelemetry.sdk.metrics.ExplicitBucketHistogramOptions;
 import io.opentelemetry.sdk.metrics.InstrumentSelector;
 import io.opentelemetry.sdk.metrics.InstrumentType;
 import io.opentelemetry.sdk.metrics.InstrumentValueType;
 import io.opentelemetry.sdk.metrics.View;
-import io.opentelemetry.sdk.metrics.ViewBuilder;
-import io.opentelemetry.sdk.metrics.ViewTestUtil;
 import io.opentelemetry.sdk.metrics.export.CardinalityLimitSelector;
 import io.opentelemetry.sdk.metrics.export.DefaultAggregationSelector;
 import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
+import io.opentelemetry.sdk.metrics.internal.debug.SourceInfo;
 import io.opentelemetry.sdk.metrics.internal.descriptor.Advice;
 import io.opentelemetry.sdk.metrics.internal.descriptor.InstrumentDescriptor;
 import java.util.Arrays;
@@ -51,8 +51,9 @@ class ViewRegistryTest {
           .setSchemaUrl("schema_url")
           .build();
 
-  private static RegisteredView registeredView(InstrumentSelector instrumentSelector, View view) {
-    return ViewTestUtil.createRegisteredView(instrumentSelector, view);
+  private static RegisteredView registeredView(
+      InstrumentSelector instrumentSelector, StreamConfig config) {
+    return RegisteredView.create(instrumentSelector, config, SourceInfo.noSourceInfo());
   }
 
   @Test
@@ -60,7 +61,7 @@ class ViewRegistryTest {
     RegisteredView registeredView =
         registeredView(
             InstrumentSelector.builder().setType(InstrumentType.COUNTER).build(),
-            View.builder().setDescription("description").build());
+            StreamConfig.builder().setDescription("description").build());
     ViewRegistry viewRegistry =
         ViewRegistry.create(
             DefaultAggregationSelector.getDefault(),
@@ -73,7 +74,8 @@ class ViewRegistryTest {
                 InstrumentDescriptor.create(
                     "", "", "", InstrumentType.COUNTER, InstrumentValueType.LONG, Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(registeredView));
+        .extracting(ResolvedStream::getView)
+        .containsExactly(View.builder().setDescription("description").build());
     // this one doesn't match, so it gets the default still.
     assertThat(
             viewRegistry.findViews(
@@ -85,7 +87,7 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(DEFAULT_REGISTERED_VIEW));
+        .isEqualTo(Collections.singletonList(DEFAULT_STREAM));
 
     assertThat(logs.getEvents()).hasSize(0);
   }
@@ -95,7 +97,7 @@ class ViewRegistryTest {
     RegisteredView registeredView =
         registeredView(
             InstrumentSelector.builder().setUnit("ms").build(),
-            View.builder().setDescription("description").build());
+            StreamConfig.builder().setDescription("description").build());
     ViewRegistry viewRegistry =
         ViewRegistry.create(
             DefaultAggregationSelector.getDefault(),
@@ -108,7 +110,8 @@ class ViewRegistryTest {
                 InstrumentDescriptor.create(
                     "", "", "ms", InstrumentType.COUNTER, InstrumentValueType.LONG, Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(registeredView));
+        .extracting(ResolvedStream::getView)
+        .containsExactly(View.builder().setDescription("description").build());
     // this one doesn't match, so it gets the default still.
     assertThat(
             viewRegistry.findViews(
@@ -120,7 +123,7 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(DEFAULT_REGISTERED_VIEW));
+        .isEqualTo(Collections.singletonList(DEFAULT_STREAM));
 
     assertThat(logs.getEvents()).hasSize(0);
   }
@@ -130,7 +133,7 @@ class ViewRegistryTest {
     RegisteredView registeredView =
         registeredView(
             InstrumentSelector.builder().setName("overridden").build(),
-            View.builder().setDescription("description").build());
+            StreamConfig.builder().setDescription("description").build());
     ViewRegistry viewRegistry =
         ViewRegistry.create(
             DefaultAggregationSelector.getDefault(),
@@ -148,7 +151,8 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(registeredView));
+        .extracting(ResolvedStream::getView)
+        .containsExactly(View.builder().setDescription("description").build());
     // this one doesn't match, so it gets the default still.
     assertThat(
             viewRegistry.findViews(
@@ -160,7 +164,7 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(DEFAULT_REGISTERED_VIEW));
+        .isEqualTo(Collections.singletonList(DEFAULT_STREAM));
 
     assertThat(logs.getEvents()).hasSize(0);
   }
@@ -170,11 +174,11 @@ class ViewRegistryTest {
     RegisteredView registeredView1 =
         registeredView(
             InstrumentSelector.builder().setName("overridden").build(),
-            View.builder().setAggregation(Aggregation.explicitBucketHistogram()).build());
+            StreamConfig.builder().setAggregation(Aggregation.explicitBucketHistogram()).build());
     RegisteredView registeredView2 =
         registeredView(
             InstrumentSelector.builder().setName("*").build(),
-            View.builder().setAggregation(Aggregation.sum()).build());
+            StreamConfig.builder().setAggregation(Aggregation.sum()).build());
 
     ViewRegistry viewRegistry =
         ViewRegistry.create(
@@ -193,7 +197,9 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Arrays.asList(registeredView1, registeredView2));
+        .extracting(ResolvedStream::getView)
+        .extracting(View::getAggregation)
+        .containsExactly(Aggregation.explicitBucketHistogram(), Aggregation.sum());
     assertThat(
             viewRegistry.findViews(
                 InstrumentDescriptor.create(
@@ -204,7 +210,8 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(registeredView2));
+        .extracting(ResolvedStream::getView)
+        .containsExactly(View.builder().setAggregation(Aggregation.sum()).build());
 
     assertThat(logs.getEvents()).hasSize(0);
   }
@@ -217,7 +224,7 @@ class ViewRegistryTest {
                 .setType(InstrumentType.COUNTER)
                 .setName("overrides")
                 .build(),
-            View.builder().setAggregation(Aggregation.explicitBucketHistogram()).build());
+            StreamConfig.builder().setAggregation(Aggregation.explicitBucketHistogram()).build());
     ViewRegistry viewRegistry =
         ViewRegistry.create(
             DefaultAggregationSelector.getDefault(),
@@ -235,7 +242,9 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(registeredView));
+        .extracting(ResolvedStream::getView)
+        .containsExactly(
+            View.builder().setAggregation(Aggregation.explicitBucketHistogram()).build());
     // this one doesn't match, so it gets the default still.
     assertThat(
             viewRegistry.findViews(
@@ -247,7 +256,7 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(DEFAULT_REGISTERED_VIEW));
+        .isEqualTo(Collections.singletonList(DEFAULT_STREAM));
     // this one doesn't match, so it gets the default still.
     assertThat(
             viewRegistry.findViews(
@@ -259,7 +268,7 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(DEFAULT_REGISTERED_VIEW));
+        .isEqualTo(Collections.singletonList(DEFAULT_STREAM));
 
     assertThat(logs.getEvents()).hasSize(0);
   }
@@ -270,7 +279,7 @@ class ViewRegistryTest {
     RegisteredView registeredView =
         registeredView(
             InstrumentSelector.builder().setName("overridden").build(),
-            View.builder().setDescription("description").build());
+            StreamConfig.builder().setDescription("description").build());
     // Configure a default aggregation selector that defaults to exponential histogram aggregation
     // for histogram and gauge instruments. Note, gauges are incompatible with exponential
     // histograms.
@@ -299,7 +308,7 @@ class ViewRegistryTest {
                     InstrumentValueType.DOUBLE,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(DEFAULT_REGISTERED_VIEW));
+        .isEqualTo(Collections.singletonList(DEFAULT_STREAM));
     // Histogram instrument named overridden should match the registered view, for which the
     // aggregation is explicit bucket histogram
     assertThat(
@@ -312,7 +321,8 @@ class ViewRegistryTest {
                     InstrumentValueType.DOUBLE,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(registeredView));
+        .extracting(ResolvedStream::getView)
+        .containsExactly(View.builder().setDescription("description").build());
     // Histogram instrument named default should match no views, and should receive a default view
     // with the exponential histogram aggregation as dictated by the default aggregation
     // selector
@@ -326,13 +336,9 @@ class ViewRegistryTest {
                     InstrumentValueType.DOUBLE,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(
-            Collections.singletonList(
-                registeredView(
-                    InstrumentSelector.builder().setName("*").build(),
-                    View.builder()
-                        .setAggregation(Aggregation.base2ExponentialBucketHistogram())
-                        .build())));
+        .extracting(ResolvedStream::getView)
+        .extracting(View::getAggregation)
+        .containsExactly(Aggregation.base2ExponentialBucketHistogram());
     // At this point, no warning logs should have been produced.
     assertThat(logs.getEvents()).hasSize(0);
     // Gauge instrument matches no views, and should receive a default view with the exponential
@@ -348,7 +354,7 @@ class ViewRegistryTest {
                     InstrumentValueType.DOUBLE,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(DEFAULT_REGISTERED_VIEW));
+        .isEqualTo(Collections.singletonList(DEFAULT_STREAM));
     logs.assertContains(
         "Instrument default aggregation base2_exponential_bucket_histogram is incompatible with instrument default of type OBSERVABLE_GAUGE");
   }
@@ -359,7 +365,7 @@ class ViewRegistryTest {
     RegisteredView registeredView =
         registeredView(
             InstrumentSelector.builder().setType(InstrumentType.OBSERVABLE_COUNTER).build(),
-            View.builder().setAggregation(Aggregation.explicitBucketHistogram()).build());
+            StreamConfig.builder().setAggregation(Aggregation.explicitBucketHistogram()).build());
     ViewRegistry viewRegistry =
         ViewRegistry.create(
             DefaultAggregationSelector.getDefault(),
@@ -377,7 +383,7 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(DEFAULT_REGISTERED_VIEW));
+        .isEqualTo(Collections.singletonList(DEFAULT_STREAM));
 
     logs.assertContains(
         "View aggregation explicit_bucket_histogram is incompatible with instrument test of type OBSERVABLE_COUNTER");
@@ -391,7 +397,7 @@ class ViewRegistryTest {
                 InstrumentDescriptor.create(
                     "", "", "", InstrumentType.COUNTER, InstrumentValueType.LONG, Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(DEFAULT_REGISTERED_VIEW));
+        .isEqualTo(Collections.singletonList(DEFAULT_STREAM));
     assertThat(
             viewRegistry.findViews(
                 InstrumentDescriptor.create(
@@ -402,13 +408,13 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(DEFAULT_REGISTERED_VIEW));
+        .isEqualTo(Collections.singletonList(DEFAULT_STREAM));
     assertThat(
             viewRegistry.findViews(
                 InstrumentDescriptor.create(
                     "", "", "", InstrumentType.HISTOGRAM, InstrumentValueType.LONG, Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(DEFAULT_REGISTERED_VIEW));
+        .isEqualTo(Collections.singletonList(DEFAULT_STREAM));
     assertThat(
             viewRegistry.findViews(
                 InstrumentDescriptor.create(
@@ -419,7 +425,7 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(DEFAULT_REGISTERED_VIEW));
+        .isEqualTo(Collections.singletonList(DEFAULT_STREAM));
     assertThat(
             viewRegistry.findViews(
                 InstrumentDescriptor.create(
@@ -430,7 +436,7 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(DEFAULT_REGISTERED_VIEW));
+        .isEqualTo(Collections.singletonList(DEFAULT_STREAM));
     assertThat(
             viewRegistry.findViews(
                 InstrumentDescriptor.create(
@@ -441,7 +447,7 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(DEFAULT_REGISTERED_VIEW));
+        .isEqualTo(Collections.singletonList(DEFAULT_STREAM));
 
     assertThat(logs.getEvents()).hasSize(0);
   }
@@ -459,7 +465,7 @@ class ViewRegistryTest {
     RegisteredView registeredView =
         registeredView(
             InstrumentSelector.builder().setName("test").build(),
-            View.builder().setDescription("view applied").build());
+            StreamConfig.builder().setDescription("view applied").build());
     ViewRegistry viewRegistry =
         ViewRegistry.create(
             aggregationSelector,
@@ -480,7 +486,8 @@ class ViewRegistryTest {
                         .setAttributes(Arrays.asList(stringKey("key1"), stringKey("key2")))
                         .build()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(registeredView));
+        .extracting(ResolvedStream::getView)
+        .containsExactly(View.builder().setDescription("view applied").build());
 
     // If there is no matching view and attributes advice was defined, use it
     assertThat(
@@ -528,29 +535,30 @@ class ViewRegistryTest {
                     InstrumentValueType.DOUBLE,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(DEFAULT_REGISTERED_VIEW));
+        .isEqualTo(Collections.singletonList(DEFAULT_STREAM));
   }
 
   @Test
   @SuppressLogger(ViewRegistry.class)
   void findViews_OptInAndViewEnabled() {
-    ViewBuilder enabledViewBuilder = View.builder().setDescription("enabled view");
-    SdkMeterProviderUtil.setEnabled(enabledViewBuilder, /* enabled= */ true);
+    StreamConfig.Builder enabledViewBuilder = StreamConfig.builder().setDescription("enabled view");
+    enabledViewBuilder.setEnabled(true);
     RegisteredView enabledView =
         registeredView(
             InstrumentSelector.builder().setName("opt_in_enabled").build(),
             enabledViewBuilder.build());
 
-    ViewBuilder disabledViewBuilder = View.builder().setAggregation(Aggregation.sum());
-    SdkMeterProviderUtil.setEnabled(disabledViewBuilder, /* enabled= */ false);
+    StreamConfig.Builder disabledViewBuilder =
+        StreamConfig.builder().setAggregation(Aggregation.sum());
+    disabledViewBuilder.setEnabled(false);
     RegisteredView disabledView =
         registeredView(
             InstrumentSelector.builder().setName("disabled_by_view").build(),
             disabledViewBuilder.build());
 
-    ViewBuilder incompatibleDisabledViewBuilder =
-        View.builder().setAggregation(Aggregation.explicitBucketHistogram());
-    SdkMeterProviderUtil.setEnabled(incompatibleDisabledViewBuilder, /* enabled= */ false);
+    StreamConfig.Builder incompatibleDisabledViewBuilder =
+        StreamConfig.builder().setAggregation(Aggregation.explicitBucketHistogram());
+    incompatibleDisabledViewBuilder.setEnabled(false);
     RegisteredView incompatibleDisabledView =
         registeredView(
             InstrumentSelector.builder().setName("incompatible_disabled").build(),
@@ -559,7 +567,7 @@ class ViewRegistryTest {
     RegisteredView unsetEnabledView =
         registeredView(
             InstrumentSelector.builder().setName("opt_in_unset_view").build(),
-            View.builder().setAggregation(Aggregation.sum()).build());
+            StreamConfig.builder().setAggregation(Aggregation.sum()).build());
 
     ViewRegistry viewRegistry =
         ViewRegistry.create(
@@ -568,7 +576,7 @@ class ViewRegistryTest {
             Arrays.asList(enabledView, disabledView, incompatibleDisabledView, unsetEnabledView),
             ViewMatchingMode.INDEPENDENT);
 
-    // OptIn instrument with no matching view gets DROP_REGISTERED_VIEW
+    // OptIn instrument with no matching view gets DROP_STREAM
     assertThat(
             viewRegistry.findViews(
                 InstrumentDescriptor.create(
@@ -579,7 +587,7 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.builder().setOptIn(true).build()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(DROP_REGISTERED_VIEW));
+        .isEqualTo(Collections.singletonList(DROP_STREAM));
 
     // OptIn instrument matching a view with enabled=true is enabled
     assertThat(
@@ -592,7 +600,11 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.builder().setOptIn(true).build()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(enabledView));
+        .extracting(ResolvedStream::getView)
+        .containsExactly(
+            SdkMeterProviderUtil.setEnabled(
+                    View.builder().setDescription("enabled view"), /* enabled= */ true)
+                .build());
 
     // OptIn instrument matching a view without enabled=true gets drop aggregation
     assertThat(
@@ -636,18 +648,18 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(DEFAULT_REGISTERED_VIEW));
+        .isEqualTo(Collections.singletonList(DEFAULT_STREAM));
     logs.assertContains(
         "View aggregation explicit_bucket_histogram is incompatible with instrument incompatible_disabled of type OBSERVABLE_COUNTER");
   }
 
-  private static void assertAdviceFilter(RegisteredView view, AttributeKey<?>... expectedKeys) {
+  private static void assertAdviceFilter(ResolvedStream view, AttributeKey<?>... expectedKeys) {
     assertThat(view)
         .as("is the same as the default view, except the attributes filter")
         .usingRecursiveComparison()
         .withStrictTypeChecking()
         .ignoringFields("attributesFilter")
-        .isEqualTo(DEFAULT_REGISTERED_VIEW);
+        .isEqualTo(DEFAULT_STREAM);
     // The advice filter uses FilteredAttributes.create under the hood; verify by applying it to a
     // superset of attributes and checking the retained keys.
     AttributesBuilder builder = Attributes.builder();
@@ -666,7 +678,7 @@ class ViewRegistryTest {
     RegisteredView registeredView =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder().setDescription("custom description").build());
+            StreamConfig.builder().setDescription("custom description").build());
     ViewRegistry viewRegistry =
         ViewRegistry.create(
             DefaultAggregationSelector.getDefault(),
@@ -674,7 +686,7 @@ class ViewRegistryTest {
             Collections.singletonList(registeredView),
             ViewMatchingMode.COMPOSABLE);
 
-    List<RegisteredView> views =
+    List<ResolvedStream> views =
         viewRegistry.findViews(
             InstrumentDescriptor.create(
                 "my_counter",
@@ -695,7 +707,7 @@ class ViewRegistryTest {
     RegisteredView view1 =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder()
+            StreamConfig.builder()
                 .setDescription("description 1")
                 .setCardinalityLimit(100)
                 .setAggregation(Aggregation.sum())
@@ -703,7 +715,10 @@ class ViewRegistryTest {
     RegisteredView view2 =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder().setDescription("description 2").setCardinalityLimit(500).build());
+            StreamConfig.builder()
+                .setDescription("description 2")
+                .setCardinalityLimit(500)
+                .build());
 
     ViewRegistry viewRegistry =
         ViewRegistry.create(
@@ -712,7 +727,7 @@ class ViewRegistryTest {
             Arrays.asList(view1, view2),
             ViewMatchingMode.COMPOSABLE);
 
-    List<RegisteredView> views =
+    List<ResolvedStream> views =
         viewRegistry.findViews(
             InstrumentDescriptor.create(
                 "my_counter",
@@ -734,14 +749,15 @@ class ViewRegistryTest {
     RegisteredView policyView =
         registeredView(
             InstrumentSelector.builder().setName("*").build(),
-            View.builder()
-                .setAttributeFilter(new HashSet<>(Arrays.asList("keep1", "keep2", "keep3")))
+            StreamConfig.builder()
+                .setAttributeFilter(
+                    new HashSet<>(Arrays.asList("keep1", "keep2", "keep3"))::contains)
                 .build());
     RegisteredView serviceView =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder()
-                .setAttributeFilter(new HashSet<>(Arrays.asList("keep1", "keep2")))
+            StreamConfig.builder()
+                .setAttributeFilter(new HashSet<>(Arrays.asList("keep1", "keep2"))::contains)
                 .build());
 
     ViewRegistry viewRegistry =
@@ -751,7 +767,7 @@ class ViewRegistryTest {
             Arrays.asList(policyView, serviceView),
             ViewMatchingMode.COMPOSABLE);
 
-    List<RegisteredView> views =
+    List<ResolvedStream> views =
         viewRegistry.findViews(
             InstrumentDescriptor.create(
                 "my_counter",
@@ -779,7 +795,9 @@ class ViewRegistryTest {
     RegisteredView view =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder().setAttributeFilter(Collections.singleton("custom_key")).build());
+            StreamConfig.builder()
+                .setAttributeFilter(Collections.singleton("custom_key")::contains)
+                .build());
 
     ViewRegistry viewRegistry =
         ViewRegistry.create(
@@ -788,7 +806,7 @@ class ViewRegistryTest {
             Collections.singletonList(view),
             ViewMatchingMode.COMPOSABLE);
 
-    List<RegisteredView> views =
+    List<ResolvedStream> views =
         viewRegistry.findViews(
             InstrumentDescriptor.create(
                 "my_counter",
@@ -813,7 +831,7 @@ class ViewRegistryTest {
     RegisteredView view =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder().setDescription("custom description").build());
+            StreamConfig.builder().setDescription("custom description").build());
 
     ViewRegistry viewRegistry =
         ViewRegistry.create(
@@ -822,7 +840,7 @@ class ViewRegistryTest {
             Collections.singletonList(view),
             ViewMatchingMode.COMPOSABLE);
 
-    List<RegisteredView> views =
+    List<ResolvedStream> views =
         viewRegistry.findViews(
             InstrumentDescriptor.create(
                 "my_counter",
@@ -847,11 +865,11 @@ class ViewRegistryTest {
     RegisteredView validView =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder().setAggregation(Aggregation.sum()).build());
+            StreamConfig.builder().setAggregation(Aggregation.sum()).build());
     RegisteredView invalidView =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder().setAggregation(Aggregation.lastValue()).build());
+            StreamConfig.builder().setAggregation(Aggregation.lastValue()).build());
 
     ViewRegistry viewRegistry =
         ViewRegistry.create(
@@ -860,7 +878,7 @@ class ViewRegistryTest {
             Arrays.asList(validView, invalidView),
             ViewMatchingMode.COMPOSABLE);
 
-    List<RegisteredView> views =
+    List<ResolvedStream> views =
         viewRegistry.findViews(
             InstrumentDescriptor.create(
                 "my_counter",
@@ -884,15 +902,20 @@ class ViewRegistryTest {
     RegisteredView globalPolicy =
         registeredView(
             InstrumentSelector.builder().setName("*").build(),
-            View.builder().setAttributeFilter(Collections.singleton("allowed_key")).build());
+            StreamConfig.builder()
+                .setAttributeFilter(Collections.singleton("allowed_key")::contains)
+                .build());
     RegisteredView streamA =
         registeredView(
             InstrumentSelector.builder().setName("my_histogram").build(),
-            View.builder().setName("histogram.stream_a").setAggregation(Aggregation.sum()).build());
+            StreamConfig.builder()
+                .setName("histogram.stream_a")
+                .setAggregation(Aggregation.sum())
+                .build());
     RegisteredView streamB =
         registeredView(
             InstrumentSelector.builder().setName("my_histogram").build(),
-            View.builder()
+            StreamConfig.builder()
                 .setName("histogram.stream_b")
                 .setAggregation(Aggregation.explicitBucketHistogram())
                 .build());
@@ -904,7 +927,7 @@ class ViewRegistryTest {
             Arrays.asList(globalPolicy, streamA, streamB),
             ViewMatchingMode.COMPOSABLE);
 
-    List<RegisteredView> views =
+    List<ResolvedStream> views =
         viewRegistry.findViews(
             InstrumentDescriptor.create(
                 "my_histogram",
@@ -916,12 +939,12 @@ class ViewRegistryTest {
             INSTRUMENTATION_SCOPE_INFO);
 
     assertThat(views).hasSize(2);
-    RegisteredView resA =
+    ResolvedStream resA =
         views.stream()
             .filter(v -> "histogram.stream_a".equals(v.getView().getName()))
             .findFirst()
             .get();
-    RegisteredView resB =
+    ResolvedStream resB =
         views.stream()
             .filter(v -> "histogram.stream_b".equals(v.getView().getName()))
             .findFirst()
@@ -943,11 +966,13 @@ class ViewRegistryTest {
     RegisteredView view1 =
         registeredView(
             InstrumentSelector.builder().setName("my_histogram").build(),
-            View.builder().setAggregation(Aggregation.base2ExponentialBucketHistogram()).build());
+            StreamConfig.builder()
+                .setAggregation(Aggregation.base2ExponentialBucketHistogram())
+                .build());
     RegisteredView view2ExplicitDefault =
         registeredView(
             InstrumentSelector.builder().setName("my_histogram").build(),
-            View.builder().setAggregation(Aggregation.defaultAggregation()).build());
+            StreamConfig.builder().setAggregation(Aggregation.defaultAggregation()).build());
 
     InstrumentDescriptor histogramDesc =
         InstrumentDescriptor.create(
@@ -965,7 +990,7 @@ class ViewRegistryTest {
             Arrays.asList(view1, view2ExplicitDefault),
             ViewMatchingMode.COMPOSABLE);
 
-    List<RegisteredView> views =
+    List<ResolvedStream> views =
         registryWithExplicitDefault.findViews(histogramDesc, INSTRUMENTATION_SCOPE_INFO);
     assertThat(views).hasSize(1);
     assertThat(views.get(0).getView().getAggregation()).isEqualTo(Aggregation.defaultAggregation());
@@ -973,7 +998,7 @@ class ViewRegistryTest {
     RegisteredView view2Unspecified =
         registeredView(
             InstrumentSelector.builder().setName("my_histogram").build(),
-            View.builder().setDescription("updated description").build());
+            StreamConfig.builder().setDescription("updated description").build());
 
     ViewRegistry registryWithUnspecified =
         ViewRegistry.create(
@@ -982,7 +1007,7 @@ class ViewRegistryTest {
             Arrays.asList(view1, view2Unspecified),
             ViewMatchingMode.COMPOSABLE);
 
-    List<RegisteredView> viewsUnspecified =
+    List<ResolvedStream> viewsUnspecified =
         registryWithUnspecified.findViews(histogramDesc, INSTRUMENTATION_SCOPE_INFO);
     assertThat(viewsUnspecified).hasSize(1);
     assertThat(viewsUnspecified.get(0).getView().getAggregation())
@@ -995,11 +1020,11 @@ class ViewRegistryTest {
     RegisteredView view1 =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder().setCardinalityLimit(100).build());
+            StreamConfig.builder().setCardinalityLimit(100).build());
     RegisteredView view2ExplicitDefault =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder().setCardinalityLimit(2000).build());
+            StreamConfig.builder().setCardinalityLimit(2000).build());
 
     InstrumentDescriptor counterDesc =
         InstrumentDescriptor.create(
@@ -1017,14 +1042,14 @@ class ViewRegistryTest {
             Arrays.asList(view1, view2ExplicitDefault),
             ViewMatchingMode.COMPOSABLE);
 
-    List<RegisteredView> views = registry.findViews(counterDesc, INSTRUMENTATION_SCOPE_INFO);
+    List<ResolvedStream> views = registry.findViews(counterDesc, INSTRUMENTATION_SCOPE_INFO);
     assertThat(views).hasSize(1);
     assertThat(views.get(0).getCardinalityLimit()).isEqualTo(2000);
 
     RegisteredView view2Unspecified =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder().setDescription("desc2").build());
+            StreamConfig.builder().setDescription("desc2").build());
 
     ViewRegistry registryUnspecified =
         ViewRegistry.create(
@@ -1033,7 +1058,7 @@ class ViewRegistryTest {
             Arrays.asList(view1, view2Unspecified),
             ViewMatchingMode.COMPOSABLE);
 
-    List<RegisteredView> viewsUnspecified =
+    List<ResolvedStream> viewsUnspecified =
         registryUnspecified.findViews(counterDesc, INSTRUMENTATION_SCOPE_INFO);
     assertThat(viewsUnspecified).hasSize(1);
     assertThat(viewsUnspecified.get(0).getCardinalityLimit()).isEqualTo(100);
@@ -1044,11 +1069,11 @@ class ViewRegistryTest {
     RegisteredView view1 =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder().setAggregation(Aggregation.lastValue()).build());
+            StreamConfig.builder().setAggregation(Aggregation.lastValue()).build());
     RegisteredView view2 =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder().setAggregation(Aggregation.lastValue()).build());
+            StreamConfig.builder().setAggregation(Aggregation.lastValue()).build());
 
     ViewRegistry viewRegistry =
         ViewRegistry.create(
@@ -1057,7 +1082,7 @@ class ViewRegistryTest {
             Arrays.asList(view1, view2),
             ViewMatchingMode.COMPOSABLE);
 
-    List<RegisteredView> views =
+    List<ResolvedStream> views =
         viewRegistry.findViews(
             InstrumentDescriptor.create(
                 "my_counter",
@@ -1084,18 +1109,23 @@ class ViewRegistryTest {
     RegisteredView view1 =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder().setAttributeFilter(new HashSet<>(Arrays.asList("a", "b", "c"))).build());
+            StreamConfig.builder()
+                .setAttributeFilter(new HashSet<>(Arrays.asList("a", "b", "c"))::contains)
+                .build());
     RegisteredView view2 =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder()
-                .setAttributeFilter(new HashSet<>(Arrays.asList("b", "c", "d")))
+            StreamConfig.builder()
+                .setAttributeFilter(new HashSet<>(Arrays.asList("b", "c", "d"))::contains)
                 .setDescription("composed desc")
                 .build());
     RegisteredView view3 =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder().setCardinalityLimit(500).setAggregation(Aggregation.sum()).build());
+            StreamConfig.builder()
+                .setCardinalityLimit(500)
+                .setAggregation(Aggregation.sum())
+                .build());
 
     ViewRegistry viewRegistry =
         ViewRegistry.create(
@@ -1104,7 +1134,7 @@ class ViewRegistryTest {
             Arrays.asList(view1, view2, view3),
             ViewMatchingMode.COMPOSABLE);
 
-    List<RegisteredView> views =
+    List<ResolvedStream> views =
         viewRegistry.findViews(
             InstrumentDescriptor.create(
                 "my_counter",
@@ -1116,7 +1146,7 @@ class ViewRegistryTest {
             INSTRUMENTATION_SCOPE_INFO);
 
     assertThat(views).hasSize(1);
-    RegisteredView composed = views.get(0);
+    ResolvedStream composed = views.get(0);
     assertThat(composed.getView().getDescription()).isEqualTo("composed desc");
     assertThat(composed.getCardinalityLimit()).isEqualTo(500);
     assertThat(composed.getView().getAggregation()).isEqualTo(Aggregation.sum());
@@ -1138,11 +1168,11 @@ class ViewRegistryTest {
     RegisteredView view1 =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder().setName("HttpRequests").setDescription("desc1").build());
+            StreamConfig.builder().setName("HttpRequests").setDescription("desc1").build());
     RegisteredView view2 =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder().setName("httprequests").setDescription("desc2").build());
+            StreamConfig.builder().setName("httprequests").setDescription("desc2").build());
 
     ViewRegistry viewRegistry =
         ViewRegistry.create(
@@ -1151,7 +1181,7 @@ class ViewRegistryTest {
             Arrays.asList(view1, view2),
             ViewMatchingMode.COMPOSABLE);
 
-    List<RegisteredView> views =
+    List<ResolvedStream> views =
         viewRegistry.findViews(
             InstrumentDescriptor.create(
                 "my_counter",
@@ -1174,11 +1204,15 @@ class ViewRegistryTest {
     RegisteredView view1 =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder().setAttributeFilter(new HashSet<>(Arrays.asList("a", "b"))).build());
+            StreamConfig.builder()
+                .setAttributeFilter(new HashSet<>(Arrays.asList("a", "b"))::contains)
+                .build());
     RegisteredView view2 =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder().setAttributeFilter(new HashSet<>(Arrays.asList("b", "c"))).build());
+            StreamConfig.builder()
+                .setAttributeFilter(new HashSet<>(Arrays.asList("b", "c"))::contains)
+                .build());
 
     ViewRegistry viewRegistry =
         ViewRegistry.create(
@@ -1196,8 +1230,8 @@ class ViewRegistryTest {
             InstrumentValueType.LONG,
             Advice.empty());
 
-    List<RegisteredView> views1 = viewRegistry.findViews(descriptor, INSTRUMENTATION_SCOPE_INFO);
-    List<RegisteredView> views2 = viewRegistry.findViews(descriptor, INSTRUMENTATION_SCOPE_INFO);
+    List<ResolvedStream> views1 = viewRegistry.findViews(descriptor, INSTRUMENTATION_SCOPE_INFO);
+    List<ResolvedStream> views2 = viewRegistry.findViews(descriptor, INSTRUMENTATION_SCOPE_INFO);
 
     assertThat(views1).hasSize(1);
     assertThat(views2).hasSize(1);
@@ -1217,7 +1251,7 @@ class ViewRegistryTest {
     RegisteredView view =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder().setName(unicodeName).setDescription("unicode desc").build());
+            StreamConfig.builder().setName(unicodeName).setDescription("unicode desc").build());
 
     ViewRegistry viewRegistry =
         ViewRegistry.create(
@@ -1226,7 +1260,7 @@ class ViewRegistryTest {
             Collections.singletonList(view),
             ViewMatchingMode.COMPOSABLE);
 
-    List<RegisteredView> views =
+    List<ResolvedStream> views =
         viewRegistry.findViews(
             InstrumentDescriptor.create(
                 "my_counter",
@@ -1244,7 +1278,7 @@ class ViewRegistryTest {
 
   @Test
   void findComposableViews_UnspecifiedDescriptionRemainsNull() {
-    View singleView = View.builder().setAggregation(Aggregation.sum()).build();
+    StreamConfig singleView = StreamConfig.builder().setAggregation(Aggregation.sum()).build();
     RegisteredView registered =
         registeredView(InstrumentSelector.builder().setName("my_counter").build(), singleView);
 
@@ -1255,7 +1289,7 @@ class ViewRegistryTest {
             Collections.singletonList(registered),
             ViewMatchingMode.COMPOSABLE);
 
-    List<RegisteredView> views =
+    List<ResolvedStream> views =
         viewRegistry.findViews(
             InstrumentDescriptor.create(
                 "my_counter",
@@ -1268,7 +1302,7 @@ class ViewRegistryTest {
 
     assertThat(views).hasSize(1);
     assertThat(views.get(0).getView().getDescription()).isNull();
-    assertThat(views.get(0).getView()).isEqualTo(singleView);
+    assertThat(views.get(0).getView().getAggregation()).isEqualTo(singleView.getAggregation());
   }
 
   @Test
@@ -1277,7 +1311,7 @@ class ViewRegistryTest {
     RegisteredView nonMatchingView =
         registeredView(
             InstrumentSelector.builder().setName("other_metric").build(),
-            View.builder().setAggregation(Aggregation.sum()).build());
+            StreamConfig.builder().setAggregation(Aggregation.sum()).build());
     DefaultAggregationSelector defaultAggregationSelector =
         instrumentType ->
             instrumentType == InstrumentType.HISTOGRAM
@@ -1295,7 +1329,7 @@ class ViewRegistryTest {
             ViewMatchingMode.COMPOSABLE);
 
     // Non-matching instrument without advice gets default registered view with custom cardinality
-    List<RegisteredView> counterViews =
+    List<ResolvedStream> counterViews =
         viewRegistry.findViews(
             InstrumentDescriptor.create(
                 "unmatched_counter",
@@ -1309,7 +1343,7 @@ class ViewRegistryTest {
         .hasSize(1)
         .element(0)
         .satisfies(rv -> {
-          assertThat(rv.getView()).isEqualTo(DEFAULT_REGISTERED_VIEW.getView());
+          assertThat(rv.getView()).isEqualTo(DEFAULT_STREAM.getView());
           assertThat(rv.getCardinalityLimit()).isEqualTo(50);
         });
 
@@ -1347,13 +1381,9 @@ class ViewRegistryTest {
                     InstrumentValueType.DOUBLE,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(
-            Collections.singletonList(
-                registeredView(
-                    InstrumentSelector.builder().setName("*").build(),
-                    View.builder()
-                        .setAggregation(Aggregation.base2ExponentialBucketHistogram())
-                        .build())));
+        .extracting(ResolvedStream::getView)
+        .extracting(View::getAggregation)
+        .containsExactly(Aggregation.base2ExponentialBucketHistogram());
 
     // Non-matching gauge with incompatible DefaultAggregationSelector falls back to default
     assertThat(
@@ -1366,11 +1396,11 @@ class ViewRegistryTest {
                     InstrumentValueType.DOUBLE,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(DEFAULT_REGISTERED_VIEW));
+        .isEqualTo(Collections.singletonList(DEFAULT_STREAM));
     logs.assertContains(
         "Instrument default aggregation base2_exponential_bucket_histogram is incompatible with instrument unmatched_gauge of type OBSERVABLE_GAUGE");
 
-    // Non-matching opt-in instrument returns DROP_REGISTERED_VIEW
+    // Non-matching opt-in instrument returns DROP_STREAM
     assertThat(
             viewRegistry.findViews(
                 InstrumentDescriptor.create(
@@ -1381,7 +1411,7 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.builder().setOptIn(true).build()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .isEqualTo(Collections.singletonList(DROP_REGISTERED_VIEW));
+        .isEqualTo(Collections.singletonList(DROP_STREAM));
   }
 
   @ParameterizedTest
@@ -1398,7 +1428,7 @@ class ViewRegistryTest {
             viewsToRegister,
             ViewMatchingMode.COMPOSABLE);
 
-    List<RegisteredView> views =
+    List<ResolvedStream> views =
         viewRegistry.findViews(
             InstrumentDescriptor.create(
                 "my_counter",
@@ -1410,7 +1440,7 @@ class ViewRegistryTest {
             INSTRUMENTATION_SCOPE_INFO);
 
     assertThat(views).hasSize(1);
-    RegisteredView composed = views.get(0);
+    ResolvedStream composed = views.get(0);
     assertThat(composed.getView().getAggregation()).isEqualTo(expectedAggregation);
     assertThat(composed.getView().getDescription()).isEqualTo(expectedDescription);
     if (filtersAttributes) {
@@ -1426,10 +1456,11 @@ class ViewRegistryTest {
         Arguments.argumentSet(
             "drop overridden by subsequent sum",
             Arrays.asList(
-                registeredView(selector, View.builder().setAggregation(Aggregation.drop()).build()),
+                registeredView(
+                    selector, StreamConfig.builder().setAggregation(Aggregation.drop()).build()),
                 registeredView(
                     selector,
-                    View.builder()
+                    StreamConfig.builder()
                         .setAggregation(Aggregation.sum())
                         .setDescription("kept")
                         .build())),
@@ -1439,10 +1470,11 @@ class ViewRegistryTest {
         Arguments.argumentSet(
             "sum overridden by subsequent drop",
             Arrays.asList(
-                registeredView(selector, View.builder().setAggregation(Aggregation.sum()).build()),
+                registeredView(
+                    selector, StreamConfig.builder().setAggregation(Aggregation.sum()).build()),
                 registeredView(
                     selector,
-                    View.builder()
+                    StreamConfig.builder()
                         .setAggregation(Aggregation.drop())
                         .setDescription("dropped")
                         .build())),
@@ -1452,12 +1484,13 @@ class ViewRegistryTest {
         Arguments.argumentSet(
             "drop preserved when subsequent view sets metadata and filter only",
             Arrays.asList(
-                registeredView(selector, View.builder().setAggregation(Aggregation.drop()).build()),
+                registeredView(
+                    selector, StreamConfig.builder().setAggregation(Aggregation.drop()).build()),
                 registeredView(
                     selector,
-                    View.builder()
+                    StreamConfig.builder()
                         .setDescription("metadata only")
-                        .setAttributeFilter(Collections.singleton("k1"))
+                        .setAttributeFilter(Collections.singleton("k1")::contains)
                         .build())),
             Aggregation.drop(),
             "metadata only",
@@ -1469,11 +1502,17 @@ class ViewRegistryTest {
     RegisteredView droppedStream =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder().setName("stream.dropped").setAggregation(Aggregation.drop()).build());
+            StreamConfig.builder()
+                .setName("stream.dropped")
+                .setAggregation(Aggregation.drop())
+                .build());
     RegisteredView activeStream =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder().setName("stream.active").setAggregation(Aggregation.sum()).build());
+            StreamConfig.builder()
+                .setName("stream.active")
+                .setAggregation(Aggregation.sum())
+                .build());
 
     ViewRegistry viewRegistry =
         ViewRegistry.create(
@@ -1482,7 +1521,7 @@ class ViewRegistryTest {
             Arrays.asList(droppedStream, activeStream),
             ViewMatchingMode.COMPOSABLE);
 
-    List<RegisteredView> views =
+    List<ResolvedStream> views =
         viewRegistry.findViews(
             InstrumentDescriptor.create(
                 "my_counter",
@@ -1526,11 +1565,11 @@ class ViewRegistryTest {
     RegisteredView metadataView =
         registeredView(
             InstrumentSelector.builder().setName("*").build(),
-            View.builder().setDescription("custom desc").build());
+            StreamConfig.builder().setDescription("custom desc").build());
     RegisteredView incompatibleCounterView =
         registeredView(
             InstrumentSelector.builder().setName("my_counter").build(),
-            View.builder().setAggregation(Aggregation.lastValue()).build());
+            StreamConfig.builder().setAggregation(Aggregation.lastValue()).build());
 
     ViewRegistry viewRegistry =
         ViewRegistry.create(
@@ -1540,7 +1579,7 @@ class ViewRegistryTest {
             ViewMatchingMode.COMPOSABLE);
 
     // Matching view without explicit aggregation falls back to custom DefaultAggregationSelector
-    List<RegisteredView> histogramViews =
+    List<ResolvedStream> histogramViews =
         viewRegistry.findViews(
             InstrumentDescriptor.create(
                 "my_histogram",
@@ -1555,7 +1594,7 @@ class ViewRegistryTest {
         .isEqualTo(Aggregation.base2ExponentialBucketHistogram());
 
     // Matching view with incompatible aggregation falls back to custom DefaultAggregationSelector
-    List<RegisteredView> counterViews =
+    List<ResolvedStream> counterViews =
         viewRegistry.findViews(
             InstrumentDescriptor.create(
                 "my_counter",
@@ -1571,7 +1610,7 @@ class ViewRegistryTest {
         "View aggregation last_value is incompatible with instrument my_counter of type COUNTER");
 
     // Incompatible custom DefaultAggregationSelector falls back to Aggregation.defaultAggregation()
-    List<RegisteredView> upDownViews =
+    List<ResolvedStream> upDownViews =
         viewRegistry.findViews(
             InstrumentDescriptor.create(
                 "my_up_down",
@@ -1596,11 +1635,11 @@ class ViewRegistryTest {
     RegisteredView unsetLimitView =
         registeredView(
             InstrumentSelector.builder().setName("inherited_*").build(),
-            View.builder().setDescription("inherits limit").build());
+            StreamConfig.builder().setDescription("inherits limit").build());
     RegisteredView explicitLimitView =
         registeredView(
             InstrumentSelector.builder().setName("overridden_counter").build(),
-            View.builder().setCardinalityLimit(100).build());
+            StreamConfig.builder().setCardinalityLimit(100).build());
 
     ViewRegistry viewRegistry =
         ViewRegistry.create(
@@ -1609,7 +1648,7 @@ class ViewRegistryTest {
             Arrays.asList(unsetLimitView, explicitLimitView),
             ViewMatchingMode.COMPOSABLE);
 
-    List<RegisteredView> inheritedViews =
+    List<ResolvedStream> inheritedViews =
         viewRegistry.findViews(
             InstrumentDescriptor.create(
                 "inherited_counter",
@@ -1623,7 +1662,7 @@ class ViewRegistryTest {
     assertThat(inheritedViews.get(0).getCardinalityLimit()).isEqualTo(42);
     assertThat(inheritedViews.get(0).getView().getCardinalityLimit()).isEqualTo(42);
 
-    List<RegisteredView> overriddenViews =
+    List<ResolvedStream> overriddenViews =
         viewRegistry.findViews(
             InstrumentDescriptor.create(
                 "overridden_counter",
@@ -1641,18 +1680,14 @@ class ViewRegistryTest {
   @Test
   @SuppressLogger(ViewRegistry.class)
   void findComposableViews_OptInAndViewEnabled() {
-    View enabledTrueView =
-        SdkMeterProviderUtil.setEnabled(
-                View.builder().setDescription("enabled"), /* enabled= */ true)
-            .build();
-    View enabledFalseView =
-        SdkMeterProviderUtil.setEnabled(
-                View.builder().setAggregation(Aggregation.sum()), /* enabled= */ false)
-            .build();
-    View incompatibleDisabledView =
-        SdkMeterProviderUtil.setEnabled(
-                View.builder().setAggregation(Aggregation.explicitBucketHistogram()),
-                /* enabled= */ false)
+    StreamConfig enabledTrueView =
+        StreamConfig.builder().setDescription("enabled").setEnabled(true).build();
+    StreamConfig enabledFalseView =
+        StreamConfig.builder().setAggregation(Aggregation.sum()).setEnabled(false).build();
+    StreamConfig incompatibleDisabledView =
+        StreamConfig.builder()
+            .setAggregation(Aggregation.explicitBucketHistogram())
+            .setEnabled(false)
             .build();
 
     // Opt-in instrument without enabled=true gets drop even when composed views match
@@ -1663,10 +1698,10 @@ class ViewRegistryTest {
             Arrays.asList(
                 registeredView(
                     InstrumentSelector.builder().setName("opt_in_*").build(),
-                    View.builder().setDescription("d1").build()),
+                    StreamConfig.builder().setDescription("d1").build()),
                 registeredView(
                     InstrumentSelector.builder().setName("opt_in_counter").build(),
-                    View.builder().setAggregation(Aggregation.sum()).build())),
+                    StreamConfig.builder().setAggregation(Aggregation.sum()).build())),
             ViewMatchingMode.COMPOSABLE);
     assertThat(
             unsetOptInRegistry.findViews(
@@ -1694,9 +1729,9 @@ class ViewRegistryTest {
                     enabledTrueView),
                 registeredView(
                     InstrumentSelector.builder().setName("*").build(),
-                    View.builder().setAggregation(Aggregation.sum()).build())),
+                    StreamConfig.builder().setAggregation(Aggregation.sum()).build())),
             ViewMatchingMode.COMPOSABLE);
-    List<RegisteredView> enabledOptInViews =
+    List<ResolvedStream> enabledOptInViews =
         enabledOptInRegistry.findViews(
             InstrumentDescriptor.create(
                 "opt_in_counter",
@@ -1711,7 +1746,6 @@ class ViewRegistryTest {
             INSTRUMENTATION_SCOPE_INFO);
     assertThat(enabledOptInViews).hasSize(1);
     assertThat(enabledOptInViews.get(0).getView().getAggregation()).isEqualTo(Aggregation.sum());
-    assertThat(enabledOptInViews.get(0).getEnabled()).isTrue();
     Attributes optInAttrs = Attributes.builder().put("advice_key", "v1").put("other", "v2").build();
     assertThat(enabledOptInViews.get(0).getAttributesFilter().apply(optInAttrs).asMap())
         .containsOnlyKeys(stringKey("advice_key"));
@@ -1753,7 +1787,7 @@ class ViewRegistryTest {
                 registeredView(
                     InstrumentSelector.builder().setName("my_counter").build(), enabledTrueView)),
             ViewMatchingMode.COMPOSABLE);
-    List<RegisteredView> reenabledViews =
+    List<ResolvedStream> reenabledViews =
         reenabledRegistry.findViews(
             InstrumentDescriptor.create(
                 "my_counter",
@@ -1765,7 +1799,6 @@ class ViewRegistryTest {
             INSTRUMENTATION_SCOPE_INFO);
     assertThat(reenabledViews).hasSize(1);
     assertThat(reenabledViews.get(0).getView().getAggregation()).isEqualTo(Aggregation.sum());
-    assertThat(reenabledViews.get(0).getEnabled()).isTrue();
 
     // Explicit Aggregation.drop() is NOT undone by enabled=true
     ViewRegistry explicitDropWithEnabledRegistry =
@@ -1777,7 +1810,7 @@ class ViewRegistryTest {
                     InstrumentSelector.builder().setName("my_counter").build(), enabledTrueView),
                 registeredView(
                     InstrumentSelector.builder().setName("my_counter").build(),
-                    View.builder().setAggregation(Aggregation.drop()).build())),
+                    StreamConfig.builder().setAggregation(Aggregation.drop()).build())),
             ViewMatchingMode.COMPOSABLE);
     assertThat(
             explicitDropWithEnabledRegistry.findViews(
@@ -1818,5 +1851,35 @@ class ViewRegistryTest {
         .satisfies(rv -> assertThat(rv.getView().getAggregation()).isEqualTo(Aggregation.drop()));
     logs.assertContains(
         "View aggregation explicit_bucket_histogram is incompatible with instrument incompatible_disabled of type OBSERVABLE_COUNTER");
+  }
+
+  @Test
+  void composableViewsReuseReaderAggregationAcrossRegistrations() {
+    ViewRegistry registry =
+        ViewRegistry.create(
+            type ->
+                Aggregation.explicitBucketHistogram(
+                    ExplicitBucketHistogramOptions.builder()
+                        .setBucketBoundaries(Arrays.asList(0.1, 0.3))
+                        .build()),
+            CardinalityLimitSelector.defaultCardinalityLimitSelector(),
+            Collections.singletonList(
+                registeredView(
+                    InstrumentSelector.builder().setName("*").build(),
+                    StreamConfig.builder().setDescription("custom").build())),
+            ViewMatchingMode.COMPOSABLE);
+    InstrumentDescriptor descriptor =
+        InstrumentDescriptor.create(
+            "duration",
+            "",
+            "s",
+            InstrumentType.HISTOGRAM,
+            InstrumentValueType.DOUBLE,
+            Advice.empty());
+
+    View first = registry.findViews(descriptor, INSTRUMENTATION_SCOPE_INFO).get(0).getView();
+    View second = registry.findViews(descriptor, INSTRUMENTATION_SCOPE_INFO).get(0).getView();
+
+    assertThat(first.getAggregation()).isSameAs(second.getAggregation());
   }
 }

@@ -16,7 +16,7 @@ import io.opentelemetry.sdk.metrics.internal.descriptor.InstrumentDescriptor;
 import io.opentelemetry.sdk.metrics.internal.descriptor.MetricDescriptor;
 import io.opentelemetry.sdk.metrics.internal.exemplar.ExemplarFilterInternal;
 import io.opentelemetry.sdk.metrics.internal.export.RegisteredReader;
-import io.opentelemetry.sdk.metrics.internal.view.RegisteredView;
+import io.opentelemetry.sdk.metrics.internal.view.ResolvedStream;
 import java.util.function.Predicate;
 import javax.annotation.Nullable;
 
@@ -42,15 +42,15 @@ public interface SynchronousMetricStorage extends MetricStorage, WriteableMetric
   @SuppressWarnings("ReferenceEquality")
   static <T extends PointData> SynchronousMetricStorage create(
       RegisteredReader registeredReader,
-      RegisteredView registeredView,
+      ResolvedStream stream,
       Clock clock,
       InstrumentDescriptor instrumentDescriptor,
       ExemplarFilterInternal exemplarFilter,
       boolean enabled,
       @Nullable Predicate<AttributeKey<?>> contextScopedAttributesFilter) {
-    View view = registeredView.getView();
+    View view = stream.getView();
     MetricDescriptor metricDescriptor =
-        MetricDescriptor.create(view, registeredView.getViewSourceInfo(), instrumentDescriptor);
+        MetricDescriptor.create(view, stream.getViewSourceInfo(), instrumentDescriptor);
     Aggregator<T> aggregator =
         ((AggregatorFactory) view.getAggregation())
             .createAggregator(
@@ -63,8 +63,8 @@ public interface SynchronousMetricStorage extends MetricStorage, WriteableMetric
         registeredReader,
         metricDescriptor,
         aggregator,
-        registeredView.getAttributesFilter(),
-        registeredView.getCardinalityLimit(),
+        stream.getAttributesFilter(),
+        stream.getCardinalityLimit(),
         clock,
         enabled,
         contextScopedAttributesFilter);

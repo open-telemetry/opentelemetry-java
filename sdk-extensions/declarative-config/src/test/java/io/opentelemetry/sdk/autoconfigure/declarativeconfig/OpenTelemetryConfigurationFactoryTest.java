@@ -61,8 +61,9 @@ import io.opentelemetry.sdk.logs.SdkLoggerProvider;
 import io.opentelemetry.sdk.logs.export.BatchLogRecordProcessor;
 import io.opentelemetry.sdk.metrics.InstrumentSelector;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
-import io.opentelemetry.sdk.metrics.View;
 import io.opentelemetry.sdk.metrics.export.PeriodicMetricReader;
+import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
+import io.opentelemetry.sdk.metrics.internal.view.StreamConfig;
 import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.SpanLimits;
@@ -355,17 +356,17 @@ class OpenTelemetryConfigurationFactoryTest {
                                     .build())
                             .build())
                     .setMeterProvider(
-                        SdkMeterProvider.builder()
-                            .setResource(expectedResource)
-                            .registerMetricReader(
-                                PeriodicMetricReader.builder(
-                                        OtlpHttpMetricExporter.builder()
-                                            .setComponentLoader(context)
-                                            .build())
-                                    .build())
-                            .registerView(
+                        SdkMeterProviderUtil.registerStream(
+                                SdkMeterProvider.builder()
+                                    .setResource(expectedResource)
+                                    .registerMetricReader(
+                                        PeriodicMetricReader.builder(
+                                                OtlpHttpMetricExporter.builder()
+                                                    .setComponentLoader(context)
+                                                    .build())
+                                            .build()),
                                 InstrumentSelector.builder().setName("instrument-name").build(),
-                                View.builder().setName("stream-name").build())
+                                StreamConfig.builder().setName("stream-name").build())
                             .build()),
                 SdkConfigProvider.create(DeclarativeConfiguration.toConfigProperties(model)))
             .build();

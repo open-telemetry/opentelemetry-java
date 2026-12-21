@@ -27,7 +27,7 @@ import io.opentelemetry.sdk.metrics.internal.descriptor.InstrumentDescriptor;
 import io.opentelemetry.sdk.metrics.internal.descriptor.MetricDescriptor;
 import io.opentelemetry.sdk.metrics.internal.exemplar.ExemplarFilterInternal;
 import io.opentelemetry.sdk.metrics.internal.export.RegisteredReader;
-import io.opentelemetry.sdk.metrics.internal.view.RegisteredView;
+import io.opentelemetry.sdk.metrics.internal.view.ResolvedStream;
 import io.opentelemetry.sdk.resources.Resource;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -102,14 +102,14 @@ public abstract class AsynchronousMetricStorage<T extends PointData> implements 
   // TODO(anuraaga): The cast to generic type here looks suspicious.
   public static <T extends PointData> AsynchronousMetricStorage<T> create(
       RegisteredReader registeredReader,
-      RegisteredView registeredView,
+      ResolvedStream stream,
       Clock clock,
       InstrumentDescriptor instrumentDescriptor,
       ExemplarFilterInternal exemplarFilter,
       boolean enabled) {
-    View view = registeredView.getView();
+    View view = stream.getView();
     MetricDescriptor metricDescriptor =
-        MetricDescriptor.create(view, registeredView.getViewSourceInfo(), instrumentDescriptor);
+        MetricDescriptor.create(view, stream.getViewSourceInfo(), instrumentDescriptor);
     AggregationTemporality aggregationTemporality =
         registeredReader
             .getReader()
@@ -118,8 +118,8 @@ public abstract class AsynchronousMetricStorage<T extends PointData> implements 
         ((AggregatorFactory) view.getAggregation())
             .createAggregator(
                 instrumentDescriptor, exemplarFilter, registeredReader.getReader().getMemoryMode());
-    UnaryOperator<Attributes> attributesFilter = registeredView.getAttributesFilter();
-    int cardinalityLimit = registeredView.getCardinalityLimit();
+    UnaryOperator<Attributes> attributesFilter = stream.getAttributesFilter();
+    int cardinalityLimit = stream.getCardinalityLimit();
     return aggregationTemporality == AggregationTemporality.DELTA
         ? new DeltaAsynchronousMetricStorage<>(
             registeredReader,

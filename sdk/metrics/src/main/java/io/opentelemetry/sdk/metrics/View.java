@@ -7,7 +7,6 @@ package io.opentelemetry.sdk.metrics;
 
 import com.google.auto.value.AutoValue;
 import java.util.StringJoiner;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.Immutable;
@@ -24,12 +23,6 @@ import javax.annotation.concurrent.Immutable;
 @Immutable
 public abstract class View {
 
-  static final int EXPLICIT_AGGREGATION = 1;
-  static final int EXPLICIT_ATTRIBUTE_FILTER = 1 << 1;
-  static final int EXPLICIT_CARDINALITY_LIMIT = 1 << 2;
-
-  private final AtomicInteger explicitFlags = new AtomicInteger();
-
   /** Returns a {@linkplain ViewBuilder builder} for a {@link View}. */
   public static ViewBuilder builder() {
     return new ViewBuilder();
@@ -41,13 +34,9 @@ public abstract class View {
       Aggregation aggregation,
       Predicate<String> attributeFilter,
       int cardinalityLimit,
-      @Nullable Boolean enabled,
-      int explicitFlags) {
-    View view =
-        new AutoValue_View(
-            name, description, aggregation, attributeFilter, cardinalityLimit, enabled);
-    view.explicitFlags.set(explicitFlags);
-    return view;
+      @Nullable Boolean enabled) {
+    return new AutoValue_View(
+        name, description, aggregation, attributeFilter, cardinalityLimit, enabled);
   }
 
   View() {}
@@ -90,21 +79,6 @@ public abstract class View {
    */
   @Nullable
   abstract Boolean getEnabled();
-
-  @Nullable
-  final Aggregation getExplicitAggregation() {
-    return (explicitFlags.get() & EXPLICIT_AGGREGATION) != 0 ? getAggregation() : null;
-  }
-
-  @Nullable
-  final Predicate<String> getExplicitAttributeFilter() {
-    return (explicitFlags.get() & EXPLICIT_ATTRIBUTE_FILTER) != 0 ? getAttributeFilter() : null;
-  }
-
-  @Nullable
-  final Integer getExplicitCardinalityLimit() {
-    return (explicitFlags.get() & EXPLICIT_CARDINALITY_LIMIT) != 0 ? getCardinalityLimit() : null;
-  }
 
   @Override
   public final String toString() {

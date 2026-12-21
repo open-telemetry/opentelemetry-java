@@ -32,6 +32,7 @@ import io.opentelemetry.api.metrics.DoubleHistogram;
 import io.opentelemetry.api.metrics.Meter;
 import io.opentelemetry.api.metrics.ObservableDoubleMeasurement;
 import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
+import io.opentelemetry.sdk.metrics.internal.view.StreamConfig;
 import io.opentelemetry.sdk.metrics.internal.view.ViewMatchingMode;
 import io.opentelemetry.sdk.testing.assertj.AbstractPointAssert;
 import io.opentelemetry.sdk.testing.assertj.MetricAssert;
@@ -402,24 +403,17 @@ class OptInAdviceTest {
   @Test
   void optInComposableViewsEndToEnd() {
     InMemoryMetricReader reader = InMemoryMetricReader.create();
-    ViewBuilder enableView = View.builder();
-    SdkMeterProviderUtil.setEnabled(enableView, /* enabled= */ true);
-    ViewBuilder disableOverrideView = View.builder();
-    SdkMeterProviderUtil.setEnabled(disableOverrideView, /* enabled= */ false);
-
     SdkMeterProviderBuilder providerBuilder =
-        SdkMeterProvider.builder()
-            .registerMetricReader(reader)
-            .registerView(
-                InstrumentSelector.builder().setName("opt_in_*").build(),
-                View.builder().setDescription("composed description").build())
-            .registerView(
-                InstrumentSelector.builder().setName("opt_in_enabled").build(), enableView.build())
-            .registerView(
-                InstrumentSelector.builder().setName("opt_in_disabled").build(), enableView.build())
-            .registerView(
-                InstrumentSelector.builder().setName("opt_in_disabled").build(),
-                disableOverrideView.build());
+        SdkMeterProvider.builder().registerMetricReader(reader);
+    providerBuilder.registerStream(
+        InstrumentSelector.builder().setName("opt_in_*").build(),
+        StreamConfig.builder().setDescription("composed description").build());
+    providerBuilder.registerStream(
+        InstrumentSelector.builder().setName("opt_in_*").build(),
+        StreamConfig.builder().setEnabled(true).build());
+    providerBuilder.registerStream(
+        InstrumentSelector.builder().setName("opt_in_disabled").build(),
+        StreamConfig.builder().setEnabled(false).build());
     SdkMeterProviderUtil.setViewMatchingMode(providerBuilder, ViewMatchingMode.COMPOSABLE);
     meterProvider = providerBuilder.build();
 

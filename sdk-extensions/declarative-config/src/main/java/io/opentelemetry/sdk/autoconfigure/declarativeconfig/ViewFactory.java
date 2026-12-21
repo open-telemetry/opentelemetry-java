@@ -7,10 +7,9 @@ package io.opentelemetry.sdk.autoconfigure.declarativeconfig;
 
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.IncludeExcludeModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.ViewStreamModel;
-import io.opentelemetry.sdk.metrics.View;
-import io.opentelemetry.sdk.metrics.ViewBuilder;
+import io.opentelemetry.sdk.metrics.internal.view.StreamConfig;
 
-final class ViewFactory implements Factory<ViewStreamModel, View> {
+final class ViewFactory implements Factory<ViewStreamModel, StreamConfig> {
 
   private static final ViewFactory INSTANCE = new ViewFactory();
 
@@ -21,8 +20,8 @@ final class ViewFactory implements Factory<ViewStreamModel, View> {
   }
 
   @Override
-  public View create(ViewStreamModel model, DeclarativeConfigContext context) {
-    ViewBuilder builder = View.builder();
+  public StreamConfig create(ViewStreamModel model, DeclarativeConfigContext context) {
+    StreamConfig.Builder builder = StreamConfig.builder();
     if (model.getName() != null) {
       builder.setName(model.getName());
     }
@@ -39,6 +38,9 @@ final class ViewFactory implements Factory<ViewStreamModel, View> {
           AggregationFactory.getInstance().create(model.getAggregation(), context));
     }
     if (model.getAggregationCardinalityLimit() != null) {
+      if (model.getAggregationCardinalityLimit() <= 0) {
+        throw new IllegalArgumentException("cardinalityLimit must be > 0");
+      }
       builder.setCardinalityLimit(model.getAggregationCardinalityLimit());
     }
     return builder.build();

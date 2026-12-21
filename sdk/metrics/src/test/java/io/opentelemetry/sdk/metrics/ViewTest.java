@@ -79,20 +79,12 @@ class ViewTest {
     View sum2 = View.builder().setAggregation(Aggregation.sum()).build();
     assertThat(sum1).isEqualTo(sum2).hasSameHashCodeAs(sum2);
     assertThat(sum1).isNotEqualTo(defaultView);
-
-    assertThat(defaultView.getExplicitAggregation()).isNull();
-    assertThat(defaultView.getExplicitAttributeFilter()).isNull();
-    assertThat(defaultView.getExplicitCardinalityLimit()).isNull();
-    assertThat(explicitDefaultAggregation.getExplicitAggregation())
-        .isEqualTo(Aggregation.defaultAggregation());
-    assertThat(explicitDefaultFilter.getExplicitAttributeFilter()).isEqualTo(StringPredicates.ALL);
-    assertThat(explicitDefaultCardinality.getExplicitCardinalityLimit()).isEqualTo(2000);
   }
 
   @Test
   void builderValidation() {
     assertThatThrownBy(() -> View.builder().setAggregation(null))
-        .isInstanceOf(NullPointerException.class);
+        .isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(() -> View.builder().setAttributeFilter((Predicate<String>) null))
         .isInstanceOf(NullPointerException.class);
     assertThatThrownBy(() -> View.builder().setCardinalityLimit(0))

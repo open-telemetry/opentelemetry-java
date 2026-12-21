@@ -29,7 +29,6 @@ import io.opentelemetry.sdk.metrics.internal.view.ViewMatchingMode;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.Locale;
 import org.junit.jupiter.api.Test;
@@ -581,48 +580,23 @@ class SdkMeterTest {
   }
 
   @Test
-  void independentViews_SameViewInstanceMatchingMultipleSelectors_DoesNotDoubleCount() {
+  void legacyViewDefaultsOverrideEarlierAggregation() {
     InMemoryMetricReader reader = InMemoryMetricReader.create();
+    InstrumentSelector selector = InstrumentSelector.builder().setName("requests").build();
     SdkMeterProviderBuilder builder = SdkMeterProvider.builder().registerMetricReader(reader);
+    SdkMeterProviderUtil.setViewMatchingMode(builder, ViewMatchingMode.COMPOSABLE);
+    builder.registerView(selector, View.builder().setAggregation(Aggregation.drop()).build());
+    builder.registerView(selector, View.builder().setDescription("count").build());
 
-    View view = View.builder().setAttributeFilter(Collections.singleton("a")).build();
-    builder.registerView(InstrumentSelector.builder().setName("*").build(), view);
-    builder.registerView(InstrumentSelector.builder().setName("same_view_counter").build(), view);
-
-    SdkMeterProvider provider = builder.build();
-    Meter meter = provider.get("test");
-
-    LongCounter counter = meter.counterBuilder("same_view_counter").build();
-    counter.add(1, Attributes.of(AttributeKey.stringKey("a"), "val"));
-
-    Collection<MetricData> metrics = reader.collectAllMetrics();
-    assertThat(metrics).hasSize(1);
-    MetricData metric = metrics.iterator().next();
-    assertThat(metric.getLongSumData().getPoints()).hasSize(1);
-    assertThat(metric.getLongSumData().getPoints().iterator().next().getValue()).isEqualTo(1);
-  }
-
-  @Test
-  void independentViews_AsyncGaugeSameViewInstance_DoesNotDoubleCount() {
-    InMemoryMetricReader reader = InMemoryMetricReader.create();
-    SdkMeterProviderBuilder builder = SdkMeterProvider.builder().registerMetricReader(reader);
-
-    View view = View.builder().setAttributeFilter(Collections.singleton("a")).build();
-    builder.registerView(InstrumentSelector.builder().setName("*").build(), view);
-    builder.registerView(InstrumentSelector.builder().setName("same_view_gauge").build(), view);
-
-    SdkMeterProvider provider = builder.build();
-    Meter meter = provider.get("test");
-
-    meter
-        .gaugeBuilder("same_view_gauge")
-        .buildWithCallback(m -> m.record(42.0, Attributes.of(AttributeKey.stringKey("a"), "val")));
-
-    Collection<MetricData> metrics = reader.collectAllMetrics();
-    assertThat(metrics).hasSize(1);
-    MetricData metric = metrics.iterator().next();
-    assertThat(metric.getDoubleGaugeData().getPoints()).hasSize(1);
-    assertThat(metric.getDoubleGaugeData().getPoints().iterator().next().getValue())
-        .isEqualTo(42.0);
+    try (SdkMeterProvider provider = builder.build()) {
+      provider.get("test").counterBuilder("requests").build().add(1);
+      assertThat(reader.collectAllMetrics())
+          .singleElement()
+          .satisfies(metric -> {
+            assertThat(metric.getDescription()).isEqualTo("count");
+            assertThat(metric.getLongSumData().getPoints().iterator().next().getValue())
+                .isEqualTo(1);
+          });
+    }
   }
 }

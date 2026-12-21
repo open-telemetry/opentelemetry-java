@@ -10,9 +10,7 @@ import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 import io.opentelemetry.sdk.metrics.Aggregation;
 import io.opentelemetry.sdk.metrics.InstrumentSelector;
 import io.opentelemetry.sdk.metrics.InstrumentType;
-import io.opentelemetry.sdk.metrics.View;
 import io.opentelemetry.sdk.metrics.internal.debug.SourceInfo;
-import io.opentelemetry.sdk.metrics.internal.state.MetricStorage;
 import org.junit.jupiter.api.Test;
 
 class RegisteredViewTest {
@@ -28,23 +26,17 @@ class RegisteredViewTest {
                         .setMeterVersion("meter-version")
                         .setMeterSchemaUrl("meter-schema-url")
                         .build(),
-                    View.builder()
+                    StreamConfig.builder()
                         .setName("name")
                         .setDescription("description")
                         .setAggregation(Aggregation.sum())
                         .build(),
-                    AttributesFilters.ALLOW_ALL,
-                    MetricStorage.DEFAULT_MAX_CARDINALITY,
-                    SourceInfo.fromCurrentStack(),
-                    null,
-                    Aggregation.sum(),
-                    null,
-                    null)
+                    SourceInfo.fromCurrentStack())
                 .toString())
         .startsWith(
             "RegisteredView{"
                 + "instrumentSelector=InstrumentSelector{instrumentType=COUNTER, instrumentName=name, meterName=meter-name, meterVersion=meter-version, meterSchemaUrl=meter-schema-url}, "
-                + "view=View{name=name, description=description, aggregation=SumAggregation, attributeFilter=")
-        .endsWith(", cardinalityLimit=2000}}");
+                + "streamConfig=StreamConfig{name=name, description=description, aggregation=SumAggregation, attributeFilter=")
+        .endsWith("null, cardinalityLimit=null, enabled=null}}");
   }
 }
