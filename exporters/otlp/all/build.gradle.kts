@@ -190,6 +190,12 @@ testing {
         implementation("com.linecorp.armeria:armeria-junit5")
       }
     }
+    register<JvmTestSuite>("testIncubating") {
+      dependencies {
+        implementation(project(":api:incubator"))
+        implementation(project(":sdk-extensions:autoconfigure-spi"))
+      }
+    }
   }
 }
 

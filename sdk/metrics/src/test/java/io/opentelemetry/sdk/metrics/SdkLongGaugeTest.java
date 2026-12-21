@@ -9,7 +9,6 @@ import static io.opentelemetry.api.common.AttributeKey.stringKey;
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.assertThat;
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.attributeEntry;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.metrics.LongGauge;
@@ -48,13 +47,6 @@ class SdkLongGaugeTest {
           .setResource(RESOURCE)
           .build();
   private final Meter sdkMeter = sdkMeterProvider.get(getClass().getName());
-
-  @Test
-  void set_PreventNullAttributes() {
-    assertThatThrownBy(() -> sdkMeter.gaugeBuilder("testGauge").ofLongs().build().set(1, null))
-        .isInstanceOf(NullPointerException.class)
-        .hasMessage("attributes");
-  }
 
   @Test
   void observable_RemoveCallback() {

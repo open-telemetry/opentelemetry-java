@@ -10,8 +10,8 @@ import io.opentelemetry.api.metrics.DoubleHistogram;
 import io.opentelemetry.api.metrics.DoubleHistogramBuilder;
 import io.opentelemetry.api.metrics.LongHistogramBuilder;
 import io.opentelemetry.common.impl.ApiUsageLogger;
+import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.context.Context;
-import io.opentelemetry.sdk.common.internal.ThrottlingLogger;
 import io.opentelemetry.sdk.metrics.internal.aggregator.ExplicitBucketHistogramUtils;
 import io.opentelemetry.sdk.metrics.internal.descriptor.InstrumentDescriptor;
 import io.opentelemetry.sdk.metrics.internal.state.WriteableMetricStorage;
@@ -22,7 +22,7 @@ import java.util.logging.Logger;
 class SdkDoubleHistogram extends AbstractInstrument implements DoubleHistogram {
   private static final Logger logger = Logger.getLogger(SdkDoubleHistogram.class.getName());
 
-  private final ThrottlingLogger throttlingLogger = new ThrottlingLogger(logger);
+  private final ThrottlingLogger throttlingLogger = ThrottlingLogger.create(logger);
   final SdkMeter sdkMeter;
   final WriteableMetricStorage storage;
 
@@ -40,6 +40,14 @@ class SdkDoubleHistogram extends AbstractInstrument implements DoubleHistogram {
 
   @Override
   public void record(double value, Attributes attributes, Context context) {
+    if (attributes == null) {
+      ApiUsageLogger.logNullParam(DoubleHistogram.class, "record", "attributes");
+      return;
+    }
+    if (context == null) {
+      ApiUsageLogger.logNullParam(DoubleHistogram.class, "record", "context");
+      return;
+    }
     if (!validateNonNegative(value)) {
       return;
     }

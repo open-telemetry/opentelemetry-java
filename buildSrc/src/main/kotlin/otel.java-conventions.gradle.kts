@@ -170,8 +170,10 @@ tasks {
           val unversionedImports = unversionedOptionalPackages.joinToString(",") { "$it.*;resolution:=optional" }
           val fullImportPackages = if (unversionedImports.isNotEmpty()) "$unversionedImports,$importPackages" else importPackages
 
+          // BND uses the first matching rule, so exclusions must precede the wildcard.
+          val exportExclusions = otelJava.osgiExcludedExports.get().map { "!$it.*" }
           val bndInstructions = mutableMapOf(
-            "-exportcontents" to "io.opentelemetry.*",
+            "-exportcontents" to (exportExclusions + "io.opentelemetry.*").joinToString(","),
             "Import-Package" to fullImportPackages
           )
 

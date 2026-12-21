@@ -9,7 +9,6 @@ import static io.opentelemetry.api.common.AttributeKey.stringKey;
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.assertThat;
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.attributeEntry;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.netmikey.logunit.api.LogCapturer;
 import io.opentelemetry.api.common.Attributes;
@@ -50,14 +49,6 @@ class SdkLongHistogramTest {
   private final Meter sdkMeter = sdkMeterProvider.get(getClass().getName());
 
   @RegisterExtension LogCapturer logs = LogCapturer.create().captureForType(SdkLongHistogram.class);
-
-  @Test
-  void record_PreventNullAttributes() {
-    assertThatThrownBy(
-            () -> sdkMeter.histogramBuilder("testHistogram").ofLongs().build().record(1, null))
-        .isInstanceOf(NullPointerException.class)
-        .hasMessage("attributes");
-  }
 
   @Test
   void collectMetrics_NoRecords() {

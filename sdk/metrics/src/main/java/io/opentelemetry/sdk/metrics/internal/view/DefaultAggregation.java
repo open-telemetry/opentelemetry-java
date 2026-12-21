@@ -5,8 +5,8 @@
 
 package io.opentelemetry.sdk.metrics.internal.view;
 
+import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.sdk.common.export.MemoryMode;
-import io.opentelemetry.sdk.common.internal.ThrottlingLogger;
 import io.opentelemetry.sdk.metrics.Aggregation;
 import io.opentelemetry.sdk.metrics.data.PointData;
 import io.opentelemetry.sdk.metrics.internal.aggregator.Aggregator;
@@ -31,7 +31,7 @@ public final class DefaultAggregation implements Aggregation, AggregatorFactory 
   }
 
   private static final ThrottlingLogger logger =
-      new ThrottlingLogger(Logger.getLogger(DefaultAggregation.class.getName()));
+      ThrottlingLogger.create(Logger.getLogger(DefaultAggregation.class.getName()));
 
   private DefaultAggregation() {}
 

@@ -10,15 +10,12 @@ import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.configureOt
 import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.readFileBytes;
 import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.validateEndpoint;
 
-import io.opentelemetry.api.config.DeclarativeConfigException;
 import io.opentelemetry.api.config.DeclarativeConfigProperties;
-import io.opentelemetry.api.incubator.config.ConfigProvider;
 import io.opentelemetry.common.ComponentLoader;
 import io.opentelemetry.exporter.internal.IncubatingExporterBuilderUtil;
 import io.opentelemetry.sdk.autoconfigure.spi.ConfigProperties;
 import io.opentelemetry.sdk.autoconfigure.spi.ConfigurationException;
 import io.opentelemetry.sdk.autoconfigure.spi.internal.DefaultConfigProperties;
-import io.opentelemetry.sdk.autoconfigure.spi.internal.ExtendedDeclarativeConfigProperties;
 import io.opentelemetry.sdk.common.InternalTelemetryVersion;
 import io.opentelemetry.sdk.common.export.MemoryMode;
 import io.opentelemetry.sdk.common.export.RetryPolicy;
@@ -26,16 +23,27 @@ import java.net.URL;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
-import javax.annotation.Nullable;
 
 /**
  * This class is internal and is hence not for public use. Its APIs are unstable and can change at
  * any time.
  */
 public final class OtlpDeclarativeConfigUtil {
+
+  private static final boolean INCUBATOR_AVAILABLE;
+
+  static {
+    boolean incubatorAvailable = false;
+    try {
+      Class.forName("io.opentelemetry.api.incubator.config.ConfigProvider");
+      incubatorAvailable = true;
+    } catch (ClassNotFoundException e) {
+      // Not available
+    }
+    INCUBATOR_AVAILABLE = incubatorAvailable;
+  }
 
   /** Determine the configured OTLP protocol for the {@code dataType}. */
   public static String getStructuredConfigOtlpProtocol(DeclarativeConfigProperties config) {
@@ -53,7 +61,7 @@ public final class OtlpDeclarativeConfigUtil {
   @SuppressWarnings("TooManyParameters")
   public static void configureOtlpExporterBuilder(
       String dataType,
-      DeclarativeConfigProperties baseConfig,
+      DeclarativeConfigProperties config,
       Consumer<ComponentLoader> setComponentLoader,
       Consumer<String> setEndpoint,
       BiConsumer<String, String> addHeader,
@@ -67,10 +75,11 @@ public final class OtlpDeclarativeConfigUtil {
       boolean isHttpProtobuf,
       Consumer<InternalTelemetryVersion> internalTelemetryVersionConsumer,
       Runnable setNoopMeterProvider) {
-    checkArgument(
-        baseConfig instanceof ExtendedDeclarativeConfigProperties,
-        "Expected ExtendedDeclarativeConfigProperties");
-    ExtendedDeclarativeConfigProperties config = (ExtendedDeclarativeConfigProperties) baseConfig;
+    // Evaluate before mutating builder so argument validation fails fast when incubator is present.
+    // InternalTelemetryVersion defaults to disabled (i.e. null) until semantic conventions are
+    // stable.
+    InternalTelemetryVersion telemetryVersion =
+        INCUBATOR_AVAILABLE ? IncubatingUtil.getInternalTelemetryVersion(config) : null;
 
     setComponentLoader.accept(config.getComponentLoader());
 
@@ -138,39 +147,10 @@ public final class OtlpDeclarativeConfigUtil {
 
     IncubatingExporterBuilderUtil.configureExporterMemoryMode(config, setMemoryMode);
 
-    // InternalTelemetryVersion defaults to disabled (i.e. null) until semantic conventions are
-    // stable. To disable, set a noop meter provider.
-    InternalTelemetryVersion telemetryVersion =
-        getInternalTelemetryVersion(config.getConfigProvider());
     if (telemetryVersion == null) {
       setNoopMeterProvider.run();
     } else {
       internalTelemetryVersionConsumer.accept(telemetryVersion);
-    }
-  }
-
-  @Nullable
-  private static InternalTelemetryVersion getInternalTelemetryVersion(
-      ConfigProvider configProvider) {
-    String internalTelemetryVersion =
-        configProvider.getInstrumentationConfig("otel_sdk").getString("internal_telemetry_version");
-    if (internalTelemetryVersion == null) {
-      return null;
-    }
-    switch (internalTelemetryVersion.toLowerCase(Locale.ROOT)) {
-      case "legacy":
-        return InternalTelemetryVersion.LEGACY;
-      case "latest":
-        return InternalTelemetryVersion.LATEST;
-      default:
-        throw new DeclarativeConfigException(
-            "Invalid sdk telemetry version: " + internalTelemetryVersion);
-    }
-  }
-
-  private static void checkArgument(boolean isValid, String message) {
-    if (!isValid) {
-      throw new IllegalArgumentException(message);
     }
   }
 

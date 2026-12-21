@@ -50,6 +50,6 @@ dependencies {
   implementation("net.ltgt.gradle:gradle-errorprone-plugin:5.2.0")
   implementation("net.ltgt.gradle:gradle-nullaway-plugin:3.3.0")
   implementation("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21")
-  implementation("org.sonatype.gradle.plugins:scan-gradle-plugin:4.1.2-01")
+  implementation("org.sonatype.gradle.plugins:scan-gradle-plugin:4.2.0-02")
   implementation("ru.vyarus:gradle-animalsniffer-plugin:2.0.1")
 }

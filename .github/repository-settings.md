@@ -3,6 +3,12 @@
 This document describes any changes that have been made to the settings in this repository outside
 the settings tracked in the private admin repo.
 
+## Moderation > Interaction limits > Pull request limits
+
+- Limit open pull requests from users without write access - check
+  - Maximum open pull requests per user - set to 3
+  - Count draft pull requests toward the limit - check
+
 ## Environments
 
 ### `protected` environment
