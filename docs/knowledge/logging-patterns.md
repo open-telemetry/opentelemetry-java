@@ -101,14 +101,13 @@ instrument name without echoing an arbitrarily long argument.
 
 Use
 [`GuardedLogger`](../../sdk/logs/src/main/java/io/opentelemetry/sdk/logs/internal/GuardedLogger.java)
-for Logs SDK hot-path diagnostics at every log level. Logging bridges can feed SDK diagnostics back
-into the log pipeline. `GuardedLogger` prevents feedback loops by propagating suppression through
-context, including across threads. Pass the operation's context to `log` and `isLoggable`, or
-`Context.current()` when none is available.
+for Logs SDK hot-path diagnostics. Logging bridges can feed SDK diagnostics back into the log
+pipeline. `GuardedLogger` prevents feedback loops, including across threads when the context is
+propagated. Pass the operation's context to `log` and `isLoggable`, or `Context.current()` when none
+is available.
 
 ```java
-private static final GuardedLogger logger =
-    new GuardedLogger(Logger.getLogger(MyClass.class.getName()));
+private static final GuardedLogger logger = new GuardedLogger(MyClass.class);
 ```
 
 ## Preserving behavior

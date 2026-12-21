@@ -45,7 +45,7 @@ class GuardedLoggerTest {
 
   @Test
   void delegation() {
-    GuardedLogger logger = new GuardedLogger(Logger.getLogger(GuardedLoggerTest.class.getName()));
+    GuardedLogger logger = new GuardedLogger(GuardedLoggerTest.class);
     RuntimeException failure = new RuntimeException("failure");
     Context original = Context.current();
 

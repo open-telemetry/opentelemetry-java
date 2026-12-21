@@ -24,7 +24,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import java.util.logging.Level;
-import java.util.logging.Logger;
 
 /**
  * An implementation of the {@link LogRecordProcessor} that passes {@link LogRecordData} directly to
@@ -40,8 +39,7 @@ import java.util.logging.Logger;
  */
 public final class SimpleLogRecordProcessor implements LogRecordProcessor {
 
-  private static final GuardedLogger logger =
-      new GuardedLogger(Logger.getLogger(SimpleLogRecordProcessor.class.getName()));
+  private static final GuardedLogger logger = new GuardedLogger(SimpleLogRecordProcessor.class);
 
   private final LogRecordExporter logRecordExporter;
   private final Set<CompletableResultCode> pendingExports =

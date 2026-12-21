@@ -29,9 +29,13 @@ public final class GuardedLogger {
   /**
    * Creates a logger that prevents diagnostic feedback loops.
    *
-   * @param delegate the logger to wrap
+   * @param loggerClass the class used to name the logger
    */
-  public GuardedLogger(Logger delegate) {
+  public GuardedLogger(Class<?> loggerClass) {
+    this(Logger.getLogger(loggerClass.getName()));
+  }
+
+  GuardedLogger(Logger delegate) {
     this.delegate = Objects.requireNonNull(delegate, "delegate");
   }
 
