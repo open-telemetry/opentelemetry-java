@@ -72,8 +72,10 @@ public final class ViewRegistry {
       defaultStreams.put(
           type,
           defaultStream(
-              defaultAggregationSelector.getDefaultAggregation(type),
-              cardinalityLimitSelector.getCardinalityLimit(type)));
+              StreamConfig.validateAggregation(
+                  defaultAggregationSelector.getDefaultAggregation(type)),
+              StreamConfig.validateCardinalityLimit(
+                  cardinalityLimitSelector.getCardinalityLimit(type))));
     }
     this.registeredViews = registeredViews;
   }

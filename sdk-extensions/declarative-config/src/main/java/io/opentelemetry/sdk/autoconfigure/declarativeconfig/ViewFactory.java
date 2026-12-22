@@ -38,9 +38,6 @@ final class ViewFactory implements Factory<ViewStreamModel, StreamConfig> {
           AggregationFactory.getInstance().create(model.getAggregation(), context));
     }
     if (model.getAggregationCardinalityLimit() != null) {
-      if (model.getAggregationCardinalityLimit() <= 0) {
-        throw new IllegalArgumentException("cardinalityLimit must be > 0");
-      }
       builder.setCardinalityLimit(model.getAggregationCardinalityLimit());
     }
     return builder.build();

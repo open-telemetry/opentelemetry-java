@@ -7,6 +7,8 @@ package io.opentelemetry.sdk.metrics.internal.view;
 
 import com.google.auto.value.AutoValue;
 import io.opentelemetry.sdk.metrics.Aggregation;
+import io.opentelemetry.sdk.metrics.internal.aggregator.AggregatorFactory;
+import java.util.Objects;
 import java.util.function.Predicate;
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.Immutable;
@@ -22,7 +24,7 @@ import javax.annotation.concurrent.Immutable;
 @Immutable
 public abstract class StreamConfig {
   public static Builder builder() {
-    return new AutoValue_StreamConfig.Builder();
+    return new Builder();
   }
 
   StreamConfig() {}
@@ -51,22 +53,64 @@ public abstract class StreamConfig {
    * <p>This class is internal and is hence not for public use. Its APIs are unstable and can change
    * at any time.
    */
-  @AutoValue.Builder
-  public abstract static class Builder {
-    Builder() {}
+  public static final class Builder {
+    @Nullable private String name;
+    @Nullable private String description;
+    @Nullable private Aggregation aggregation;
+    @Nullable private Predicate<String> attributeFilter;
+    @Nullable private Integer cardinalityLimit;
+    @Nullable private Boolean enabled;
 
-    public abstract Builder setName(@Nullable String name);
+    private Builder() {}
 
-    public abstract Builder setDescription(@Nullable String description);
+    public Builder setName(@Nullable String name) {
+      this.name = name;
+      return this;
+    }
 
-    public abstract Builder setAggregation(Aggregation aggregation);
+    public Builder setDescription(@Nullable String description) {
+      this.description = description;
+      return this;
+    }
 
-    public abstract Builder setAttributeFilter(Predicate<String> filter);
+    public Builder setAggregation(Aggregation aggregation) {
+      this.aggregation = validateAggregation(aggregation);
+      return this;
+    }
 
-    public abstract Builder setCardinalityLimit(Integer limit);
+    public Builder setAttributeFilter(Predicate<String> filter) {
+      this.attributeFilter = Objects.requireNonNull(filter, "filter");
+      return this;
+    }
 
-    public abstract Builder setEnabled(@Nullable Boolean enabled);
+    public Builder setCardinalityLimit(int limit) {
+      this.cardinalityLimit = validateCardinalityLimit(limit);
+      return this;
+    }
 
-    public abstract StreamConfig build();
+    public Builder setEnabled(@Nullable Boolean enabled) {
+      this.enabled = enabled;
+      return this;
+    }
+
+    public StreamConfig build() {
+      return new AutoValue_StreamConfig(
+          name, description, aggregation, attributeFilter, cardinalityLimit, enabled);
+    }
+  }
+
+  static Aggregation validateAggregation(Aggregation aggregation) {
+    if (!(aggregation instanceof AggregatorFactory)) {
+      throw new IllegalArgumentException(
+          "Custom Aggregation implementations are currently not supported.");
+    }
+    return aggregation;
+  }
+
+  static int validateCardinalityLimit(int limit) {
+    if (limit <= 0) {
+      throw new IllegalArgumentException("cardinalityLimit must be > 0");
+    }
+    return limit;
   }
 }
