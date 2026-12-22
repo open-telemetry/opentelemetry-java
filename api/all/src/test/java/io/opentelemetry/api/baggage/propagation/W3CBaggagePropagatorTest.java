@@ -10,6 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import io.github.netmikey.logunit.api.LogCapturer;
 import io.opentelemetry.api.baggage.Baggage;
 import io.opentelemetry.api.baggage.BaggageBuilder;
 import io.opentelemetry.api.baggage.BaggageEntryMetadata;
@@ -26,11 +27,16 @@ import java.util.Map;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.slf4j.event.Level;
 
 class W3CBaggagePropagatorTest {
+
+  @RegisterExtension
+  LogCapturer logs = LogCapturer.create().captureForType(W3CBaggagePropagator.class, Level.DEBUG);
 
   private static final TextMapGetter<Map<String, String>> getter =
       new TextMapGetter<Map<String, String>>() {
@@ -83,6 +89,7 @@ class W3CBaggagePropagatorTest {
 
     Baggage expectedBaggage = Baggage.builder().put("key", "value2").build();
     assertThat(Baggage.fromContext(result)).isEqualTo(expectedBaggage);
+    assertThat(logs.getEvents()).isEmpty();
   }
 
   @Test
@@ -446,13 +453,13 @@ class W3CBaggagePropagatorTest {
 
   @ParameterizedTest
   @MethodSource
-  @SuppressLogger(Parser.class)
   void extract_member_invalidPercentEncoding_preservesValidMembers(
       String header, Baggage expectedBaggage) {
     W3CBaggagePropagator propagator = W3CBaggagePropagator.getInstance();
 
     Context result = propagator.extract(Context.root(), ImmutableMap.of("baggage", header), getter);
     assertThat(Baggage.fromContext(result)).isEqualTo(expectedBaggage);
+    logs.assertContains("Skipping invalid baggage members");
   }
 
   static Stream<Arguments> extract_member_invalidPercentEncoding_preservesValidMembers() {
@@ -489,6 +496,55 @@ class W3CBaggagePropagatorTest {
             "invalid metadata charset at end drops entry",
             "key1=value1,bad=value;meta\u0001evil",
             Baggage.builder().put("key1", "value1").build()));
+  }
+
+  @ParameterizedTest
+  @MethodSource
+  void extract_manyInvalidMembers_logsOnce(String member) {
+    String invalidMembers = String.join("", Collections.nCopies(500, member));
+    Context result =
+        W3CBaggagePropagator.getInstance()
+            .extract(
+                Context.root(),
+                ImmutableMap.of(
+                    "baggage",
+                    ImmutableList.of("before=ok," + invalidMembers, invalidMembers + "after=ok")),
+                multiGetter);
+
+    assertThat(Baggage.fromContext(result))
+        .isEqualTo(Baggage.builder().put("before", "ok").put("after", "ok").build());
+    assertSingleDiagnostic("Skipping invalid baggage members");
+  }
+
+  static Stream<Arguments> extract_manyInvalidMembers_logsOnce() {
+    return Stream.of(
+        Arguments.argumentSet("invalid first hex digit", "k=%zz,"),
+        Arguments.argumentSet("invalid second hex digit", "k=%0z,"),
+        Arguments.argumentSet("invalid metadata", "k=v;\","));
+  }
+
+  @Test
+  void extract_invalidMembersAndOversizedHeader_logsOnce() {
+    Context result =
+        W3CBaggagePropagator.getInstance()
+            .extract(
+                Context.root(),
+                ImmutableMap.of(
+                    "baggage", ImmutableList.of("bad=%zz", "k=" + fillChars('v', 8192))),
+                multiGetter);
+
+    assertThat(Baggage.fromContext(result)).isEqualTo(Baggage.empty());
+    assertSingleDiagnostic("Skipping invalid baggage members");
+  }
+
+  private void assertSingleDiagnostic(String message) {
+    assertThat(logs.getEvents())
+        .singleElement()
+        .satisfies(event -> {
+          assertThat(event.getLevel()).isEqualTo(Level.DEBUG);
+          assertThat(event.getMessage()).isEqualTo(message);
+          assertThat(event.getThrowable()).isNull();
+        });
   }
 
   @Test
@@ -572,7 +628,6 @@ class W3CBaggagePropagatorTest {
   }
 
   @Test
-  @SuppressLogger(Parser.class)
   void extract_multiple_headers_all_invalid() {
     W3CBaggagePropagator propagator = W3CBaggagePropagator.getInstance();
 
@@ -587,7 +642,6 @@ class W3CBaggagePropagatorTest {
   }
 
   @Test
-  @SuppressLogger(Parser.class)
   void extract_multiple_headers_some_invalid() {
     W3CBaggagePropagator propagator = W3CBaggagePropagator.getInstance();
 
@@ -795,6 +849,7 @@ class W3CBaggagePropagatorTest {
     String header = "k=" + fillChars('v', 8192); // 8194 bytes
     Context result = propagator.extract(Context.root(), ImmutableMap.of("baggage", header), getter);
     assertThat(Baggage.fromContext(result)).isEqualTo(Baggage.empty());
+    assertSingleDiagnostic("Baggage header exceeded W3C limits, dropping remaining entries");
   }
 
   @Test

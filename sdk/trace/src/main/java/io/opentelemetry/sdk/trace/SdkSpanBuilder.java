@@ -39,6 +39,8 @@ import javax.annotation.Nullable;
 /** {@link SdkSpanBuilder} is SDK implementation of {@link SpanBuilder}. */
 class SdkSpanBuilder implements SpanBuilder {
 
+  static final int MAX_TYPE_LENGTH = 255;
+
   private static final Span RANDOM_TRACE_ID_PRIMORDIAL_SPAN =
       Span.wrap(
           SpanContext.create(
@@ -60,6 +62,7 @@ class SdkSpanBuilder implements SpanBuilder {
 
   @Nullable private Context parent; // null means: Use current context.
   private SpanKind spanKind = SpanKind.INTERNAL;
+  @Nullable private String type;
   @Nullable private AttributesMap attributes;
   @Nullable private List<LinkData> links;
   private int totalNumberOfLinksAdded = 0;
@@ -98,6 +101,10 @@ class SdkSpanBuilder implements SpanBuilder {
     }
     this.spanKind = spanKind;
     return this;
+  }
+
+  void setTypeInternal(@Nullable String type) {
+    this.type = type;
   }
 
   @Override
@@ -205,11 +212,24 @@ class SdkSpanBuilder implements SpanBuilder {
         isTraceIdRandom = true;
         // Replace parentContext for sampling with one with RANDOM_TRACE_ID bit set.
         // Use the pre-built singleton when parentContext is root to avoid an allocation;
-        // otherwise graft onto parentContext to preserve any extra context values.
+        // otherwise graft onto parentContext to preserve any extra context values. An invalid
+        // parent span may still carry a TraceState (for example explicit randomness), which the
+        // sampler needs to see, so keep it on the span used for sampling.
+        Span samplingParentSpan = RANDOM_TRACE_ID_PRIMORDIAL_SPAN;
+        TraceState parentTraceState = parentSpanContext.getTraceState();
+        if (!parentTraceState.isEmpty()) {
+          samplingParentSpan =
+              Span.wrap(
+                  SpanContext.create(
+                      TraceId.getInvalid(),
+                      SpanId.getInvalid(),
+                      RANDOM_TRACE_ID_PRIMORDIAL_SPAN.getSpanContext().getTraceFlags(),
+                      parentTraceState));
+        }
         parentContextForSampler =
             parentContext == Context.root()
                 ? ROOT_CONTEXT_WITH_RANDOM_TRACE_ID_BIT
-                : parentContext.with(RANDOM_TRACE_ID_PRIMORDIAL_SPAN);
+                : parentContext.with(samplingParentSpan);
       } else {
         isTraceIdRandom = false;
       }
@@ -289,6 +309,7 @@ class SdkSpanBuilder implements SpanBuilder {
         spanName,
         instrumentationScopeInfo,
         spanKind,
+        type,
         parentSpan,
         parentContext,
         spanLimits,
@@ -312,6 +333,28 @@ class SdkSpanBuilder implements SpanBuilder {
       attributes = this.attributes;
     }
     return attributes;
+  }
+
+  // Visible for testing
+  static boolean isValidType(String type) {
+    int length = type.length();
+    if (length > MAX_TYPE_LENGTH) {
+      return false;
+    }
+    for (int i = 0; i < length; i++) {
+      char c = type.charAt(i);
+      if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+        continue;
+      }
+      if (i == 0) {
+        return false;
+      }
+      if ((c >= '0' && c <= '9') || c == '_' || c == '.') {
+        continue;
+      }
+      return false;
+    }
+    return true;
   }
 
   // Visible for testing

@@ -23,6 +23,9 @@ abstract class OtelJavaExtension {
     // with resolution:=optional but no version constraint.
     abstract val osgiUnversionedOptionalPackages: ListProperty<String>
 
+    // Package prefixes to exclude from the default io.opentelemetry.* exports.
+    abstract val osgiExcludedExports: ListProperty<String>
+
     // SPI interfaces whose implementations this bundle registers via META-INF/services.
     // Generates Provide-Capability: osgi.serviceloader;... and requires the registrar extender.
     abstract val osgiServiceLoaderProvides: ListProperty<String>
@@ -50,6 +53,7 @@ abstract class OtelJavaExtension {
         osgiEnabled.convention(true)
         osgiOptionalPackages.convention(emptyList())
         osgiUnversionedOptionalPackages.convention(emptyList())
+        osgiExcludedExports.convention(emptyList())
         osgiServiceLoaderProvides.convention(emptyList())
         osgiServiceLoaderRequires.convention(emptyList())
         osgiServiceLoaderProcessor.convention(false)

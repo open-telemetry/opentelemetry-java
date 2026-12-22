@@ -13,11 +13,15 @@ import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.LoggerProvider
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.MeterProviderModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.OpenTelemetryConfigurationModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.TracerProviderModel;
-import io.opentelemetry.sdk.internal.ExtendedOpenTelemetrySdk;
-import io.opentelemetry.sdk.internal.OpenTelemetrySdkBuilderUtil;
-import io.opentelemetry.sdk.internal.SdkConfigProvider;
+import io.opentelemetry.sdk.logs.SdkLoggerProviderBuilder;
+import io.opentelemetry.sdk.logs.internal.SdkLoggerProviderUtil;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.metrics.SdkMeterProviderBuilder;
+import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
 import io.opentelemetry.sdk.resources.Resource;
+import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
+import io.opentelemetry.sdk.trace.SdkTracerProviderBuilder;
+import io.opentelemetry.sdk.trace.internal.SdkTracerProviderUtil;
 import java.util.Objects;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
@@ -45,11 +49,11 @@ final class OpenTelemetryConfigurationFactory
       OpenTelemetryConfigurationModel model, DeclarativeConfigContext context) {
     DeclarativeConfigProperties modelProperties =
         DeclarativeConfiguration.toConfigProperties(model, context.getDelegateComponentLoader());
-    SdkConfigProvider sdkConfigProvider = SdkConfigProvider.create(modelProperties);
-    context.setConfigProvider(sdkConfigProvider);
-    OpenTelemetrySdkBuilder builder =
-        OpenTelemetrySdkBuilderUtil.setConfigProvider(
-            OpenTelemetrySdk.builder(), sdkConfigProvider);
+    context.setModelProperties(modelProperties);
+    OpenTelemetrySdkBuilder builder = OpenTelemetrySdk.builder();
+    if (DeclarativeConfigContext.INCUBATOR_AVAILABLE) {
+      IncubatingUtil.configureConfigProvider(modelProperties, context, builder);
+    }
     String fileFormat = model.getFileFormat();
     if (fileFormat == null || !SUPPORTED_FILE_FORMATS.matcher(fileFormat).matches()) {
       throw new DeclarativeConfigException(
@@ -65,8 +69,7 @@ final class OpenTelemetryConfigurationFactory
     }
 
     if (Objects.equals(true, model.getDisabled())) {
-      return new DeclarativeConfigResult(
-          (ExtendedOpenTelemetrySdk) builder.build(), Resource.getDefault());
+      return new DeclarativeConfigResult(builder.build(), Resource.getDefault());
     }
 
     if (model.getPropagator() != null) {
@@ -74,20 +77,21 @@ final class OpenTelemetryConfigurationFactory
           PropagatorFactory.getInstance().create(model.getPropagator(), context));
     }
 
-    Resource resource = Resource.getDefault();
-    if (model.getResource() != null) {
-      resource = ResourceFactory.getInstance().create(model.getResource(), context);
-    }
+    SdkResourceProvider resourceProvider =
+        model.getResource() != null
+            ? ResourceFactory.getInstance().create(model.getResource(), context)
+            : SdkResourceProvider.builder()
+                .addConstantResource(Resource.getDefault(), "default")
+                .build();
 
     MeterProviderModel meterProviderModel = model.getMeterProvider();
     if (meterProviderModel == null) {
       meterProviderModel = new MeterProviderModel();
     }
-    SdkMeterProvider meterProvider =
-        MeterProviderFactory.getInstance()
-            .create(meterProviderModel, context)
-            .setResource(resource)
-            .build();
+    SdkMeterProviderBuilder meterProviderBuilder =
+        MeterProviderFactory.getInstance().create(meterProviderModel, context);
+    SdkMeterProviderUtil.setSdkResourceProvider(meterProviderBuilder, resourceProvider);
+    SdkMeterProvider meterProvider = meterProviderBuilder.build();
     context.setMeterProvider(meterProvider);
     builder.setMeterProvider(context.addCloseable(meterProvider));
 
@@ -95,31 +99,29 @@ final class OpenTelemetryConfigurationFactory
     if (loggerProviderModel == null) {
       loggerProviderModel = new LoggerProviderModel();
     }
-    builder.setLoggerProvider(
-        context.addCloseable(
-            LoggerProviderFactory.getInstance()
-                .create(
-                    LoggerProviderAndAttributeLimits.create(
-                        model.getAttributeLimits(), loggerProviderModel),
-                    context)
-                .setResource(resource)
-                .build()));
+    SdkLoggerProviderBuilder loggerProviderBuilder =
+        LoggerProviderFactory.getInstance()
+            .create(
+                LoggerProviderAndAttributeLimits.create(
+                    model.getAttributeLimits(), loggerProviderModel),
+                context);
+    SdkLoggerProviderUtil.setSdkResourceProvider(loggerProviderBuilder, resourceProvider);
+    builder.setLoggerProvider(context.addCloseable(loggerProviderBuilder.build()));
 
     TracerProviderModel tracerProviderModel = model.getTracerProvider();
     if (tracerProviderModel == null) {
       tracerProviderModel = new TracerProviderModel();
     }
-    builder.setTracerProvider(
-        context.addCloseable(
-            TracerProviderFactory.getInstance()
-                .create(
-                    TracerProviderAndAttributeLimits.create(
-                        model.getAttributeLimits(), tracerProviderModel),
-                    context)
-                .setResource(resource)
-                .build()));
+    SdkTracerProviderBuilder tracerProviderBuilder =
+        TracerProviderFactory.getInstance()
+            .create(
+                TracerProviderAndAttributeLimits.create(
+                    model.getAttributeLimits(), tracerProviderModel),
+                context);
+    SdkTracerProviderUtil.setSdkResourceProvider(tracerProviderBuilder, resourceProvider);
+    builder.setTracerProvider(context.addCloseable(tracerProviderBuilder.build()));
 
     return new DeclarativeConfigResult(
-        (ExtendedOpenTelemetrySdk) context.addCloseable(builder.build()), resource);
+        context.addCloseable(builder.build()), resourceProvider.getResource());
   }
 }

@@ -23,6 +23,7 @@ import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.resources.ResourceBuilder;
 import io.opentelemetry.sdk.resources.internal.Entity;
 import io.opentelemetry.sdk.resources.internal.EntityUtil;
+import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -56,10 +57,11 @@ class ResourceConfigurationTest {
     ConfigProperties config = DefaultConfigProperties.create(props, componentLoader);
 
     assertThat(
-            ResourceConfiguration.configureResource(
-                config,
-                SpiHelper.create(ResourceConfigurationTest.class.getClassLoader()),
-                (r, c) -> r))
+            ResourceConfiguration.configureResourceProvider(
+                    config,
+                    SpiHelper.create(ResourceConfigurationTest.class.getClassLoader()),
+                    (r, c) -> r)
+                .getResource())
         .isEqualTo(
             Resource.getDefault().toBuilder()
                 .putAll(new ServiceInstanceIdResourceProvider().createResource(config))
@@ -72,15 +74,60 @@ class ResourceConfigurationTest {
   }
 
   @Test
+  void configureResourceProvider_preservesNamedContributions() {
+    Map<String, String> props = new HashMap<>();
+    props.put("otel.service.name", "test-service");
+    props.put("otel.resource.attributes", "food=cheesecake");
+    ConfigProperties config = DefaultConfigProperties.create(props, componentLoader);
+
+    SdkResourceProvider provider =
+        ResourceConfiguration.configureResourceProvider(
+            config,
+            SpiHelper.create(ResourceConfigurationTest.class.getClassLoader()),
+            (r, c) -> r);
+
+    assertThat(provider.toString())
+        .contains(
+            "ConstantResourceDetector{name=default",
+            "ConstantResourceDetector{name=" + ServiceInstanceIdResourceProvider.class.getName(),
+            "ConstantResourceDetector{name=" + EnvironmentResourceProvider.class.getName());
+    assertThat(provider.getResource().getAttribute(stringKey("service.name")))
+        .isEqualTo("test-service");
+    assertThat(provider.getResource().getAttribute(stringKey("food"))).isEqualTo("cheesecake");
+  }
+
+  @Test
+  void configureResourceProvider_appliesDisabledKeysAndCustomizer() {
+    Map<String, String> props = new HashMap<>();
+    props.put("otel.service.name", "test-service");
+    props.put("otel.resource.attributes", "food=cheesecake,drink=juice");
+    props.put(DISABLED_ATTRIBUTE_KEYS, "drink");
+    ConfigProperties config = DefaultConfigProperties.create(props, componentLoader);
+
+    SdkResourceProvider provider =
+        ResourceConfiguration.configureResourceProvider(
+            config,
+            SpiHelper.create(ResourceConfigurationTest.class.getClassLoader()),
+            (r, c) -> r.toBuilder().put("custom", "val").build());
+
+    assertThat(provider.getResource().getAttribute(stringKey("service.name")))
+        .isEqualTo("test-service");
+    assertThat(provider.getResource().getAttribute(stringKey("food"))).isEqualTo("cheesecake");
+    assertThat(provider.getResource().getAttribute(stringKey("drink"))).isNull();
+    assertThat(provider.getResource().getAttribute(stringKey("custom"))).isEqualTo("val");
+  }
+
+  @Test
   void serviceInstanceIdFallback_defaultBehavior() {
     Map<String, String> props = new HashMap<>();
     props.put("otel.service.name", "test-service");
 
     Resource result =
-        ResourceConfiguration.configureResource(
-            DefaultConfigProperties.create(props, componentLoader),
-            SpiHelper.create(ResourceConfigurationTest.class.getClassLoader()),
-            (r, c) -> r);
+        ResourceConfiguration.configureResourceProvider(
+                DefaultConfigProperties.create(props, componentLoader),
+                SpiHelper.create(ResourceConfigurationTest.class.getClassLoader()),
+                (r, c) -> r)
+            .getResource();
 
     String serviceInstanceId = result.getAttribute(stringKey("service.instance.id"));
     assertThat(serviceInstanceId).isNotNull();
@@ -88,6 +135,7 @@ class ResourceConfigurationTest {
     assertThat(result.getAttribute(stringKey("service.name"))).isEqualTo("test-service");
     assertThat(EntityUtil.getEntities(result))
         .containsExactlyInAnyOrder(
+            telemetrySdkEntity(),
             serviceEntity("test-service"),
             Entity.builder(
                     "service.instance",
@@ -104,13 +152,15 @@ class ResourceConfigurationTest {
     props.put("otel.resource.attributes", "service.instance.id=my-custom-id-123");
 
     Resource result =
-        ResourceConfiguration.configureResource(
-            DefaultConfigProperties.create(props, componentLoader),
-            SpiHelper.create(ResourceConfigurationTest.class.getClassLoader()),
-            (r, c) -> r);
+        ResourceConfiguration.configureResourceProvider(
+                DefaultConfigProperties.create(props, componentLoader),
+                SpiHelper.create(ResourceConfigurationTest.class.getClassLoader()),
+                (r, c) -> r)
+            .getResource();
 
     assertThat(result.getAttribute(stringKey("service.instance.id"))).isEqualTo("my-custom-id-123");
-    assertThat(EntityUtil.getEntities(result)).containsExactly(serviceEntity("test-service"));
+    assertThat(EntityUtil.getEntities(result))
+        .containsExactlyInAnyOrder(telemetrySdkEntity(), serviceEntity("test-service"));
     assertThat(EntityUtil.getUnassociatedAttributes(result))
         .containsEntry(stringKey("service.instance.id"), "my-custom-id-123");
   }
@@ -122,13 +172,15 @@ class ResourceConfigurationTest {
         DefaultConfigProperties.createFromMap(
             singletonMap("otel.entities", "service.instance{service.instance.id=custom}"));
     Resource result =
-        ResourceConfiguration.configureResource(
-            config,
-            SpiHelper.create(ResourceConfigurationTest.class.getClassLoader()),
-            (r, c) -> r);
+        ResourceConfiguration.configureResourceProvider(
+                config,
+                SpiHelper.create(ResourceConfigurationTest.class.getClassLoader()),
+                (r, c) -> r)
+            .getResource();
 
     assertThat(EntityUtil.getEntities(result))
-        .containsExactly(
+        .containsExactlyInAnyOrder(
+            telemetrySdkEntity(),
             Entity.builder(
                     "service.instance", Attributes.of(stringKey("service.instance.id"), "custom"))
                 .build());
@@ -303,6 +355,13 @@ class ResourceConfigurationTest {
                 "otel.service.name",
                 "configured"),
             configuredService.toBuilder().put("service.version", "1.0").build()));
+  }
+
+  private static Entity telemetrySdkEntity() {
+    return EntityUtil.getEntities(Resource.getDefault()).stream()
+        .filter(entity -> entity.getType().equals("telemetry.sdk"))
+        .findFirst()
+        .get();
   }
 
   private static Entity serviceEntity(String name) {

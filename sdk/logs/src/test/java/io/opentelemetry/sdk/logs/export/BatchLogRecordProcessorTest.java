@@ -29,7 +29,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -243,6 +245,45 @@ class BatchLogRecordProcessorTest {
     exported = waitingLogRecordExporter.getExported();
     assertThat(exported).isNotNull();
     assertThat(exported.size()).isEqualTo(2);
+  }
+
+  @Test
+  void forceFlushLimitsDrainToPendingLogs() throws InterruptedException {
+    BlockingQueue<Integer> batchSizes = new LinkedBlockingQueue<>();
+    CompletableResultCode firstExport = new CompletableResultCode();
+    CompletableResultCode secondExport = new CompletableResultCode();
+    when(mockLogRecordExporter.export(any()))
+        .thenAnswer(invocation -> {
+          Collection<LogRecordData> logs = invocation.getArgument(0);
+          CompletableResultCode result = firstExport.isDone() ? secondExport : firstExport;
+          batchSizes.add(logs.size());
+          return result;
+        });
+    BatchLogRecordProcessor processor =
+        BatchLogRecordProcessor.builder(mockLogRecordExporter)
+            .setMaxExportBatchSize(2)
+            .setScheduleDelay(MAX_SCHEDULE_DELAY_MILLIS, TimeUnit.MILLISECONDS)
+            .build();
+    try (SdkLoggerProvider provider =
+        SdkLoggerProvider.builder().addLogRecordProcessor(processor).build()) {
+      emitLog(provider, LOG_MESSAGE_1);
+      emitLog(provider, LOG_MESSAGE_1);
+      assertThat(batchSizes.poll(5, TimeUnit.SECONDS)).isEqualTo(2);
+
+      // Queue three records while the worker waits for the first export.
+      for (int i = 0; i < 3; i++) {
+        emitLog(provider, LOG_MESSAGE_1);
+      }
+      CompletableResultCode flush = processor.forceFlush();
+      firstExport.succeed();
+      assertThat(batchSizes.poll(5, TimeUnit.SECONDS)).isEqualTo(2);
+
+      // A record arriving during the flush must not fill its final partial batch.
+      emitLog(provider, LOG_MESSAGE_2);
+      secondExport.succeed();
+      assertThat(flush.join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
+      assertThat(batchSizes.poll(5, TimeUnit.SECONDS)).isEqualTo(1);
+    }
   }
 
   @Test

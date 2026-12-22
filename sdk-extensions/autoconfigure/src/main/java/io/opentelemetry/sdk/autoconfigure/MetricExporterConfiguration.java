@@ -90,6 +90,10 @@ final class MetricExporterConfiguration {
             .setInternalTelemetryVersion(telemetryVersion)
             .setInterval(
                 config.getDuration("otel.metric.export.interval", DEFAULT_EXPORT_INTERVAL));
+    Duration timeout = config.getDuration("otel.metric.export.timeout");
+    if (timeout != null) {
+      readerBuilder.setExporterTimeout(timeout);
+    }
     Integer maxExportBatchSize = config.getInt("otel.metric.export.max.batch.size");
     if (maxExportBatchSize != null) {
       readerBuilder.setMaxExportBatchSize(maxExportBatchSize);

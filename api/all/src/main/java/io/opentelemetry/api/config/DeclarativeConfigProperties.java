@@ -19,6 +19,8 @@ import javax.annotation.Nullable;
  * reading scalar properties, {@link #getStructured(String)} for reading children which are
  * themselves mappings, and {@link #getStructuredList(String)} for reading children which are
  * sequences of mappings.
+ *
+ * @since 1.69.0
  */
 public interface DeclarativeConfigProperties {
 

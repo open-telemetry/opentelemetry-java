@@ -722,7 +722,7 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
   }
 
   @ParameterizedTest
-  @ValueSource(ints = {429, 502, 503, 504})
+  @ValueSource(ints = {408, 429, 502, 503, 504})
   void retryableError(int code) {
     addHttpResponse(code);
 

@@ -831,6 +831,7 @@ class PeriodicMetricReaderTest {
     assertThat(
             PeriodicMetricReader.builder(metricExporter)
                 .setInterval(Duration.ofSeconds(1))
+                .setExporterTimeout(Duration.ofMillis(500))
                 .setMaxExportBatchSize(200)
                 .build()
                 .toString())
@@ -838,7 +839,8 @@ class PeriodicMetricReaderTest {
             "PeriodicMetricReader{"
                 + "exporter=MockMetricExporter{}, "
                 + "intervalNanos=1000000000, "
-                + "maxExportBatchSize=200"
+                + "maxExportBatchSize=200, "
+                + "exporterTimeoutNanos=500000000"
                 + "}");
   }
 

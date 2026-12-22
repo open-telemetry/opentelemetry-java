@@ -7,6 +7,7 @@ package io.opentelemetry.sdk.extension.incubator.trace.samplers;
 
 import static io.opentelemetry.sdk.extension.incubator.trace.samplers.TestUtil.traceIdGenerator;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.trace.SpanKind;
@@ -17,9 +18,12 @@ import io.opentelemetry.sdk.trace.samplers.SamplingDecision;
 import io.opentelemetry.sdk.trace.samplers.SamplingResult;
 import java.util.Collections;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 class ComposableProbabilitySamplerTest {
   @Test
@@ -33,8 +37,6 @@ class ComposableProbabilitySamplerTest {
         .isEqualTo("ComposableProbabilitySampler{threshold=8, ratio=0.5}");
     assertThat(ComposableSampler.probability(0.25).getDescription())
         .isEqualTo("ComposableProbabilitySampler{threshold=c, ratio=0.25}");
-    assertThat(ComposableSampler.probability(1e-300).getDescription())
-        .isEqualTo("ComposableProbabilitySampler{threshold=max, ratio=1.0E-300}");
     assertThat(ComposableSampler.probability(0).getDescription())
         .isEqualTo("ComposableProbabilitySampler{threshold=max, ratio=0.0}");
   }
@@ -76,5 +78,51 @@ class ComposableProbabilitySamplerTest {
     // NB: It would be better to calculate a standard deviation based on the numbers.
     // But our random seed in TestUtil conveniently allows the test to pass so don't bother.
     assertThat(Math.abs(numSampled - expectedNumSampled)).isLessThan(50);
+  }
+
+  @ParameterizedTest
+  @MethodSource("validBoundaryRatios")
+  void validBoundaryRatio(double ratio, long threshold, boolean adjustedCountReliable) {
+    SamplingIntent intent =
+        ComposableSampler.probability(ratio)
+            .getSamplingIntent(
+                Context.root(),
+                "span",
+                SpanKind.SERVER,
+                Attributes.empty(),
+                Collections.emptyList());
+
+    assertThat(intent.getThreshold()).isEqualTo(threshold);
+    assertThat(intent.isAdjustedCountReliable()).isEqualTo(adjustedCountReliable);
+  }
+
+  static Stream<Arguments> validBoundaryRatios() {
+    return Stream.of(
+        Arguments.argumentSet("zero", 0.0, ImmutableSamplingIntent.INVALID_THRESHOLD, false),
+        Arguments.argumentSet(
+            "negative zero", -0.0, ImmutableSamplingIntent.INVALID_THRESHOLD, false),
+        Arguments.argumentSet("minimum", Math.scalb(1.0, -56), (1L << 56) - 1, true),
+        Arguments.argumentSet("maximum", 1.0, 0L, true));
+  }
+
+  @ParameterizedTest
+  @MethodSource("invalidRatios")
+  void invalidRatioThrows(double ratio) {
+    assertThatThrownBy(() -> ComposableSampler.probability(ratio))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("ratio must be 0.0 or in range [2^-56, 1.0]");
+  }
+
+  @SuppressWarnings("unused")
+  static Stream<Arguments> invalidRatios() {
+    return Stream.of(
+        Arguments.argumentSet("less than 0.0", -0.5),
+        Arguments.argumentSet("tiny positive", 1e-300),
+        Arguments.argumentSet("just below minimum", Math.nextDown(Math.scalb(1.0, -56))),
+        Arguments.argumentSet("greater than 1.0", 2.0),
+        Arguments.argumentSet("just above maximum", Math.nextUp(1.0)),
+        Arguments.argumentSet("negative infinity", Double.NEGATIVE_INFINITY),
+        Arguments.argumentSet("positive infinity", Double.POSITIVE_INFINITY),
+        Arguments.argumentSet("NaN", Double.NaN));
   }
 }

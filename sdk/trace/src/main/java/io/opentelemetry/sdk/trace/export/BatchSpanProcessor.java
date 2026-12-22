@@ -11,14 +11,14 @@ import io.opentelemetry.api.metrics.MeterProvider;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.InternalTelemetryVersion;
+import io.opentelemetry.sdk.common.impl.DaemonThreadFactory;
+import io.opentelemetry.sdk.common.impl.JcTools;
 import io.opentelemetry.sdk.common.internal.ComponentId;
-import io.opentelemetry.sdk.common.internal.DaemonThreadFactory;
 import io.opentelemetry.sdk.common.internal.ThrowableUtil;
 import io.opentelemetry.sdk.trace.ReadWriteSpan;
 import io.opentelemetry.sdk.trace.ReadableSpan;
 import io.opentelemetry.sdk.trace.SpanProcessor;
 import io.opentelemetry.sdk.trace.data.SpanData;
-import io.opentelemetry.sdk.trace.internal.JcTools;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -90,6 +90,7 @@ public final class BatchSpanProcessor implements SpanProcessor {
       int maxExportBatchSize,
       long exporterTimeoutNanos) {
     this.exportUnsampledSpans = exportUnsampledSpans;
+    Queue<ReadableSpan> queue = JcTools.newFixedSizeQueue(maxQueueSize);
     this.worker =
         new Worker(
             spanExporter,
@@ -98,9 +99,9 @@ public final class BatchSpanProcessor implements SpanProcessor {
             scheduleDelayNanos,
             maxExportBatchSize,
             exporterTimeoutNanos,
-            JcTools.newFixedSizeQueue(maxQueueSize),
-            maxQueueSize);
-    Thread workerThread = new DaemonThreadFactory(WORKER_THREAD_NAME).newThread(worker);
+            queue,
+            JcTools.capacity(queue));
+    Thread workerThread = DaemonThreadFactory.create(WORKER_THREAD_NAME).newThread(worker);
     workerThread.start();
   }
 

@@ -17,8 +17,8 @@ val slf4jVersion = "2.0.20"
 val opencensusVersion = "0.31.1"
 val prometheusServerVersion = "1.8.0"
 val armeriaVersion = "1.43.1"
-val junitVersion = "5.14.4"
-val junitPlatformVersion = "1.14.4"
+val junitVersion = "5.14.5"
+val junitPlatformVersion = "1.14.5"
 val okhttpVersion = "5.5.1"
 
 val DEPENDENCY_BOMS = listOf(
@@ -72,7 +72,7 @@ val DEPENDENCIES = listOf(
   "io.prometheus:prometheus-metrics-exposition-formats-no-protobuf:${prometheusServerVersion}",
   "javax.annotation:javax.annotation-api:1.3.2",
   "com.github.stefanbirkner:system-rules:1.19.0",
-  "com.google.api.grpc:proto-google-common-protos:2.82.0",
+  "com.google.api.grpc:proto-google-common-protos:2.83.0",
   "com.google.code.findbugs:jsr305:3.0.2",
   "com.sun.net.httpserver:http:20070405",
   "com.squareup.okhttp3:okhttp:$okhttpVersion",
@@ -84,9 +84,9 @@ val DEPENDENCIES = listOf(
   "io.github.netmikey.logunit:logunit-jul:2.0.0",
   "io.jaegertracing:jaeger-client:1.8.1",
   "io.opentelemetry.instrumentation:opentelemetry-resources:2.28.1-alpha",
-  "io.opentelemetry.contrib:opentelemetry-aws-xray-propagator:1.62.1-alpha",
+  "io.opentelemetry.contrib:opentelemetry-aws-xray-propagator:1.63.0-alpha",
   "io.opentelemetry.semconv:opentelemetry-semconv-incubating:1.45.0-alpha",
-  "io.opentelemetry.proto:opentelemetry-proto:1.11.1-alpha",
+  "io.opentelemetry.proto:opentelemetry-proto:1.12.0-alpha",
   "io.opentracing:opentracing-api:0.33.0",
   "io.opentracing:opentracing-noop:0.33.0",
   "io.zipkin.brave:brave:6.3.1",
@@ -94,7 +94,7 @@ val DEPENDENCIES = listOf(
   "nl.jqno.equalsverifier:equalsverifier:3.19.4",
   "org.apache.aries.spifly:org.apache.aries.spifly.dynamic.bundle:1.3.8",
   "org.apache.felix:org.apache.felix.framework:8.0.0",
-  "org.awaitility:awaitility:4.3.0",
+  "org.awaitility:awaitility:4.4.0",
   "org.codehaus.mojo:animal-sniffer-annotations:1.29.2",
   "org.jctools:jctools-core:4.0.7",
   "org.junit-pioneer:junit-pioneer:1.9.1",

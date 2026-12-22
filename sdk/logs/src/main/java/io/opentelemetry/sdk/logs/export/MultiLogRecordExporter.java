@@ -5,15 +5,16 @@
 
 package io.opentelemetry.sdk.logs.export;
 
+import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.internal.ThrowableUtil;
 import io.opentelemetry.sdk.logs.data.LogRecordData;
+import io.opentelemetry.sdk.logs.internal.GuardedLogger;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.logging.Level;
-import java.util.logging.Logger;
 
 /**
  * {@link LogRecordExporter} that forwards all received logs to a list of {@link LogRecordExporter}.
@@ -22,7 +23,7 @@ import java.util.logging.Logger;
  * {@link SimpleLogRecordProcessor} or a {@link BatchLogRecordProcessor}.
  */
 final class MultiLogRecordExporter implements LogRecordExporter {
-  private static final Logger logger = Logger.getLogger(MultiLogRecordExporter.class.getName());
+  private static final GuardedLogger logger = new GuardedLogger(MultiLogRecordExporter.class);
 
   private final LogRecordExporter[] logRecordExporters;
 
@@ -50,7 +51,7 @@ final class MultiLogRecordExporter implements LogRecordExporter {
       } catch (Throwable t) {
         ThrowableUtil.propagateIfFatal(t);
         // If an exception was thrown by the exporter
-        logger.log(Level.WARNING, "Exception thrown by the export.", t);
+        logger.log(Context.current(), Level.WARNING, "Exception thrown by the export.", t);
         results.add(CompletableResultCode.ofFailure());
         continue;
       }
@@ -74,7 +75,7 @@ final class MultiLogRecordExporter implements LogRecordExporter {
       } catch (Throwable t) {
         ThrowableUtil.propagateIfFatal(t);
         // If an exception was thrown by the exporter
-        logger.log(Level.WARNING, "Exception thrown by the flush.", t);
+        logger.log(Context.current(), Level.WARNING, "Exception thrown by the flush.", t);
         results.add(CompletableResultCode.ofFailure());
         continue;
       }
@@ -93,7 +94,7 @@ final class MultiLogRecordExporter implements LogRecordExporter {
       } catch (Throwable t) {
         ThrowableUtil.propagateIfFatal(t);
         // If an exception was thrown by the exporter
-        logger.log(Level.WARNING, "Exception thrown by the shutdown.", t);
+        logger.log(Context.current(), Level.WARNING, "Exception thrown by the shutdown.", t);
         results.add(CompletableResultCode.ofFailure());
         continue;
       }

@@ -51,7 +51,8 @@ Detailed opt-in logs may intentionally be verbose and unthrottled. For example,
 [`RetryInterceptor.intercept()`](../../exporters/sender/okhttp/src/main/java/io/opentelemetry/exporter/sender/okhttp/internal/RetryInterceptor.java)
 logs individual attempts at `FINER`, including the attempt number and whether the failure is
 retryable. Suppressing these records can hide a sequence needed for troubleshooting. Avoid duplicate
-records for the same event.
+records for the same event. The [Logs SDK hot path](#logs-sdk-hot-path) requires recursion
+protection even at opt-in levels.
 
 ## Including exceptions
 
@@ -96,6 +97,19 @@ For example,
 caps fallback response-body text at 1,024 bytes. A bounded prefix can likewise identify an invalid
 instrument name without echoing an arbitrarily long argument.
 
+## Logs SDK hot path
+
+Use
+[`GuardedLogger`](../../sdk/logs/src/main/java/io/opentelemetry/sdk/logs/internal/GuardedLogger.java)
+for Logs SDK hot-path diagnostics. Logging bridges can feed SDK diagnostics back into the log
+pipeline. `GuardedLogger` prevents feedback loops, including across threads when the context is
+propagated. Pass the operation's context to `log` and `isLoggable`, or `Context.current()` when none
+is available.
+
+```java
+private static final GuardedLogger logger = new GuardedLogger(MyClass.class);
+```
+
 ## Preserving behavior
 
 A logging-only change should preserve retries, exception handling, fallback behavior, and
@@ -110,9 +124,9 @@ a request despite receiving an HTTP success status. This is not merely a logging
 
 Aggregation limits repetition within an operation. Rate limiting limits repetition across
 operations. Use
-[`ThrottlingLogger`](../../sdk/common/src/main/java/io/opentelemetry/sdk/common/internal/ThrottlingLogger.java)
+[`ThrottlingLogger`](../../common/src/main/java/io/opentelemetry/common/impl/ThrottlingLogger.java)
 for frequently recurring messages at normally enabled levels. Detailed opt-in troubleshooting logs
-may remain unthrottled.
+may remain unthrottled, subject to the [Logs SDK hot-path protection](#logs-sdk-hot-path).
 
 A per-request limiter bounds each request independently. Use a longer-lived limiter when the
 combined log rate across requests must be bounded. For example, `HttpExporter` owns a
