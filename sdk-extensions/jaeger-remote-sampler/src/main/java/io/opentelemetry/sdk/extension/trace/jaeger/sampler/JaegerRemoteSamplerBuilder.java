@@ -197,6 +197,8 @@ public final class JaegerRemoteSamplerBuilder {
           return result;
         };
 
+    boolean isPlainHttp = "http".equals(endpoint.getScheme());
+    TlsConfigHelper.ResolvedTls resolvedTls = isPlainHttp ? null : tlsConfigHelper.resolve();
     ImmutableGrpcSenderConfig grpcSenderConfig =
         ImmutableGrpcSenderConfig.create(
             endpoint,
@@ -206,8 +208,8 @@ public final class JaegerRemoteSamplerBuilder {
             DEFAULT_TIMEOUT,
             headerSupplier,
             null,
-            tlsConfigHelper.getSslContext(),
-            tlsConfigHelper.getTrustManager(),
+            resolvedTls == null ? null : resolvedTls.getSslContext(),
+            resolvedTls == null ? null : resolvedTls.getTrustManager(),
             null,
             grpcChannel,
             maxResponseBodySize);

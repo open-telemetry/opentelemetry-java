@@ -7,9 +7,9 @@ package io.opentelemetry.exporter.logging.otlp.internal.writer;
 
 import static java.util.Objects.requireNonNull;
 
+import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.exporter.internal.marshal.Marshaler;
 import io.opentelemetry.sdk.common.CompletableResultCode;
-import io.opentelemetry.sdk.common.internal.ThrottlingLogger;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
@@ -25,7 +25,7 @@ public class StreamJsonWriter implements JsonWriter {
 
   private static final Logger internalLogger = Logger.getLogger(StreamJsonWriter.class.getName());
 
-  private final ThrottlingLogger logger = new ThrottlingLogger(internalLogger);
+  private final ThrottlingLogger logger = ThrottlingLogger.create(internalLogger);
 
   private final String type;
   private final OutputStream outputStream;

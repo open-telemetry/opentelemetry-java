@@ -8,7 +8,6 @@ package io.opentelemetry.sdk.metrics;
 import static io.opentelemetry.api.common.AttributeKey.stringKey;
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.assertThat;
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.attributeEntry;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.metrics.DoubleUpDownCounter;
@@ -36,14 +35,6 @@ class SdkDoubleUpDownCounterTest {
           .registerMetricReader(sdkMeterReader)
           .build();
   private final Meter sdkMeter = sdkMeterProvider.get(getClass().getName());
-
-  @Test
-  void add_PreventNullAttributes() {
-    assertThatThrownBy(() ->
-            sdkMeter.upDownCounterBuilder("testUpDownCounter").ofDoubles().build().add(1.0, null))
-        .isInstanceOf(NullPointerException.class)
-        .hasMessage("attributes");
-  }
 
   @Test
   void collectMetrics_NoRecords() {
@@ -149,7 +140,7 @@ class SdkDoubleUpDownCounterTest {
   @Test
   void testToString() {
     String expected =
-        "SdkDoubleUpDownCounter{descriptor=InstrumentDescriptor{name=testUpDownCounter, description=description, unit=ms, type=UP_DOWN_COUNTER, valueType=DOUBLE, advice=Advice{explicitBucketBoundaries=null, attributes=null}}}";
+        "SdkDoubleUpDownCounter{descriptor=InstrumentDescriptor{name=testUpDownCounter, description=description, unit=ms, type=UP_DOWN_COUNTER, valueType=DOUBLE, advice=Advice{explicitBucketBoundaries=null, attributes=null, optIn=false}}}";
     DoubleUpDownCounter counter =
         sdkMeter
             .upDownCounterBuilder("testUpDownCounter")

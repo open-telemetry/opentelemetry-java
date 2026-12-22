@@ -10,9 +10,9 @@ import static io.opentelemetry.sdk.metrics.data.AggregationTemporality.CUMULATIV
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.common.AttributesBuilder;
+import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.Clock;
-import io.opentelemetry.sdk.common.internal.ThrottlingLogger;
 import io.opentelemetry.sdk.metrics.data.AggregationTemporality;
 import io.opentelemetry.sdk.metrics.data.MetricData;
 import io.opentelemetry.sdk.metrics.data.PointData;
@@ -49,7 +49,7 @@ public abstract class DefaultSynchronousMetricStorage<T extends PointData>
     INCUBATOR_AVAILABLE = incubatorAvailable;
   }
 
-  final ThrottlingLogger logger = new ThrottlingLogger(internalLogger);
+  final ThrottlingLogger logger = ThrottlingLogger.create(internalLogger);
   final UnaryOperator<Attributes> attributesFilter;
   @Nullable private final Predicate<AttributeKey<?>> contextScopedAttributesFilter;
   protected final Clock clock;

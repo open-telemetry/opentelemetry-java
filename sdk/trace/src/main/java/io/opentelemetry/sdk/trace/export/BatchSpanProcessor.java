@@ -11,14 +11,14 @@ import io.opentelemetry.api.metrics.MeterProvider;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.InternalTelemetryVersion;
+import io.opentelemetry.sdk.common.impl.DaemonThreadFactory;
+import io.opentelemetry.sdk.common.impl.JcTools;
 import io.opentelemetry.sdk.common.internal.ComponentId;
-import io.opentelemetry.sdk.common.internal.DaemonThreadFactory;
 import io.opentelemetry.sdk.common.internal.ThrowableUtil;
 import io.opentelemetry.sdk.trace.ReadWriteSpan;
 import io.opentelemetry.sdk.trace.ReadableSpan;
 import io.opentelemetry.sdk.trace.SpanProcessor;
 import io.opentelemetry.sdk.trace.data.SpanData;
-import io.opentelemetry.sdk.trace.internal.JcTools;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -43,9 +43,6 @@ import java.util.logging.Logger;
  * since the last export finished.
  */
 public final class BatchSpanProcessor implements SpanProcessor {
-
-  private static final ComponentId COMPONENT_ID =
-      ComponentId.generateLazy("batching_span_processor");
 
   private static final Logger logger = Logger.getLogger(BatchSpanProcessor.class.getName());
 
@@ -93,6 +90,7 @@ public final class BatchSpanProcessor implements SpanProcessor {
       int maxExportBatchSize,
       long exporterTimeoutNanos) {
     this.exportUnsampledSpans = exportUnsampledSpans;
+    Queue<ReadableSpan> queue = JcTools.newFixedSizeQueue(maxQueueSize);
     this.worker =
         new Worker(
             spanExporter,
@@ -101,9 +99,9 @@ public final class BatchSpanProcessor implements SpanProcessor {
             scheduleDelayNanos,
             maxExportBatchSize,
             exporterTimeoutNanos,
-            JcTools.newFixedSizeQueue(maxQueueSize),
-            maxQueueSize);
-    Thread workerThread = new DaemonThreadFactory(WORKER_THREAD_NAME).newThread(worker);
+            queue,
+            JcTools.capacity(queue));
+    Thread workerThread = DaemonThreadFactory.create(WORKER_THREAD_NAME).newThread(worker);
     workerThread.start();
   }
 
@@ -219,7 +217,8 @@ public final class BatchSpanProcessor implements SpanProcessor {
       this.signal = new ArrayBlockingQueue<>(1);
 
       spanProcessorInstrumentation =
-          SpanProcessorInstrumentation.get(telemetryVersion, COMPONENT_ID, meterProvider);
+          SpanProcessorInstrumentation.get(
+              telemetryVersion, ComponentId.generateLazy("batching_span_processor"), meterProvider);
       this.maxQueueSize = maxQueueSize;
 
       this.batch = new ArrayList<>(this.maxExportBatchSize);

@@ -5,7 +5,11 @@
 
 package io.opentelemetry.api.config;
 
-/** An exception that is thrown when errors occur with declarative configuration. */
+/**
+ * An exception that is thrown when errors occur with declarative configuration.
+ *
+ * @since 1.69.0
+ */
 public class DeclarativeConfigException extends RuntimeException {
 
   private static final long serialVersionUID = 3036584181551130522L;
