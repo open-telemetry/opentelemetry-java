@@ -14,6 +14,7 @@ import com.google.common.collect.ImmutableMap;
 import io.opentelemetry.api.config.DeclarativeConfigProperties;
 import io.opentelemetry.exporter.logging.otlp.internal.metrics.OtlpStdoutMetricExporter;
 import io.opentelemetry.exporter.logging.otlp.internal.metrics.OtlpStdoutMetricExporterBuilder;
+import io.opentelemetry.exporter.logging.otlp.internal.writer.OutputStreamMapper;
 import io.opentelemetry.sdk.autoconfigure.spi.internal.DefaultConfigProperties;
 import io.opentelemetry.sdk.autoconfigure.spi.metrics.ConfigurableMetricExporterProvider;
 import io.opentelemetry.sdk.common.export.MemoryMode;
@@ -58,6 +59,24 @@ class OtlpStdoutMetricExporterTest
       builder.setOutput(Logger.getLogger(exporterClass.getName()));
     }
     return builder.build();
+  }
+
+  @Override
+  protected OtlpStdoutMetricExporter createExporter(
+      OutputStream outputStream, OutputStreamMapper outputStreamMapper) {
+    return OtlpStdoutMetricExporter.builder()
+        .setOutput(outputStream)
+        .setOutputStreamMapper(outputStreamMapper)
+        .build();
+  }
+
+  @Override
+  protected OtlpStdoutMetricExporter createExporterWithMapperBeforeOutput(
+      OutputStream outputStream, OutputStreamMapper outputStreamMapper) {
+    return OtlpStdoutMetricExporter.builder()
+        .setOutputStreamMapper(outputStreamMapper)
+        .setOutput(outputStream)
+        .build();
   }
 
   /** Test configuration specific to metric exporter. */
