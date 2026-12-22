@@ -5,6 +5,7 @@
 
 package io.opentelemetry.sdk.logs.internal;
 
+import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.context.ContextKey;
 import io.opentelemetry.context.Scope;
@@ -25,6 +26,7 @@ public final class GuardedLogger {
       ContextKey.named("opentelemetry-logs-diagnostic-in-progress");
 
   private final Logger delegate;
+  private final ThrottlingLogger throttlingLogger;
 
   /**
    * Creates a logger that prevents diagnostic feedback loops.
@@ -37,6 +39,7 @@ public final class GuardedLogger {
 
   GuardedLogger(Logger delegate) {
     this.delegate = Objects.requireNonNull(delegate, "delegate");
+    this.throttlingLogger = ThrottlingLogger.create(delegate);
   }
 
   /**
@@ -64,6 +67,22 @@ public final class GuardedLogger {
     }
     try (Scope unused = context.with(LOG_IN_PROGRESS, Boolean.TRUE).makeCurrent()) {
       delegate.log(level, message, throwable);
+    }
+  }
+
+  /**
+   * Logs a rate-limited message unless the supplied context suppresses guarded diagnostics.
+   *
+   * @param context the context associated with the operation
+   * @param level the log level
+   * @param message the diagnostic message
+   */
+  public void logThrottled(Context context, Level level, String message) {
+    if (!isLoggable(context, level)) {
+      return;
+    }
+    try (Scope unused = context.with(LOG_IN_PROGRESS, Boolean.TRUE).makeCurrent()) {
+      throttlingLogger.log(level, message);
     }
   }
 
