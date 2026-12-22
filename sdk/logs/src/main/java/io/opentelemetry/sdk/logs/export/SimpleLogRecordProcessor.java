@@ -16,6 +16,7 @@ import io.opentelemetry.sdk.common.internal.ThrowableUtil;
 import io.opentelemetry.sdk.logs.LogRecordProcessor;
 import io.opentelemetry.sdk.logs.ReadWriteLogRecord;
 import io.opentelemetry.sdk.logs.data.LogRecordData;
+import io.opentelemetry.sdk.logs.internal.GuardedLogger;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -23,7 +24,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import java.util.logging.Level;
-import java.util.logging.Logger;
 
 /**
  * An implementation of the {@link LogRecordProcessor} that passes {@link LogRecordData} directly to
@@ -39,7 +39,7 @@ import java.util.logging.Logger;
  */
 public final class SimpleLogRecordProcessor implements LogRecordProcessor {
 
-  private static final Logger logger = Logger.getLogger(SimpleLogRecordProcessor.class.getName());
+  private static final GuardedLogger logger = new GuardedLogger(SimpleLogRecordProcessor.class);
 
   private final LogRecordExporter logRecordExporter;
   private final Set<CompletableResultCode> pendingExports =
@@ -106,12 +106,12 @@ public final class SimpleLogRecordProcessor implements LogRecordProcessor {
       result.whenComplete(() -> {
         pendingExports.remove(result);
         if (!result.isSuccess()) {
-          logger.log(Level.FINE, "Exporter failed");
+          logger.log(context, Level.FINE, "Exporter failed");
         }
       });
     } catch (Throwable t) {
       ThrowableUtil.propagateIfFatal(t);
-      logger.log(Level.WARNING, "Exporter threw an Exception", t);
+      logger.log(context, Level.WARNING, "Exporter threw an Exception", t);
     }
   }
 
