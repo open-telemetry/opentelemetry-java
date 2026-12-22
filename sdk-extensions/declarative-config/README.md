@@ -47,35 +47,6 @@ Notes:
   to specify a configuration file via environment variable, e.g.
   `OTEL_CONFIG_FILE=/path/to/config.yaml`.
 
-## Composable metric views
-
-Set `meter_provider.view_matching_mode/development` to `composable` to combine matching views. The
-default is `independent`. In composable mode, matching views with the same stream name form a group.
-Unnamed views apply to every group. If all matching views are unnamed, they form one group.
-
-```yaml
-meter_provider:
-  view_matching_mode/development: composable
-  views:
-    - selector: {instrument_name: "http.*"}
-      stream:
-        attribute_keys:
-          included: [http.request.method, http.route]
-    - selector: {instrument_name: http.server.request.duration}
-      stream:
-        aggregation:
-          explicit_bucket_histogram: {boundaries: [0.1, 0.3, 1.0]}
-```
-
-The duration histogram uses the custom boundaries and keeps only the two allowed attribute keys.
-Omitting aggregation preserves an earlier choice. Setting `aggregation: {default: {}}` explicitly
-resets it. Attribute filters combine by intersection.
-
-Use declarative configuration when omitted settings must remain unspecified. The Java `ViewBuilder`
-already fills in aggregation, attribute filter and cardinality defaults. The SDK treats those values
-as explicit when composing Java views, so a later Java view that sets only a description can reset
-an earlier aggregation or cardinality limit.
-
 ## Use a custom mapper
 
 To use a mapper such as Jackson 3, exclude the default
