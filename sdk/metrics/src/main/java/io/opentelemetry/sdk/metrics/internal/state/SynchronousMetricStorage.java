@@ -7,7 +7,6 @@ package io.opentelemetry.sdk.metrics.internal.state;
 
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.sdk.common.Clock;
-import io.opentelemetry.sdk.metrics.View;
 import io.opentelemetry.sdk.metrics.data.MetricData;
 import io.opentelemetry.sdk.metrics.data.PointData;
 import io.opentelemetry.sdk.metrics.internal.aggregator.Aggregator;
@@ -48,11 +47,9 @@ public interface SynchronousMetricStorage extends MetricStorage, WriteableMetric
       ExemplarFilterInternal exemplarFilter,
       boolean enabled,
       @Nullable Predicate<AttributeKey<?>> contextScopedAttributesFilter) {
-    View view = stream.getView();
-    MetricDescriptor metricDescriptor =
-        MetricDescriptor.create(view, stream.getViewSourceInfo(), instrumentDescriptor);
+    MetricDescriptor metricDescriptor = MetricDescriptor.create(stream, instrumentDescriptor);
     Aggregator<T> aggregator =
-        ((AggregatorFactory) view.getAggregation())
+        ((AggregatorFactory) stream.getAggregation())
             .createAggregator(
                 instrumentDescriptor, exemplarFilter, registeredReader.getReader().getMemoryMode());
     // We won't be storing this metric.

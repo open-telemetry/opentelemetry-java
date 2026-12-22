@@ -9,11 +9,12 @@ import com.google.auto.value.AutoValue;
 import io.opentelemetry.sdk.metrics.Aggregation;
 import io.opentelemetry.sdk.metrics.InstrumentType;
 import io.opentelemetry.sdk.metrics.InstrumentValueType;
-import io.opentelemetry.sdk.metrics.View;
 import io.opentelemetry.sdk.metrics.internal.aggregator.AggregationUtil;
 import io.opentelemetry.sdk.metrics.internal.debug.SourceInfo;
+import io.opentelemetry.sdk.metrics.internal.view.ResolvedStream;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 import javax.annotation.concurrent.Immutable;
 
 /**
@@ -38,8 +39,7 @@ public abstract class MetricDescriptor {
    */
   public static MetricDescriptor create(String name, String description, String unit) {
     return create(
-        View.builder().build(),
-        SourceInfo.fromCurrentStack(),
+        ResolvedStream.builder().setViewSourceInfo(SourceInfo.fromCurrentStack()).build(),
         InstrumentDescriptor.create(
             name,
             description,
@@ -49,34 +49,35 @@ public abstract class MetricDescriptor {
             Advice.empty()));
   }
 
-  /** Constructs a metric descriptor for a given View + instrument. */
-  public static MetricDescriptor create(
-      View view, SourceInfo viewSourceInfo, InstrumentDescriptor instrument) {
-    String name = (view.getName() == null) ? instrument.getName() : view.getName();
+  /** Construct the metric identity from the resolved settings, excluding diagnostic source info. */
+  public static MetricDescriptor create(ResolvedStream stream, InstrumentDescriptor instrument) {
+    String name = stream.getName() == null ? instrument.getName() : stream.getName();
     String description =
-        (view.getDescription() == null) ? instrument.getDescription() : view.getDescription();
-    MetricDescriptor metricDescriptor =
-        new AutoValue_MetricDescriptor(name, description, view, instrument);
-    metricDescriptor.viewSourceInfo.set(viewSourceInfo);
-    return metricDescriptor;
+        stream.getDescription() == null ? instrument.getDescription() : stream.getDescription();
+    MetricDescriptor descriptor =
+        new AutoValue_MetricDescriptor(
+            name,
+            description,
+            stream.getAggregation(),
+            stream.getAttributeFilter(),
+            stream.getCardinalityLimit(),
+            instrument);
+    descriptor.viewSourceInfo.set(stream.getViewSourceInfo());
+    return descriptor;
   }
 
   MetricDescriptor() {}
 
-  /**
-   * The name of the descriptor, equal to {@link View#getName()} if not null, else {@link
-   * InstrumentDescriptor#getName()}.
-   */
   public abstract String getName();
 
-  /**
-   * The description of the descriptor, equal to {@link View#getDescription()} if not null, else
-   * {@link InstrumentDescriptor#getDescription()}.
-   */
   public abstract String getDescription();
 
-  /** The view that lead to the creation of this metric. */
-  public abstract View getView();
+  public abstract Aggregation getAggregation();
+
+  // Compare the key predicate, not the recording function created separately for each storage.
+  abstract Predicate<String> getAttributeFilter();
+
+  abstract int getCardinalityLimit();
 
   /**
    * The {@link SourceInfo} from where the view was registered. Ignored from {@link #equals(Object)}
@@ -92,7 +93,7 @@ public abstract class MetricDescriptor {
 
   /** The {@link AggregationUtil#aggregationName(Aggregation)} of the view aggregation. */
   public String getAggregationName() {
-    return AggregationUtil.aggregationName(getView().getAggregation());
+    return AggregationUtil.aggregationName(getAggregation());
   }
 
   /** Uses case-insensitive version of {@link #getName()}. */
@@ -106,7 +107,11 @@ public abstract class MetricDescriptor {
       result *= 1000003;
       result ^= getDescription().hashCode();
       result *= 1000003;
-      result ^= getView().hashCode();
+      result ^= getAggregation().hashCode();
+      result *= 1000003;
+      result ^= getAttributeFilter().hashCode();
+      result *= 1000003;
+      result ^= getCardinalityLimit();
       result *= 1000003;
       result ^= getSourceInstrument().hashCode();
       hashcode = result;
@@ -124,7 +129,9 @@ public abstract class MetricDescriptor {
       MetricDescriptor that = (MetricDescriptor) o;
       return this.getName().equalsIgnoreCase(that.getName())
           && this.getDescription().equals(that.getDescription())
-          && this.getView().equals(that.getView())
+          && this.getAggregation().equals(that.getAggregation())
+          && this.getAttributeFilter().equals(that.getAttributeFilter())
+          && this.getCardinalityLimit() == that.getCardinalityLimit()
           && this.getSourceInstrument().equals(that.getSourceInstrument());
     }
     return false;

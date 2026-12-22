@@ -6,15 +6,20 @@
 package io.opentelemetry.sdk.metrics.internal.view;
 
 import com.google.auto.value.AutoValue;
+import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
-import io.opentelemetry.sdk.metrics.View;
+import io.opentelemetry.sdk.metrics.Aggregation;
 import io.opentelemetry.sdk.metrics.internal.debug.SourceInfo;
+import io.opentelemetry.sdk.metrics.internal.state.MetricStorage;
+import java.util.List;
+import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
+import javax.annotation.Nullable;
 import javax.annotation.concurrent.Immutable;
 
 /**
- * Effective settings for metric storage after matching. The view describes the stream for metric
- * identity, while the recording filter can also incorporate instrument attribute advice.
+ * Settings used by storage after matching and composition. An absent name or description inherits
+ * the corresponding instrument property.
  *
  * <p>This class is internal and is hence not for public use. Its APIs are unstable and can change
  * at any time.
@@ -22,21 +27,67 @@ import javax.annotation.concurrent.Immutable;
 @AutoValue
 @Immutable
 public abstract class ResolvedStream {
-  public static ResolvedStream create(
-      View view,
-      UnaryOperator<Attributes> attributesFilter,
-      int cardinalityLimit,
-      SourceInfo sourceInfo) {
-    return new AutoValue_ResolvedStream(view, attributesFilter, cardinalityLimit, sourceInfo);
+  public static Builder builder() {
+    return new AutoValue_ResolvedStream.Builder()
+        .setAggregation(Aggregation.defaultAggregation())
+        .setAttributeFilter(StringPredicates.ALL)
+        .setCardinalityLimit(MetricStorage.DEFAULT_MAX_CARDINALITY)
+        .setViewSourceInfo(SourceInfo.noSourceInfo());
   }
 
   ResolvedStream() {}
 
-  public abstract View getView();
+  @Nullable
+  public abstract String getName();
 
-  public abstract UnaryOperator<Attributes> getAttributesFilter();
+  @Nullable
+  public abstract String getDescription();
+
+  public abstract Aggregation getAggregation();
 
   public abstract int getCardinalityLimit();
 
+  public abstract Predicate<String> getAttributeFilter();
+
+  @Nullable
+  abstract List<AttributeKey<?>> getAttributeAdvice();
+
   public abstract SourceInfo getViewSourceInfo();
+
+  abstract Builder toBuilder();
+
+  /** Build the recording filter once per storage, outside the measurement path. */
+  public final UnaryOperator<Attributes> getAttributesFilter() {
+    List<AttributeKey<?>> advice = getAttributeAdvice();
+    return advice == null
+        ? AttributesFilters.byKeyName(getAttributeFilter())
+        : AttributesFilters.byAdvice(advice);
+  }
+
+  /**
+   * Builds the effective settings for one stream.
+   *
+   * <p>This class is internal and is hence not for public use. Its APIs are unstable and can change
+   * at any time.
+   */
+  @AutoValue.Builder
+  public abstract static class Builder {
+    Builder() {}
+
+    public abstract Builder setName(@Nullable String name);
+
+    public abstract Builder setDescription(@Nullable String description);
+
+    public abstract Builder setAggregation(Aggregation aggregation);
+
+    public abstract Builder setAttributeFilter(Predicate<String> filter);
+
+    abstract Builder setAttributeAdvice(List<AttributeKey<?>> advice);
+
+    public abstract Builder setCardinalityLimit(int limit);
+
+    public abstract Builder setViewSourceInfo(SourceInfo source);
+
+    public abstract ResolvedStream build();
+  }
 }

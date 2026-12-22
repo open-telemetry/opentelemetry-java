@@ -303,7 +303,7 @@ final class SdkMeter implements Meter {
       MetricStorageRegistry registry = entry.getValue();
       for (ResolvedStream stream :
           reader.getViewRegistry().findViews(instrument, getInstrumentationScopeInfo())) {
-        if (Aggregation.drop() == stream.getView().getAggregation()) {
+        if (Aggregation.drop() == stream.getAggregation()) {
           continue;
         }
         registeredStorages.add(
@@ -337,7 +337,7 @@ final class SdkMeter implements Meter {
       MetricStorageRegistry registry = entry.getValue();
       for (ResolvedStream stream :
           reader.getViewRegistry().findViews(instrumentDescriptor, getInstrumentationScopeInfo())) {
-        if (Aggregation.drop() == stream.getView().getAggregation()) {
+        if (Aggregation.drop() == stream.getAggregation()) {
           continue;
         }
         registeredStorages.add(

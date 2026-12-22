@@ -21,10 +21,8 @@ import io.opentelemetry.sdk.metrics.ExplicitBucketHistogramOptions;
 import io.opentelemetry.sdk.metrics.InstrumentSelector;
 import io.opentelemetry.sdk.metrics.InstrumentType;
 import io.opentelemetry.sdk.metrics.InstrumentValueType;
-import io.opentelemetry.sdk.metrics.View;
 import io.opentelemetry.sdk.metrics.export.CardinalityLimitSelector;
 import io.opentelemetry.sdk.metrics.export.DefaultAggregationSelector;
-import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
 import io.opentelemetry.sdk.metrics.internal.debug.SourceInfo;
 import io.opentelemetry.sdk.metrics.internal.descriptor.Advice;
 import io.opentelemetry.sdk.metrics.internal.descriptor.InstrumentDescriptor;
@@ -74,8 +72,7 @@ class ViewRegistryTest {
                 InstrumentDescriptor.create(
                     "", "", "", InstrumentType.COUNTER, InstrumentValueType.LONG, Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .extracting(ResolvedStream::getView)
-        .containsExactly(View.builder().setDescription("description").build());
+        .containsExactly(ResolvedStream.builder().setDescription("description").build());
     // this one doesn't match, so it gets the default still.
     assertThat(
             viewRegistry.findViews(
@@ -110,8 +107,7 @@ class ViewRegistryTest {
                 InstrumentDescriptor.create(
                     "", "", "ms", InstrumentType.COUNTER, InstrumentValueType.LONG, Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .extracting(ResolvedStream::getView)
-        .containsExactly(View.builder().setDescription("description").build());
+        .containsExactly(ResolvedStream.builder().setDescription("description").build());
     // this one doesn't match, so it gets the default still.
     assertThat(
             viewRegistry.findViews(
@@ -151,8 +147,7 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .extracting(ResolvedStream::getView)
-        .containsExactly(View.builder().setDescription("description").build());
+        .containsExactly(ResolvedStream.builder().setDescription("description").build());
     // this one doesn't match, so it gets the default still.
     assertThat(
             viewRegistry.findViews(
@@ -197,8 +192,7 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .extracting(ResolvedStream::getView)
-        .extracting(View::getAggregation)
+        .extracting(ResolvedStream::getAggregation)
         .containsExactly(Aggregation.explicitBucketHistogram(), Aggregation.sum());
     assertThat(
             viewRegistry.findViews(
@@ -210,8 +204,7 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .extracting(ResolvedStream::getView)
-        .containsExactly(View.builder().setAggregation(Aggregation.sum()).build());
+        .containsExactly(ResolvedStream.builder().setAggregation(Aggregation.sum()).build());
 
     assertThat(logs.getEvents()).hasSize(0);
   }
@@ -242,9 +235,8 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .extracting(ResolvedStream::getView)
         .containsExactly(
-            View.builder().setAggregation(Aggregation.explicitBucketHistogram()).build());
+            ResolvedStream.builder().setAggregation(Aggregation.explicitBucketHistogram()).build());
     // this one doesn't match, so it gets the default still.
     assertThat(
             viewRegistry.findViews(
@@ -321,8 +313,7 @@ class ViewRegistryTest {
                     InstrumentValueType.DOUBLE,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .extracting(ResolvedStream::getView)
-        .containsExactly(View.builder().setDescription("description").build());
+        .containsExactly(ResolvedStream.builder().setDescription("description").build());
     // Histogram instrument named default should match no views, and should receive a default view
     // with the exponential histogram aggregation as dictated by the default aggregation
     // selector
@@ -336,8 +327,7 @@ class ViewRegistryTest {
                     InstrumentValueType.DOUBLE,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .extracting(ResolvedStream::getView)
-        .extracting(View::getAggregation)
+        .extracting(ResolvedStream::getAggregation)
         .containsExactly(Aggregation.base2ExponentialBucketHistogram());
     // At this point, no warning logs should have been produced.
     assertThat(logs.getEvents()).hasSize(0);
@@ -486,8 +476,7 @@ class ViewRegistryTest {
                         .setAttributes(Arrays.asList(stringKey("key1"), stringKey("key2")))
                         .build()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .extracting(ResolvedStream::getView)
-        .containsExactly(View.builder().setDescription("view applied").build());
+        .containsExactly(ResolvedStream.builder().setDescription("view applied").build());
 
     // If there is no matching view and attributes advice was defined, use it
     assertThat(
@@ -600,11 +589,7 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.builder().setOptIn(true).build()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .extracting(ResolvedStream::getView)
-        .containsExactly(
-            SdkMeterProviderUtil.setEnabled(
-                    View.builder().setDescription("enabled view"), /* enabled= */ true)
-                .build());
+        .containsExactly(ResolvedStream.builder().setDescription("enabled view").build());
 
     // OptIn instrument matching a view without enabled=true gets drop aggregation
     assertThat(
@@ -619,7 +604,7 @@ class ViewRegistryTest {
                 INSTRUMENTATION_SCOPE_INFO))
         .hasSize(1)
         .element(0)
-        .satisfies(rv -> assertThat(rv.getView().getAggregation()).isEqualTo(Aggregation.drop()));
+        .satisfies(rv -> assertThat(rv.getAggregation()).isEqualTo(Aggregation.drop()));
 
     // Non-OptIn instrument matching a view with enabled=false gets drop aggregation regardless of
     // view's aggregation
@@ -635,7 +620,7 @@ class ViewRegistryTest {
                 INSTRUMENTATION_SCOPE_INFO))
         .hasSize(1)
         .element(0)
-        .satisfies(rv -> assertThat(rv.getView().getAggregation()).isEqualTo(Aggregation.drop()));
+        .satisfies(rv -> assertThat(rv.getAggregation()).isEqualTo(Aggregation.drop()));
 
     // Incompatible view with enabled=false still logs a warning and is ignored
     assertThat(
@@ -658,7 +643,7 @@ class ViewRegistryTest {
         .as("is the same as the default view, except the attributes filter")
         .usingRecursiveComparison()
         .withStrictTypeChecking()
-        .ignoringFields("attributesFilter")
+        .ignoringFields("attributeAdvice")
         .isEqualTo(DEFAULT_STREAM);
     // The advice filter uses FilteredAttributes.create under the hood; verify by applying it to a
     // superset of attributes and checking the retained keys.
@@ -698,8 +683,8 @@ class ViewRegistryTest {
             INSTRUMENTATION_SCOPE_INFO);
 
     assertThat(views).hasSize(1);
-    assertThat(views.get(0).getView().getDescription()).isEqualTo("custom description");
-    assertThat(views.get(0).getView().getAggregation()).isEqualTo(Aggregation.defaultAggregation());
+    assertThat(views.get(0).getDescription()).isEqualTo("custom description");
+    assertThat(views.get(0).getAggregation()).isEqualTo(Aggregation.defaultAggregation());
   }
 
   @Test
@@ -739,9 +724,9 @@ class ViewRegistryTest {
             INSTRUMENTATION_SCOPE_INFO);
 
     assertThat(views).hasSize(1);
-    assertThat(views.get(0).getView().getDescription()).isEqualTo("description 2");
+    assertThat(views.get(0).getDescription()).isEqualTo("description 2");
     assertThat(views.get(0).getCardinalityLimit()).isEqualTo(500);
-    assertThat(views.get(0).getView().getAggregation()).isEqualTo(Aggregation.sum());
+    assertThat(views.get(0).getAggregation()).isEqualTo(Aggregation.sum());
   }
 
   @Test
@@ -890,7 +875,7 @@ class ViewRegistryTest {
             INSTRUMENTATION_SCOPE_INFO);
 
     assertThat(views).hasSize(1);
-    assertThat(views.get(0).getView().getAggregation()).isEqualTo(Aggregation.sum());
+    assertThat(views.get(0).getAggregation()).isEqualTo(Aggregation.sum());
     assertThat(logs.getEvents()).hasSize(1);
     assertThat(logs.getEvents().get(0).getMessage())
         .contains(
@@ -940,18 +925,12 @@ class ViewRegistryTest {
 
     assertThat(views).hasSize(2);
     ResolvedStream resA =
-        views.stream()
-            .filter(v -> "histogram.stream_a".equals(v.getView().getName()))
-            .findFirst()
-            .get();
+        views.stream().filter(v -> "histogram.stream_a".equals(v.getName())).findFirst().get();
     ResolvedStream resB =
-        views.stream()
-            .filter(v -> "histogram.stream_b".equals(v.getView().getName()))
-            .findFirst()
-            .get();
+        views.stream().filter(v -> "histogram.stream_b".equals(v.getName())).findFirst().get();
 
-    assertThat(resA.getView().getAggregation()).isEqualTo(Aggregation.sum());
-    assertThat(resB.getView().getAggregation()).isEqualTo(Aggregation.explicitBucketHistogram());
+    assertThat(resA.getAggregation()).isEqualTo(Aggregation.sum());
+    assertThat(resB.getAggregation()).isEqualTo(Aggregation.explicitBucketHistogram());
 
     Attributes attrs =
         Attributes.builder().put("allowed_key", "v1").put("dropped_key", "v2").build();
@@ -993,7 +972,7 @@ class ViewRegistryTest {
     List<ResolvedStream> views =
         registryWithExplicitDefault.findViews(histogramDesc, INSTRUMENTATION_SCOPE_INFO);
     assertThat(views).hasSize(1);
-    assertThat(views.get(0).getView().getAggregation()).isEqualTo(Aggregation.defaultAggregation());
+    assertThat(views.get(0).getAggregation()).isEqualTo(Aggregation.defaultAggregation());
 
     RegisteredView view2Unspecified =
         registeredView(
@@ -1010,9 +989,9 @@ class ViewRegistryTest {
     List<ResolvedStream> viewsUnspecified =
         registryWithUnspecified.findViews(histogramDesc, INSTRUMENTATION_SCOPE_INFO);
     assertThat(viewsUnspecified).hasSize(1);
-    assertThat(viewsUnspecified.get(0).getView().getAggregation())
+    assertThat(viewsUnspecified.get(0).getAggregation())
         .isEqualTo(Aggregation.base2ExponentialBucketHistogram());
-    assertThat(viewsUnspecified.get(0).getView().getDescription()).isEqualTo("updated description");
+    assertThat(viewsUnspecified.get(0).getDescription()).isEqualTo("updated description");
   }
 
   @Test
@@ -1094,7 +1073,7 @@ class ViewRegistryTest {
             INSTRUMENTATION_SCOPE_INFO);
 
     assertThat(views).hasSize(1);
-    assertThat(views.get(0).getView().getAggregation()).isEqualTo(Aggregation.defaultAggregation());
+    assertThat(views.get(0).getAggregation()).isEqualTo(Aggregation.defaultAggregation());
     assertThat(logs.getEvents()).hasSize(2);
     assertThat(logs.getEvents().get(0).getMessage())
         .contains(
@@ -1147,9 +1126,9 @@ class ViewRegistryTest {
 
     assertThat(views).hasSize(1);
     ResolvedStream composed = views.get(0);
-    assertThat(composed.getView().getDescription()).isEqualTo("composed desc");
+    assertThat(composed.getDescription()).isEqualTo("composed desc");
     assertThat(composed.getCardinalityLimit()).isEqualTo(500);
-    assertThat(composed.getView().getAggregation()).isEqualTo(Aggregation.sum());
+    assertThat(composed.getAggregation()).isEqualTo(Aggregation.sum());
 
     Attributes attrs =
         Attributes.builder()
@@ -1195,8 +1174,8 @@ class ViewRegistryTest {
     // Both views differing only in case must merge into 1 stream group
     assertThat(views).hasSize(1);
     // Target stream name uses the casing of the last configured view in the group
-    assertThat(views.get(0).getView().getName()).isEqualTo("httprequests");
-    assertThat(views.get(0).getView().getDescription()).isEqualTo("desc2");
+    assertThat(views.get(0).getName()).isEqualTo("httprequests");
+    assertThat(views.get(0).getDescription()).isEqualTo("desc2");
   }
 
   @Test
@@ -1236,8 +1215,8 @@ class ViewRegistryTest {
     assertThat(views1).hasSize(1);
     assertThat(views2).hasSize(1);
 
-    View composedView1 = views1.get(0).getView();
-    View composedView2 = views2.get(0).getView();
+    ResolvedStream composedView1 = views1.get(0);
+    ResolvedStream composedView2 = views2.get(0);
 
     // Verify value equality and hashCode contract across separate invocations
     assertThat(composedView1).isEqualTo(composedView2).hasSameHashCodeAs(composedView2);
@@ -1272,8 +1251,8 @@ class ViewRegistryTest {
             INSTRUMENTATION_SCOPE_INFO);
 
     assertThat(views).hasSize(1);
-    assertThat(views.get(0).getView().getName()).isEqualTo(unicodeName);
-    assertThat(views.get(0).getView().getDescription()).isEqualTo("unicode desc");
+    assertThat(views.get(0).getName()).isEqualTo(unicodeName);
+    assertThat(views.get(0).getDescription()).isEqualTo("unicode desc");
   }
 
   @Test
@@ -1301,8 +1280,8 @@ class ViewRegistryTest {
             INSTRUMENTATION_SCOPE_INFO);
 
     assertThat(views).hasSize(1);
-    assertThat(views.get(0).getView().getDescription()).isNull();
-    assertThat(views.get(0).getView().getAggregation()).isEqualTo(singleView.getAggregation());
+    assertThat(views.get(0).getDescription()).isNull();
+    assertThat(views.get(0).getAggregation()).isEqualTo(singleView.getAggregation());
   }
 
   @Test
@@ -1343,7 +1322,7 @@ class ViewRegistryTest {
         .hasSize(1)
         .element(0)
         .satisfies(rv -> {
-          assertThat(rv.getView()).isEqualTo(DEFAULT_STREAM.getView());
+          assertThat(rv.getAggregation()).isEqualTo(DEFAULT_STREAM.getAggregation());
           assertThat(rv.getCardinalityLimit()).isEqualTo(50);
         });
 
@@ -1381,8 +1360,7 @@ class ViewRegistryTest {
                     InstrumentValueType.DOUBLE,
                     Advice.empty()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .extracting(ResolvedStream::getView)
-        .extracting(View::getAggregation)
+        .extracting(ResolvedStream::getAggregation)
         .containsExactly(Aggregation.base2ExponentialBucketHistogram());
 
     // Non-matching gauge with incompatible DefaultAggregationSelector falls back to default
@@ -1441,8 +1419,8 @@ class ViewRegistryTest {
 
     assertThat(views).hasSize(1);
     ResolvedStream composed = views.get(0);
-    assertThat(composed.getView().getAggregation()).isEqualTo(expectedAggregation);
-    assertThat(composed.getView().getDescription()).isEqualTo(expectedDescription);
+    assertThat(composed.getAggregation()).isEqualTo(expectedAggregation);
+    assertThat(composed.getDescription()).isEqualTo(expectedDescription);
     if (filtersAttributes) {
       Attributes attrs = Attributes.builder().put("k1", "v1").put("drop_me", "v2").build();
       assertThat(composed.getAttributesFilter().apply(attrs).asMap())
@@ -1535,12 +1513,12 @@ class ViewRegistryTest {
     assertThat(views).hasSize(2);
     assertThat(views)
         .anySatisfy(rv -> {
-          assertThat(rv.getView().getName()).isEqualTo("stream.dropped");
-          assertThat(rv.getView().getAggregation()).isEqualTo(Aggregation.drop());
+          assertThat(rv.getName()).isEqualTo("stream.dropped");
+          assertThat(rv.getAggregation()).isEqualTo(Aggregation.drop());
         })
         .anySatisfy(rv -> {
-          assertThat(rv.getView().getName()).isEqualTo("stream.active");
-          assertThat(rv.getView().getAggregation()).isEqualTo(Aggregation.sum());
+          assertThat(rv.getName()).isEqualTo("stream.active");
+          assertThat(rv.getAggregation()).isEqualTo(Aggregation.sum());
         });
   }
 
@@ -1590,7 +1568,7 @@ class ViewRegistryTest {
                 Advice.empty()),
             INSTRUMENTATION_SCOPE_INFO);
     assertThat(histogramViews).hasSize(1);
-    assertThat(histogramViews.get(0).getView().getAggregation())
+    assertThat(histogramViews.get(0).getAggregation())
         .isEqualTo(Aggregation.base2ExponentialBucketHistogram());
 
     // Matching view with incompatible aggregation falls back to custom DefaultAggregationSelector
@@ -1605,7 +1583,7 @@ class ViewRegistryTest {
                 Advice.empty()),
             INSTRUMENTATION_SCOPE_INFO);
     assertThat(counterViews).hasSize(1);
-    assertThat(counterViews.get(0).getView().getAggregation()).isEqualTo(Aggregation.sum());
+    assertThat(counterViews.get(0).getAggregation()).isEqualTo(Aggregation.sum());
     logs.assertContains(
         "View aggregation last_value is incompatible with instrument my_counter of type COUNTER");
 
@@ -1621,8 +1599,7 @@ class ViewRegistryTest {
                 Advice.empty()),
             INSTRUMENTATION_SCOPE_INFO);
     assertThat(upDownViews).hasSize(1);
-    assertThat(upDownViews.get(0).getView().getAggregation())
-        .isEqualTo(Aggregation.defaultAggregation());
+    assertThat(upDownViews.get(0).getAggregation()).isEqualTo(Aggregation.defaultAggregation());
     logs.assertContains(
         "Instrument default aggregation explicit_bucket_histogram is incompatible with instrument my_up_down of type UP_DOWN_COUNTER");
   }
@@ -1660,7 +1637,6 @@ class ViewRegistryTest {
             INSTRUMENTATION_SCOPE_INFO);
     assertThat(inheritedViews).hasSize(1);
     assertThat(inheritedViews.get(0).getCardinalityLimit()).isEqualTo(42);
-    assertThat(inheritedViews.get(0).getView().getCardinalityLimit()).isEqualTo(42);
 
     List<ResolvedStream> overriddenViews =
         viewRegistry.findViews(
@@ -1674,7 +1650,6 @@ class ViewRegistryTest {
             INSTRUMENTATION_SCOPE_INFO);
     assertThat(overriddenViews).hasSize(1);
     assertThat(overriddenViews.get(0).getCardinalityLimit()).isEqualTo(100);
-    assertThat(overriddenViews.get(0).getView().getCardinalityLimit()).isEqualTo(100);
   }
 
   @Test
@@ -1715,7 +1690,7 @@ class ViewRegistryTest {
                 INSTRUMENTATION_SCOPE_INFO))
         .hasSize(1)
         .element(0)
-        .satisfies(rv -> assertThat(rv.getView().getAggregation()).isEqualTo(Aggregation.drop()));
+        .satisfies(rv -> assertThat(rv.getAggregation()).isEqualTo(Aggregation.drop()));
 
     // Opt-in instrument enabled in one view stays enabled and preserves attributes advice when
     // another composed view omits enabled and attributeFilter
@@ -1745,7 +1720,7 @@ class ViewRegistryTest {
                     .build()),
             INSTRUMENTATION_SCOPE_INFO);
     assertThat(enabledOptInViews).hasSize(1);
-    assertThat(enabledOptInViews.get(0).getView().getAggregation()).isEqualTo(Aggregation.sum());
+    assertThat(enabledOptInViews.get(0).getAggregation()).isEqualTo(Aggregation.sum());
     Attributes optInAttrs = Attributes.builder().put("advice_key", "v1").put("other", "v2").build();
     assertThat(enabledOptInViews.get(0).getAttributesFilter().apply(optInAttrs).asMap())
         .containsOnlyKeys(stringKey("advice_key"));
@@ -1774,7 +1749,7 @@ class ViewRegistryTest {
                 INSTRUMENTATION_SCOPE_INFO))
         .hasSize(1)
         .element(0)
-        .satisfies(rv -> assertThat(rv.getView().getAggregation()).isEqualTo(Aggregation.drop()));
+        .satisfies(rv -> assertThat(rv.getAggregation()).isEqualTo(Aggregation.drop()));
 
     // Non-opt-in instrument disabled by enabled=false can be re-enabled by subsequent enabled=true
     ViewRegistry reenabledRegistry =
@@ -1798,7 +1773,7 @@ class ViewRegistryTest {
                 Advice.empty()),
             INSTRUMENTATION_SCOPE_INFO);
     assertThat(reenabledViews).hasSize(1);
-    assertThat(reenabledViews.get(0).getView().getAggregation()).isEqualTo(Aggregation.sum());
+    assertThat(reenabledViews.get(0).getAggregation()).isEqualTo(Aggregation.sum());
 
     // Explicit Aggregation.drop() is NOT undone by enabled=true
     ViewRegistry explicitDropWithEnabledRegistry =
@@ -1824,7 +1799,7 @@ class ViewRegistryTest {
                 INSTRUMENTATION_SCOPE_INFO))
         .hasSize(1)
         .element(0)
-        .satisfies(rv -> assertThat(rv.getView().getAggregation()).isEqualTo(Aggregation.drop()));
+        .satisfies(rv -> assertThat(rv.getAggregation()).isEqualTo(Aggregation.drop()));
 
     // In COMPOSABLE mode, incompatible aggregation still warns while valid enabled=false applies
     ViewRegistry incompatibleDisabledRegistry =
@@ -1848,7 +1823,7 @@ class ViewRegistryTest {
                 INSTRUMENTATION_SCOPE_INFO))
         .hasSize(1)
         .element(0)
-        .satisfies(rv -> assertThat(rv.getView().getAggregation()).isEqualTo(Aggregation.drop()));
+        .satisfies(rv -> assertThat(rv.getAggregation()).isEqualTo(Aggregation.drop()));
     logs.assertContains(
         "View aggregation explicit_bucket_histogram is incompatible with instrument incompatible_disabled of type OBSERVABLE_COUNTER");
   }
@@ -1877,8 +1852,8 @@ class ViewRegistryTest {
             InstrumentValueType.DOUBLE,
             Advice.empty());
 
-    View first = registry.findViews(descriptor, INSTRUMENTATION_SCOPE_INFO).get(0).getView();
-    View second = registry.findViews(descriptor, INSTRUMENTATION_SCOPE_INFO).get(0).getView();
+    ResolvedStream first = registry.findViews(descriptor, INSTRUMENTATION_SCOPE_INFO).get(0);
+    ResolvedStream second = registry.findViews(descriptor, INSTRUMENTATION_SCOPE_INFO).get(0);
 
     assertThat(first.getAggregation()).isSameAs(second.getAggregation());
   }

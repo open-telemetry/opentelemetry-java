@@ -20,17 +20,14 @@ import io.opentelemetry.sdk.common.export.MemoryMode;
 import io.opentelemetry.sdk.metrics.ExemplarFilter;
 import io.opentelemetry.sdk.metrics.InstrumentType;
 import io.opentelemetry.sdk.metrics.InstrumentValueType;
-import io.opentelemetry.sdk.metrics.View;
 import io.opentelemetry.sdk.metrics.data.AggregationTemporality;
 import io.opentelemetry.sdk.metrics.data.MetricData;
 import io.opentelemetry.sdk.metrics.data.PointData;
 import io.opentelemetry.sdk.metrics.export.MetricReader;
 import io.opentelemetry.sdk.metrics.internal.data.MutableLongPointData;
-import io.opentelemetry.sdk.metrics.internal.debug.SourceInfo;
 import io.opentelemetry.sdk.metrics.internal.descriptor.Advice;
 import io.opentelemetry.sdk.metrics.internal.descriptor.InstrumentDescriptor;
 import io.opentelemetry.sdk.metrics.internal.export.RegisteredReader;
-import io.opentelemetry.sdk.metrics.internal.view.AttributesFilters;
 import io.opentelemetry.sdk.metrics.internal.view.ResolvedStream;
 import io.opentelemetry.sdk.metrics.internal.view.ViewRegistry;
 import io.opentelemetry.sdk.resources.Resource;
@@ -64,11 +61,7 @@ class AsynchronousMetricStorageTest {
   private final Resource resource = Resource.empty();
   private final InstrumentationScopeInfo scope = InstrumentationScopeInfo.empty();
   private final ResolvedStream stream =
-      ResolvedStream.create(
-          View.builder().build(),
-          AttributesFilters.ALLOW_ALL,
-          CARDINALITY_LIMIT,
-          SourceInfo.noSourceInfo());
+      ResolvedStream.builder().setCardinalityLimit(CARDINALITY_LIMIT).build();
 
   @Mock private MetricReader reader;
   private RegisteredReader registeredReader;
@@ -169,11 +162,10 @@ class AsynchronousMetricStorageTest {
     AsynchronousMetricStorage<?> storage =
         AsynchronousMetricStorage.create(
             registeredReader,
-            ResolvedStream.create(
-                View.builder().setAttributeFilter(key -> key.equals("key1")).build(),
-                AttributesFilters.byKeyName(key -> key.equals("key1")),
-                CARDINALITY_LIMIT,
-                SourceInfo.noSourceInfo()),
+            ResolvedStream.builder()
+                .setAttributeFilter(key -> key.equals("key1"))
+                .setCardinalityLimit(CARDINALITY_LIMIT)
+                .build(),
             testClock,
             InstrumentDescriptor.create(
                 "name",

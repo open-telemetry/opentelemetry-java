@@ -7,18 +7,14 @@ package io.opentelemetry.sdk.metrics.internal.view;
 
 import static java.util.Objects.requireNonNull;
 
-import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.sdk.common.InstrumentationScopeInfo;
 import io.opentelemetry.sdk.common.internal.GlobUtil;
 import io.opentelemetry.sdk.metrics.Aggregation;
 import io.opentelemetry.sdk.metrics.InstrumentSelector;
 import io.opentelemetry.sdk.metrics.InstrumentType;
 import io.opentelemetry.sdk.metrics.SdkMeterProviderBuilder;
-import io.opentelemetry.sdk.metrics.View;
-import io.opentelemetry.sdk.metrics.ViewBuilder;
 import io.opentelemetry.sdk.metrics.export.CardinalityLimitSelector;
 import io.opentelemetry.sdk.metrics.export.DefaultAggregationSelector;
-import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
 import io.opentelemetry.sdk.metrics.internal.aggregator.AggregationUtil;
 import io.opentelemetry.sdk.metrics.internal.aggregator.AggregatorFactory;
 import io.opentelemetry.sdk.metrics.internal.debug.SourceInfo;
@@ -33,7 +29,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Predicate;
-import java.util.function.UnaryOperator;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.annotation.Nullable;
@@ -48,7 +43,6 @@ import javax.annotation.concurrent.Immutable;
  */
 @Immutable
 public final class ViewRegistry {
-  static final View DEFAULT_VIEW = View.builder().build();
   static final ResolvedStream DEFAULT_STREAM =
       defaultStream(Aggregation.defaultAggregation(), MetricStorage.DEFAULT_MAX_CARDINALITY);
   static final ResolvedStream DROP_STREAM =
@@ -81,12 +75,7 @@ public final class ViewRegistry {
   }
 
   private static ResolvedStream defaultStream(Aggregation aggregation, int limit) {
-    View view =
-        aggregation.equals(Aggregation.defaultAggregation())
-            ? DEFAULT_VIEW
-            : View.builder().setAggregation(aggregation).build();
-    return ResolvedStream.create(
-        view, AttributesFilters.ALLOW_ALL, limit, SourceInfo.noSourceInfo());
+    return ResolvedStream.builder().setAggregation(aggregation).setCardinalityLimit(limit).build();
   }
 
   /** Returns a {@link ViewRegistry}. */
@@ -214,7 +203,7 @@ public final class ViewRegistry {
         return aggregation;
       }
     }
-    return compatibleDefault(descriptor).getView().getAggregation();
+    return compatibleDefault(descriptor).getAggregation();
   }
 
   private static boolean isCompatible(
@@ -251,35 +240,25 @@ public final class ViewRegistry {
     if (Boolean.FALSE.equals(enabled) || (advice.isOptIn() && !Boolean.TRUE.equals(enabled))) {
       aggregation = Aggregation.drop();
     }
-    ViewBuilder builder = View.builder().setAggregation(aggregation);
-    if (config.getName() != null) {
-      builder.setName(config.getName());
-    }
-    if (config.getDescription() != null) {
-      builder.setDescription(config.getDescription());
-    }
-    if (filter != null) {
-      builder.setAttributeFilter(filter);
-    }
-    if (limit > 0) {
-      builder.setCardinalityLimit(limit);
-    }
-    if (enabled != null) {
-      SdkMeterProviderUtil.setEnabled(builder, enabled);
-    }
-    View view = builder.build();
+    Predicate<String> effectiveFilter = filter == null ? StringPredicates.ALL : filter;
+    ResolvedStream.Builder builder =
+        ResolvedStream.builder()
+            .setName(config.getName())
+            .setDescription(config.getDescription())
+            .setAggregation(aggregation)
+            .setCardinalityLimit(limit)
+            .setAttributeFilter(effectiveFilter)
+            .setViewSourceInfo(source);
     // Independent mode historically honors attribute advice only for explicitly enabled views
     // with the default filter. Composition honors advice whenever no rule specifies a filter.
     boolean useAdvice =
         viewMatchingMode == ViewMatchingMode.COMPOSABLE
             ? filter == null
-            : Boolean.TRUE.equals(enabled)
-                && view.getAttributeFilter().equals(StringPredicates.ALL);
-    UnaryOperator<Attributes> attributesFilter =
-        useAdvice && advice.hasAttributes()
-            ? AttributesFilters.byAdvice(requireNonNull(advice.getAttributes()))
-            : AttributesFilters.byKeyName(view.getAttributeFilter());
-    return ResolvedStream.create(view, attributesFilter, limit, source);
+            : Boolean.TRUE.equals(enabled) && effectiveFilter.equals(StringPredicates.ALL);
+    if (useAdvice && advice.hasAttributes()) {
+      builder.setAttributeAdvice(requireNonNull(advice.getAttributes()));
+    }
+    return builder.build();
   }
 
   private ResolvedStream defaults(InstrumentDescriptor descriptor) {
@@ -288,8 +267,7 @@ public final class ViewRegistry {
 
   private ResolvedStream compatibleDefault(InstrumentDescriptor descriptor) {
     ResolvedStream stream = defaults(descriptor);
-    return isCompatible(
-            descriptor, stream.getView().getAggregation(), "Instrument default aggregation ")
+    return isCompatible(descriptor, stream.getAggregation(), "Instrument default aggregation ")
         ? stream
         : DEFAULT_STREAM;
   }
@@ -302,11 +280,7 @@ public final class ViewRegistry {
     ResolvedStream stream = compatibleDefault(descriptor);
     if (advice.hasAttributes()) {
       stream =
-          ResolvedStream.create(
-              stream.getView(),
-              AttributesFilters.byAdvice(requireNonNull(advice.getAttributes())),
-              stream.getCardinalityLimit(),
-              stream.getViewSourceInfo());
+          stream.toBuilder().setAttributeAdvice(requireNonNull(advice.getAttributes())).build();
     }
     return Collections.singletonList(stream);
   }

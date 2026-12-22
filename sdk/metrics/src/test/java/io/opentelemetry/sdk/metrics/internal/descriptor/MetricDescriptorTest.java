@@ -10,8 +10,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.opentelemetry.sdk.metrics.Aggregation;
 import io.opentelemetry.sdk.metrics.InstrumentType;
 import io.opentelemetry.sdk.metrics.InstrumentValueType;
-import io.opentelemetry.sdk.metrics.View;
 import io.opentelemetry.sdk.metrics.internal.debug.SourceInfo;
+import io.opentelemetry.sdk.metrics.internal.view.ResolvedStream;
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 
@@ -19,7 +19,7 @@ class MetricDescriptorTest {
 
   @Test
   void metricDescriptor_preservesInstrumentDescriptor() {
-    View view = View.builder().build();
+    ResolvedStream view = ResolvedStream.builder().build();
     InstrumentDescriptor instrument =
         InstrumentDescriptor.create(
             "name",
@@ -28,18 +28,18 @@ class MetricDescriptorTest {
             InstrumentType.COUNTER,
             InstrumentValueType.DOUBLE,
             Advice.empty());
-    MetricDescriptor simple =
-        MetricDescriptor.create(view, SourceInfo.fromCurrentStack(), instrument);
+    MetricDescriptor simple = MetricDescriptor.create(view, instrument);
     assertThat(simple.getName()).isEqualTo("name");
     assertThat(simple.getDescription()).isEqualTo("description");
-    assertThat(simple.getView()).isEqualTo(view);
+    assertThat(simple.getAggregation()).isEqualTo(view.getAggregation());
     assertThat(simple.getSourceInstrument()).isEqualTo(instrument);
     assertThat(simple.getAggregationName()).isEqualTo("default");
   }
 
   @Test
   void metricDescriptor_overridesFromView() {
-    View view = View.builder().setName("new_name").setDescription("new_description").build();
+    ResolvedStream view =
+        ResolvedStream.builder().setName("new_name").setDescription("new_description").build();
     InstrumentDescriptor instrument =
         InstrumentDescriptor.create(
             "name",
@@ -48,18 +48,17 @@ class MetricDescriptorTest {
             InstrumentType.HISTOGRAM,
             InstrumentValueType.DOUBLE,
             Advice.empty());
-    MetricDescriptor simple =
-        MetricDescriptor.create(view, SourceInfo.fromCurrentStack(), instrument);
+    MetricDescriptor simple = MetricDescriptor.create(view, instrument);
     assertThat(simple.getName()).isEqualTo("new_name");
     assertThat(simple.getDescription()).isEqualTo("new_description");
     assertThat(simple.getSourceInstrument()).isEqualTo(instrument);
-    assertThat(simple.getView()).isEqualTo(view);
+    assertThat(simple.getAggregation()).isEqualTo(view.getAggregation());
     assertThat(simple.getAggregationName()).isEqualTo("default");
   }
 
   @Test
   void metricDescriptor_equals() {
-    View view = View.builder().build();
+    ResolvedStream view = ResolvedStream.builder().build();
     InstrumentDescriptor instrument =
         InstrumentDescriptor.create(
             "name",
@@ -68,15 +67,13 @@ class MetricDescriptorTest {
             InstrumentType.COUNTER,
             InstrumentValueType.DOUBLE,
             Advice.empty());
-    MetricDescriptor descriptor1 =
-        MetricDescriptor.create(view, SourceInfo.fromCurrentStack(), instrument);
+    MetricDescriptor descriptor1 = MetricDescriptor.create(view, instrument);
     // Same name (case-insensitive), description, view, source name (case-insensitive), source unit,
     // source description, source type, and source value type is equal. Advice is not part of
     // equals.
     MetricDescriptor descriptor2 =
         MetricDescriptor.create(
-            View.builder().build(),
-            SourceInfo.fromCurrentStack(),
+            ResolvedStream.builder().setViewSourceInfo(SourceInfo.fromCurrentStack()).build(),
             InstrumentDescriptor.create(
                 "Name",
                 "description",
@@ -88,27 +85,44 @@ class MetricDescriptorTest {
     // Different name overridden by view is not equal
     descriptor2 =
         MetricDescriptor.create(
-            View.builder().setName("bar").build(), SourceInfo.fromCurrentStack(), instrument);
+            ResolvedStream.builder()
+                .setName("bar")
+                .setViewSourceInfo(SourceInfo.fromCurrentStack())
+                .build(),
+            instrument);
     assertThat(descriptor1).isNotEqualTo(descriptor2).doesNotHaveSameHashCodeAs(descriptor2);
     // Different description overridden by view is not equal
     descriptor2 =
         MetricDescriptor.create(
-            View.builder().setDescription("foo").build(),
-            SourceInfo.fromCurrentStack(),
+            ResolvedStream.builder()
+                .setDescription("foo")
+                .setViewSourceInfo(SourceInfo.fromCurrentStack())
+                .build(),
             instrument);
     assertThat(descriptor1).isNotEqualTo(descriptor2).doesNotHaveSameHashCodeAs(descriptor2);
     // Different aggregation overridden by view is not equal
     descriptor2 =
         MetricDescriptor.create(
-            View.builder().setAggregation(Aggregation.lastValue()).build(),
-            SourceInfo.fromCurrentStack(),
+            ResolvedStream.builder()
+                .setAggregation(Aggregation.lastValue())
+                .setViewSourceInfo(SourceInfo.fromCurrentStack())
+                .build(),
             instrument);
     assertThat(descriptor1).isNotEqualTo(descriptor2).doesNotHaveSameHashCodeAs(descriptor2);
+    // Different attribute filters or cardinality limits must not share storage.
+    assertThat(
+            MetricDescriptor.create(
+                ResolvedStream.builder().setAttributeFilter(key -> key.equals("route")).build(),
+                instrument))
+        .isNotEqualTo(descriptor1);
+    assertThat(
+            MetricDescriptor.create(
+                ResolvedStream.builder().setCardinalityLimit(100).build(), instrument))
+        .isNotEqualTo(descriptor1);
     // Different instrument source name is not equal
     descriptor2 =
         MetricDescriptor.create(
             view,
-            SourceInfo.fromCurrentStack(),
             InstrumentDescriptor.create(
                 "foo",
                 "description",
@@ -121,7 +135,6 @@ class MetricDescriptorTest {
     descriptor2 =
         MetricDescriptor.create(
             view,
-            SourceInfo.fromCurrentStack(),
             InstrumentDescriptor.create(
                 "name",
                 "foo",
@@ -134,7 +147,6 @@ class MetricDescriptorTest {
     descriptor2 =
         MetricDescriptor.create(
             view,
-            SourceInfo.fromCurrentStack(),
             InstrumentDescriptor.create(
                 "name",
                 "description",
@@ -147,7 +159,6 @@ class MetricDescriptorTest {
     descriptor2 =
         MetricDescriptor.create(
             view,
-            SourceInfo.fromCurrentStack(),
             InstrumentDescriptor.create(
                 "name",
                 "description",
@@ -160,7 +171,6 @@ class MetricDescriptorTest {
     descriptor2 =
         MetricDescriptor.create(
             view,
-            SourceInfo.fromCurrentStack(),
             InstrumentDescriptor.create(
                 "name",
                 "description",
