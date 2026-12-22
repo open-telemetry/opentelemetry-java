@@ -34,8 +34,10 @@ import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
@@ -438,119 +440,107 @@ abstract class AbstractOtlpStdoutExporterTest<T> {
         .orElseThrow(() -> new IllegalStateException("No provider found"));
   }
 
-  enum StreamTransformation {
-    GZIP,
-    PREFIX_SUFFIX_FRAMING,
-    TRUNCATION
-  }
-
   static Stream<Arguments> outputStreamMapperTestCases() {
-    ImmutableList.Builder<Arguments> builder = ImmutableList.builder();
-    for (StreamTransformation transformation : StreamTransformation.values()) {
-      for (boolean mapperBeforeOutput : new boolean[] {false, true}) {
-        builder.add(
-            Arguments.argumentSet(
-                "transformation=" + transformation + ", mapperBeforeOutput=" + mapperBeforeOutput,
-                transformation,
-                mapperBeforeOutput));
-      }
-    }
-    return builder.build().stream();
+    OutputStreamMapper gzipMapper = GZIPOutputStream::new;
+    Function<byte[], byte[]> gzipExpected = AbstractOtlpStdoutExporterTest::gzip;
+
+    OutputStreamMapper framingMapper =
+        out -> {
+          out.write("PREFIX:".getBytes(StandardCharsets.UTF_8));
+          return new FilterOutputStream(out) {
+            @Override
+            public void write(byte[] b, int off, int len) throws IOException {
+              out.write(b, off, len);
+            }
+
+            @Override
+            public void close() throws IOException {
+              out.write(":SUFFIX".getBytes(StandardCharsets.UTF_8));
+              super.close();
+            }
+          };
+        };
+    Function<byte[], byte[]> framingExpected =
+        raw -> {
+          ByteArrayOutputStream framed = new ByteArrayOutputStream();
+          byte[] prefix = "PREFIX:".getBytes(StandardCharsets.UTF_8);
+          byte[] suffix = ":SUFFIX".getBytes(StandardCharsets.UTF_8);
+          framed.write(prefix, 0, prefix.length);
+          framed.write(raw, 0, raw.length);
+          framed.write(suffix, 0, suffix.length);
+          return framed.toByteArray();
+        };
+
+    OutputStreamMapper truncatingMapper =
+        out ->
+            new FilterOutputStream(out) {
+              private int remaining = 32;
+
+              @Override
+              public void write(int b) throws IOException {
+                if (remaining > 0) {
+                  remaining--;
+                  out.write(b);
+                }
+              }
+
+              @Override
+              public void write(byte[] b, int off, int len) throws IOException {
+                int toWrite = Math.min(len, remaining);
+                if (toWrite > 0) {
+                  remaining -= toWrite;
+                  out.write(b, off, toWrite);
+                }
+              }
+            };
+    Function<byte[], byte[]> truncatingExpected = raw -> Arrays.copyOf(raw, 32);
+
+    return Stream.of(
+        Arguments.argumentSet("gzip, setOutput then mapper", gzipMapper, gzipExpected, false),
+        Arguments.argumentSet("gzip, mapper then setOutput", gzipMapper, gzipExpected, true),
+        Arguments.argumentSet(
+            "prefix/suffix, setOutput then mapper", framingMapper, framingExpected, false),
+        Arguments.argumentSet(
+            "prefix/suffix, mapper then setOutput", framingMapper, framingExpected, true),
+        Arguments.argumentSet(
+            "truncate, setOutput then mapper", truncatingMapper, truncatingExpected, false),
+        Arguments.argumentSet(
+            "truncate, mapper then setOutput", truncatingMapper, truncatingExpected, true));
   }
 
   @ParameterizedTest
   @MethodSource("outputStreamMapperTestCases")
-  void exportWithOutputStreamMapper(StreamTransformation transformation, boolean mapperBeforeOutput)
+  void exportWithOutputStreamMapper(
+      OutputStreamMapper mapper,
+      Function<byte[], byte[]> expectedOutput,
+      boolean mapperBeforeOutput)
       throws Exception {
-    ByteArrayOutputStream baos = new ByteArrayOutputStream();
-    OutputStreamMapper mapper;
-    switch (transformation) {
-      case GZIP:
-        mapper = GZIPOutputStream::new;
-        break;
-      case PREFIX_SUFFIX_FRAMING:
-        mapper =
-            out -> {
-              out.write("PREFIX:".getBytes(StandardCharsets.UTF_8));
-              return new FilterOutputStream(out) {
-                @Override
-                public void write(byte[] b, int off, int len) throws IOException {
-                  out.write(b, off, len);
-                }
+    ByteArrayOutputStream unmapped = new ByteArrayOutputStream();
+    T unmappedExporter = createExporter(unmapped, out -> out);
+    testDataExporter.export(unmappedExporter);
+    testDataExporter.export(unmappedExporter);
+    testDataExporter.shutdown(unmappedExporter);
 
-                @Override
-                public void close() throws IOException {
-                  out.write(":SUFFIX".getBytes(StandardCharsets.UTF_8));
-                  super.close();
-                }
-              };
-            };
-        break;
-      case TRUNCATION:
-        mapper =
-            out ->
-                new FilterOutputStream(out) {
-                  private int remaining = 32;
-
-                  @Override
-                  public void write(int b) throws IOException {
-                    if (remaining > 0) {
-                      remaining--;
-                      out.write(b);
-                    }
-                  }
-
-                  @Override
-                  public void write(byte[] b, int off, int len) throws IOException {
-                    int toWrite = Math.min(len, remaining);
-                    if (toWrite > 0) {
-                      remaining -= toWrite;
-                      out.write(b, off, toWrite);
-                    }
-                  }
-                };
-        break;
-      default:
-        throw new IllegalStateException("Unexpected transformation: " + transformation);
-    }
-
+    ByteArrayOutputStream mapped = new ByteArrayOutputStream();
     T exporter =
         mapperBeforeOutput
-            ? createExporterWithMapperBeforeOutput(baos, mapper)
-            : createExporter(baos, mapper);
-
-    // Export twice to verify whole-stream transformation behavior across consecutive exports
+            ? createExporterWithMapperBeforeOutput(mapped, mapper)
+            : createExporter(mapped, mapper);
     testDataExporter.export(exporter);
     testDataExporter.export(exporter);
     testDataExporter.shutdown(exporter);
 
-    String expectedJson = testDataExporter.getExpectedJson(/* withWrapper= */ true);
-    switch (transformation) {
-      case GZIP:
-        String decompressed = gunzip(baos.toByteArray()).trim();
-        String[] gzipLines = decompressed.split("\n");
-        assertThat(gzipLines).hasSize(2);
-        for (String line : gzipLines) {
-          JSONAssert.assertEquals("Got \n" + line, expectedJson, line, false);
-        }
-        break;
-      case PREFIX_SUFFIX_FRAMING:
-        String framed = new String(baos.toByteArray(), StandardCharsets.UTF_8);
-        assertThat(framed).startsWith("PREFIX:").endsWith(":SUFFIX");
-        String inner =
-            framed.substring("PREFIX:".length(), framed.length() - ":SUFFIX".length()).trim();
-        String[] framedLines = inner.split("\n");
-        assertThat(framedLines).hasSize(2);
-        for (String line : framedLines) {
-          JSONAssert.assertEquals("Got \n" + line, expectedJson, line, false);
-        }
-        break;
-      case TRUNCATION:
-        byte[] truncatedBytes = baos.toByteArray();
-        assertThat(truncatedBytes).hasSize(32);
-        assertThat(new String(truncatedBytes, StandardCharsets.UTF_8)).startsWith("{\"resource");
-        break;
+    assertThat(mapped.toByteArray()).isEqualTo(expectedOutput.apply(unmapped.toByteArray()));
+  }
+
+  private static byte[] gzip(byte[] raw) {
+    ByteArrayOutputStream compressed = new ByteArrayOutputStream();
+    try (GZIPOutputStream gzipOut = new GZIPOutputStream(compressed)) {
+      gzipOut.write(raw);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
     }
+    return compressed.toByteArray();
   }
 
   private static String gunzip(byte[] compressed) throws IOException {

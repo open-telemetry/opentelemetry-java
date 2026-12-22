@@ -8,7 +8,6 @@ package io.opentelemetry.exporter.logging.otlp.internal.metrics;
 import static java.util.Objects.requireNonNull;
 
 import io.opentelemetry.exporter.logging.otlp.OtlpJsonLoggingMetricExporter;
-import io.opentelemetry.exporter.logging.otlp.internal.OutputStreamConfigUtil;
 import io.opentelemetry.exporter.logging.otlp.internal.OutputStreamMapper;
 import io.opentelemetry.exporter.logging.otlp.internal.writer.JsonWriter;
 import io.opentelemetry.exporter.logging.otlp.internal.writer.LoggerJsonWriter;
@@ -161,7 +160,7 @@ public final class OtlpStdoutMetricExporterBuilder {
     if (outputStream != null) {
       jsonWriter =
           new StreamJsonWriter(
-              OutputStreamConfigUtil.mapOutputStream(outputStream, outputStreamMapper), TYPE);
+              OutputStreamMapper.mapOutputStream(outputStream, outputStreamMapper), TYPE);
     } else {
       jsonWriter = new LoggerJsonWriter(requireNonNull(outputLogger), TYPE);
     }
