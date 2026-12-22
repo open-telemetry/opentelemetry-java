@@ -9,6 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -51,6 +52,7 @@ class GuardedLoggerTest {
 
     logger.log(original, Level.WARNING, "warning");
     logger.log(original, Level.FINE, "details", failure);
+    logger.logThrottled(original, Level.WARNING, "throttled warning");
 
     assertThat(Context.current()).isSameAs(original);
 
@@ -62,6 +64,11 @@ class GuardedLoggerTest {
             logs.assertContains(event -> event.getLevel() == org.slf4j.event.Level.DEBUG, "details")
                 .getThrowable())
         .isSameAs(failure);
+    assertThat(
+            logs.assertContains(
+                    event -> event.getLevel() == org.slf4j.event.Level.WARN, "throttled warning")
+                .getThrowable())
+        .isNull();
   }
 
   @Test
@@ -71,7 +78,9 @@ class GuardedLoggerTest {
 
     assertThat(logger.isLoggable(Context.current(), Level.FINE)).isFalse();
     logger.log(Context.current(), Level.FINE, "disabled");
+    logger.logThrottled(Context.current(), Level.FINE, "disabled");
 
+    verify(delegate, never()).log(any(), anyString());
     verify(delegate, never()).log(any(), anyString(), nullable(Throwable.class));
   }
 
@@ -113,6 +122,39 @@ class GuardedLoggerTest {
     verify(delegate).log(Level.WARNING, "later", (Throwable) null);
     verify(delegate, times(2)).log(any(), anyString(), nullable(Throwable.class));
     verifyNoInteractions(otherDelegate);
+  }
+
+  @Test
+  void suppressesReentrantThrottledLogging() {
+    Logger delegate = mock(Logger.class);
+    when(delegate.isLoggable(Level.WARNING)).thenReturn(true);
+    when(delegate.isLoggable(Level.FINE)).thenReturn(true);
+    GuardedLogger logger = new GuardedLogger(delegate);
+    ContextKey<String> contextKey = ContextKey.named("test-key");
+    Context original = Context.current();
+    Context context = original.with(contextKey, "value");
+    doAnswer(
+            invocation -> {
+              assertThat(Context.current().get(contextKey)).isEqualTo("value");
+              logger.logThrottled(Context.current(), Level.WARNING, "nested");
+              logger.log(Context.current(), Level.FINE, "nested");
+              return null;
+            })
+        .when(delegate)
+        .log(eq(Level.WARNING), anyString());
+
+    for (int i = 0; i < 6; i++) {
+      logger.logThrottled(context, Level.WARNING, "warning");
+    }
+
+    assertThat(Context.current()).isSameAs(original);
+    verify(delegate, never()).log(Level.WARNING, "nested");
+    verify(delegate, times(6)).log(Level.WARNING, "warning");
+    verify(delegate, never()).log(eq(Level.FINE), anyString(), nullable(Throwable.class));
+    verify(delegate)
+        .log(
+            Level.WARNING,
+            "Too many log messages detected. Will only log 1 time(s) per minute from now on.");
   }
 
   private static Stream<Arguments> loggingFailures() {
