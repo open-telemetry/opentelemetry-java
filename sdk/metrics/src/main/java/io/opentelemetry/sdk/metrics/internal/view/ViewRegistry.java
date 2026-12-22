@@ -167,7 +167,10 @@ public final class ViewRegistry {
 
   private ResolvedStream composeStreamGroup(
       InstrumentDescriptor descriptor, @Nullable String targetName, List<RegisteredView> group) {
-    StreamConfig.Builder merged = StreamConfig.builder().setName(targetName);
+    StreamConfig.Builder merged = StreamConfig.builder();
+    if (targetName != null) {
+      merged.setName(targetName);
+    }
     List<Predicate<String>> filters = new ArrayList<>();
     for (RegisteredView entry : group) {
       StreamConfig config = entry.getStreamConfig();
@@ -243,12 +246,16 @@ public final class ViewRegistry {
     Predicate<String> effectiveFilter = filter == null ? StringPredicates.ALL : filter;
     ResolvedStream.Builder builder =
         ResolvedStream.builder()
-            .setName(config.getName())
-            .setDescription(config.getDescription())
             .setAggregation(aggregation)
             .setCardinalityLimit(limit)
             .setAttributeFilter(effectiveFilter)
             .setViewSourceInfo(source);
+    if (config.getName() != null) {
+      builder.setName(config.getName());
+    }
+    if (config.getDescription() != null) {
+      builder.setDescription(config.getDescription());
+    }
     // Independent mode historically honors attribute advice only for explicitly enabled views
     // with the default filter. Composition honors advice whenever no rule specifies a filter.
     boolean useAdvice =

@@ -46,6 +46,8 @@ class StreamConfigTest {
   @Test
   void descriptionDoesNotSupplyDefaults() {
     StreamConfig config = StreamConfig.builder().setDescription("latency").build();
+    assertThat(config.getName()).isNull();
+    assertThat(config.getEnabled()).isNull();
     assertThat(config.getAggregation()).isNull();
     assertThat(config.getAttributeFilter()).isNull();
     assertThat(config.getCardinalityLimit()).isNull();

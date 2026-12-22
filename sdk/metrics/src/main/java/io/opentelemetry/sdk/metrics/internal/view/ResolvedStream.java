@@ -74,9 +74,9 @@ public abstract class ResolvedStream {
   public abstract static class Builder {
     Builder() {}
 
-    public abstract Builder setName(@Nullable String name);
+    public abstract Builder setName(String name);
 
-    public abstract Builder setDescription(@Nullable String description);
+    public abstract Builder setDescription(String description);
 
     public abstract Builder setAggregation(Aggregation aggregation);
 

@@ -169,16 +169,21 @@ public final class SdkMeterProviderBuilder {
     Objects.requireNonNull(view, "view");
     // Legacy views have already applied defaults. Treat those values as explicit, since a caller
     // may have deliberately selected the default to override an earlier matching view.
-    return registerStream(
-        selector,
+    StreamConfig.Builder config =
         StreamConfig.builder()
-            .setName(view.getName())
-            .setDescription(view.getDescription())
             .setAggregation(view.getAggregation())
             .setAttributeFilter(view.getAttributeFilter())
-            .setCardinalityLimit(view.getCardinalityLimit())
-            .setEnabled(view.getEnabled())
-            .build());
+            .setCardinalityLimit(view.getCardinalityLimit());
+    if (view.getName() != null) {
+      config.setName(view.getName());
+    }
+    if (view.getDescription() != null) {
+      config.setDescription(view.getDescription());
+    }
+    if (view.getEnabled() != null) {
+      config.setEnabled(view.getEnabled());
+    }
+    return registerStream(selector, config.build());
   }
 
   SdkMeterProviderBuilder registerStream(InstrumentSelector selector, StreamConfig config) {
