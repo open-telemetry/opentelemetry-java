@@ -5,9 +5,9 @@
 
 package io.opentelemetry.exporter.logging.otlp;
 
-import io.opentelemetry.exporter.logging.otlp.internal.OutputStreamMapper;
 import io.opentelemetry.exporter.logging.otlp.internal.traces.OtlpStdoutSpanExporter;
 import io.opentelemetry.exporter.logging.otlp.internal.traces.OtlpStdoutSpanExporterBuilder;
+import io.opentelemetry.exporter.logging.otlp.internal.writer.OutputStreamMapper;
 import io.opentelemetry.sdk.autoconfigure.spi.traces.ConfigurableSpanExporterProvider;
 import io.opentelemetry.sdk.common.export.MemoryMode;
 import io.opentelemetry.sdk.trace.export.SpanExporter;

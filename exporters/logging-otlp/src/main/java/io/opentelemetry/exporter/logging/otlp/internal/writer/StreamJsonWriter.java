@@ -5,13 +5,17 @@
 
 package io.opentelemetry.exporter.logging.otlp.internal.writer;
 
+import static java.util.Objects.requireNonNull;
+
 import io.opentelemetry.exporter.internal.marshal.Marshaler;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.internal.ThrottlingLogger;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import javax.annotation.Nullable;
 
 /**
  * This class is internal and is hence not for public use. Its APIs are unstable and can change at
@@ -26,9 +30,27 @@ public class StreamJsonWriter implements JsonWriter {
   private final String type;
   private final OutputStream outputStream;
 
-  public StreamJsonWriter(OutputStream originalStream, String type) {
-    this.outputStream = originalStream;
+  public StreamJsonWriter(
+      OutputStream originalStream, String type, @Nullable OutputStreamMapper mapper) {
+    this.outputStream = mapOutputStream(originalStream, mapper);
     this.type = type;
+  }
+
+  @SuppressWarnings({"SystemOut", "ReferenceEquality"})
+  private static OutputStream mapOutputStream(
+      OutputStream outputStream, @Nullable OutputStreamMapper mapper) {
+    if (mapper == null) {
+      return outputStream;
+    }
+    OutputStream targetStream =
+        (outputStream == System.out || outputStream == System.err)
+            ? new NonClosingOutputStream(outputStream)
+            : outputStream;
+    try {
+      return requireNonNull(mapper.map(targetStream), "outputStreamMapper returned null");
+    } catch (IOException e) {
+      throw new UncheckedIOException("Failed to map output stream", e);
+    }
   }
 
   @Override

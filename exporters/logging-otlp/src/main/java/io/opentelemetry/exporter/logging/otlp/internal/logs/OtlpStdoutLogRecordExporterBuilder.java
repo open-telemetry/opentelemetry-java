@@ -8,9 +8,9 @@ package io.opentelemetry.exporter.logging.otlp.internal.logs;
 import static java.util.Objects.requireNonNull;
 
 import io.opentelemetry.exporter.logging.otlp.OtlpJsonLoggingLogRecordExporter;
-import io.opentelemetry.exporter.logging.otlp.internal.OutputStreamMapper;
 import io.opentelemetry.exporter.logging.otlp.internal.writer.JsonWriter;
 import io.opentelemetry.exporter.logging.otlp.internal.writer.LoggerJsonWriter;
+import io.opentelemetry.exporter.logging.otlp.internal.writer.OutputStreamMapper;
 import io.opentelemetry.exporter.logging.otlp.internal.writer.StreamJsonWriter;
 import io.opentelemetry.sdk.common.export.MemoryMode;
 import java.io.OutputStream;
@@ -115,9 +115,7 @@ public final class OtlpStdoutLogRecordExporterBuilder {
     }
     JsonWriter jsonWriter;
     if (outputStream != null) {
-      jsonWriter =
-          new StreamJsonWriter(
-              OutputStreamMapper.mapOutputStream(outputStream, outputStreamMapper), TYPE);
+      jsonWriter = new StreamJsonWriter(outputStream, TYPE, outputStreamMapper);
     } else {
       jsonWriter = new LoggerJsonWriter(requireNonNull(outputLogger), TYPE);
     }
