@@ -155,14 +155,19 @@ class MeterProviderFactoryTest {
             + "meter_provider:\n"
             + "  view_matching_mode/development: composable\n"
             + "  views:\n"
-            + "    - selector: {instrument_name: duration}\n"
+            + "    - selector:\n"
+            + "        instrument_name: duration\n"
             + "      stream:\n"
             + "        aggregation:\n"
-            + "          explicit_bucket_histogram: {boundaries: [0.1, 0.3]}\n"
-            + "    - selector: {instrument_name: duration}\n"
+            + "          explicit_bucket_histogram:\n"
+            + "            boundaries:\n"
+            + "              - 0.1\n"
+            + "              - 0.3\n"
+            + "    - selector:\n"
+            + "        instrument_name: duration\n"
             + "      stream:\n"
             + "        name: latency\n"
-            + (resetAggregation ? "        aggregation: {default: {}}\n" : "");
+            + (resetAggregation ? "        aggregation:\n          default: {}\n" : "");
     MeterProviderModel model =
         DeclarativeConfiguration.parse(
                 new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)))
