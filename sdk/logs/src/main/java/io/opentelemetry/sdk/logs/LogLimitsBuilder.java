@@ -26,10 +26,10 @@ public final class LogLimitsBuilder {
   /**
    * Sets the max number of attributes per {@link LogRecordData}.
    *
-   * @param maxNumberOfAttributes the max number of attributes per {@link LogRecordData}. Must be
-   *     positive.
+   * @param maxNumberOfAttributes the max number of attributes per {@link LogRecordData}. Must not
+   *     be negative.
    * @return this.
-   * @throws IllegalArgumentException if {@code maxNumberOfAttributes} is not positive.
+   * @throws IllegalArgumentException if {@code maxNumberOfAttributes} is negative.
    */
   public LogLimitsBuilder setMaxNumberOfAttributes(int maxNumberOfAttributes) {
     Utils.checkArgument(maxNumberOfAttributes >= 0, "maxNumberOfAttributes must be non-negative");
