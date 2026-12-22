@@ -70,7 +70,7 @@ public interface MetricReader
    * server doing such a job.
    *
    * <p>For push based readers like {@link MetricExporter}, this should shut down any scheduler
-   * threads.
+   * threads owned by the reader.
    *
    * @return the result of the shutdown.
    */

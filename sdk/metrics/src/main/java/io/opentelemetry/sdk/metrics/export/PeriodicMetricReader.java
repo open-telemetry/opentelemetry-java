@@ -53,6 +53,7 @@ public final class PeriodicMetricReader implements MetricReader {
 
   // Fires periodic tick signals. Does not run the actual export.
   private final ScheduledExecutorService scheduler;
+  private final boolean ownsScheduler;
   // Owns the export loop. Reads Signals from the queue and processes them sequentially.
   private final Thread worker;
   private final BlockingQueue<Signal> signals = new LinkedBlockingQueue<>();
@@ -90,12 +91,14 @@ public final class PeriodicMetricReader implements MetricReader {
       long intervalNanos,
       long exporterTimeoutNanos,
       ScheduledExecutorService scheduler,
+      boolean ownsScheduler,
       int maxExportBatchSize,
       InternalTelemetryVersion internalTelemetryVersion) {
     this.exporter = exporter;
     this.intervalNanos = intervalNanos;
     this.exporterTimeoutNanos = exporterTimeoutNanos;
     this.scheduler = scheduler;
+    this.ownsScheduler = ownsScheduler;
     this.maxExportBatchSize = maxExportBatchSize;
     this.internalTelemetryVersion = internalTelemetryVersion;
     this.worker =
@@ -154,7 +157,9 @@ public final class PeriodicMetricReader implements MetricReader {
     if (future != null) {
       future.cancel(false);
     }
-    scheduler.shutdown();
+    if (ownsScheduler) {
+      scheduler.shutdown();
+    }
 
     // Final flush + poison. Worker drains the flush signal, completes it, then exits on POISON.
     CompletableResultCode finalFlush = new CompletableResultCode();
@@ -169,11 +174,13 @@ public final class PeriodicMetricReader implements MetricReader {
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     }
-    try {
-      scheduler.awaitTermination(5, TimeUnit.SECONDS);
-    } catch (InterruptedException e) {
-      scheduler.shutdownNow();
-      Thread.currentThread().interrupt();
+    if (ownsScheduler) {
+      try {
+        scheduler.awaitTermination(5, TimeUnit.SECONDS);
+      } catch (InterruptedException e) {
+        scheduler.shutdownNow();
+        Thread.currentThread().interrupt();
+      }
     }
 
     CompletableResultCode result = new CompletableResultCode();

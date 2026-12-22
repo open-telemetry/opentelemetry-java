@@ -15,6 +15,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import io.github.netmikey.logunit.api.LogCapturer;
@@ -359,6 +360,23 @@ class PeriodicMetricReaderTest {
         .containsExactly(Collections.singletonList(METRIC_DATA));
 
     assertThat(waitingMetricExporter.hasShutdown.get()).isTrue();
+  }
+
+  @Test
+  void shutdown_preservesExternalScheduler() {
+    ScheduledExecutorService scheduler = mock(ScheduledExecutorService.class);
+    ScheduledFuture<?> scheduledTask = mock(ScheduledFuture.class);
+    when(scheduler.scheduleAtFixedRate(any(), anyLong(), anyLong(), any()))
+        .thenAnswer(unused -> scheduledTask);
+    PeriodicMetricReader reader =
+        PeriodicMetricReader.builder(new WaitingMetricExporter()).setExecutor(scheduler).build();
+    reader.register(collectionRegistration);
+
+    assertThat(reader.shutdown().isSuccess()).isTrue();
+
+    verify(scheduledTask).cancel(false);
+    verify(scheduler).scheduleAtFixedRate(any(), anyLong(), anyLong(), any());
+    verifyNoMoreInteractions(scheduler);
   }
 
   @Test

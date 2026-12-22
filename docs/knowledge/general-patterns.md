@@ -152,6 +152,16 @@ Production code targets Java 8. Test code also targets Java 8. Do not use Java 9
 module explicitly sets a higher minimum. See [VERSIONING.md](../../VERSIONING.md) for the full
 language version compatibility policy, including Android and Kotlin minimum versions.
 
+## Resource ownership
+
+Clean up resources initialized by the component. Caller-supplied resources remain caller-owned.
+
+Cancel owned tasks on shared executors, but do not shut down or await the executor.
+
+A supplied factory stays caller-owned. Resources created through it are component-owned.
+
+Document lifecycle ownership and any explicit ownership transfer on APIs that accept resources.
+
 ## toString()
 
 Adding `toString()` overrides is encouraged for debugging assistance. All `toString()`
