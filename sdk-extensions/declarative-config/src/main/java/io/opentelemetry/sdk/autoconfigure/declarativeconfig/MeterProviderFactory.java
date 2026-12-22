@@ -64,7 +64,7 @@ final class MeterProviderFactory implements Factory<MeterProviderModel, SdkMeter
       viewModels.forEach(viewModel -> {
         ViewSelectorModel selector = requireNonNull(viewModel.getSelector(), "view selector");
         ViewStreamModel stream = requireNonNull(viewModel.getStream(), "view stream");
-        SdkMeterProviderUtil.registerStream(
+        SdkMeterProviderUtil.registerView(
             builder,
             InstrumentSelectorFactory.getInstance().create(selector, context),
             ViewFactory.getInstance().create(stream, context));

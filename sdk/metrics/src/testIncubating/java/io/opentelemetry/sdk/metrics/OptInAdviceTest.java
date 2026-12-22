@@ -405,13 +405,13 @@ class OptInAdviceTest {
     InMemoryMetricReader reader = InMemoryMetricReader.create();
     SdkMeterProviderBuilder providerBuilder =
         SdkMeterProvider.builder().registerMetricReader(reader);
-    providerBuilder.registerStream(
+    providerBuilder.registerView(
         InstrumentSelector.builder().setName("opt_in_*").build(),
         StreamConfig.builder().setDescription("composed description").build());
-    providerBuilder.registerStream(
+    providerBuilder.registerView(
         InstrumentSelector.builder().setName("opt_in_*").build(),
         StreamConfig.builder().setEnabled(true).build());
-    providerBuilder.registerStream(
+    providerBuilder.registerView(
         InstrumentSelector.builder().setName("opt_in_disabled").build(),
         StreamConfig.builder().setEnabled(false).build());
     SdkMeterProviderUtil.setViewMatchingMode(providerBuilder, ViewMatchingMode.COMPOSABLE);

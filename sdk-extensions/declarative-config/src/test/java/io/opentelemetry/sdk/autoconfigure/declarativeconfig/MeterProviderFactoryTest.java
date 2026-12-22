@@ -126,7 +126,7 @@ class MeterProviderFactoryTest {
                                     .setConfig(
                                         new ExperimentalMeterConfigModel().setEnabled(true)))))
                 .setExemplarFilter(ExemplarFilterModel.ALWAYS_ON),
-            SdkMeterProviderUtil.registerStream(
+            SdkMeterProviderUtil.registerView(
                     setMeterConfigurator(
                             SdkMeterProvider.builder(),
                             ScopeConfigurator.<MeterConfig>builder()

@@ -380,7 +380,7 @@ class OpenTelemetryConfigurationFactoryTest {
                 PeriodicMetricReader.builder(
                         OtlpHttpMetricExporter.builder().setComponentLoader(context).build())
                     .build());
-    SdkMeterProviderUtil.registerStream(
+    SdkMeterProviderUtil.registerView(
         expectedMeterBuilder,
         InstrumentSelector.builder().setName("instrument-name").build(),
         StreamConfig.builder().setName("stream-name").build());

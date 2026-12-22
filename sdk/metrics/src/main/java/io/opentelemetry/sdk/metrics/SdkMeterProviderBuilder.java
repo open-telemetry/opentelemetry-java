@@ -183,10 +183,26 @@ public final class SdkMeterProviderBuilder {
     if (view.getEnabled() != null) {
       config.setEnabled(view.getEnabled());
     }
-    return registerStream(selector, config.build());
+    return registerView(selector, config.build());
   }
 
-  SdkMeterProviderBuilder registerStream(InstrumentSelector selector, StreamConfig config) {
+  /**
+   * Registers a view that applies the stream settings in {@code config} to instruments matching
+   * {@code selector}.
+   *
+   * <p>By default, matching views create independent streams. In composable mode, views with the
+   * same case-insensitive stream name combine in registration order. Unnamed views apply to every
+   * group, or form one group if no view specifies a name. Attribute filters intersect. For other
+   * settings, the last compatible value wins.
+   *
+   * <p>Omitting a setting preserves earlier values. Explicitly selecting the default aggregation
+   * resets an earlier aggregation. The legacy {@link #registerView(InstrumentSelector, View)}
+   * overload receives a view that has already filled in defaults for aggregation, attribute
+   * filtering and cardinality, so it treats those values as explicit.
+   *
+   * @return this builder
+   */
+  SdkMeterProviderBuilder registerView(InstrumentSelector selector, StreamConfig config) {
     registeredViews.add(RegisteredView.create(selector, config, SourceInfo.fromCurrentStack()));
     return this;
   }

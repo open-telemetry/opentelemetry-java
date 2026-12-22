@@ -166,17 +166,17 @@ public final class SdkMeterProviderUtil {
     return sdkMeterProviderBuilder;
   }
 
-  /** Register stream settings directly, preserving omitted properties for composition. */
-  public static SdkMeterProviderBuilder registerStream(
+  /** Registers a view using stream settings that preserve omitted properties for composition. */
+  public static SdkMeterProviderBuilder registerView(
       SdkMeterProviderBuilder builder, InstrumentSelector selector, StreamConfig config) {
     try {
       Method method =
           SdkMeterProviderBuilder.class.getDeclaredMethod(
-              "registerStream", InstrumentSelector.class, StreamConfig.class);
+              "registerView", InstrumentSelector.class, StreamConfig.class);
       method.setAccessible(true);
       method.invoke(builder, selector, config);
     } catch (NoSuchMethodException | IllegalAccessException | InvocationTargetException e) {
-      throw new IllegalStateException("Error calling registerStream on SdkMeterProviderBuilder", e);
+      throw new IllegalStateException("Error calling registerView on SdkMeterProviderBuilder", e);
     }
     return builder;
   }
