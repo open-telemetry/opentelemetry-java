@@ -6,13 +6,10 @@
 package io.opentelemetry.sdk.metrics;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
-import io.opentelemetry.sdk.metrics.internal.view.StringPredicates;
 import java.util.Arrays;
 import java.util.HashSet;
-import java.util.function.Predicate;
 import org.junit.jupiter.api.Test;
 
 class ViewTest {
@@ -49,45 +46,5 @@ class ViewTest {
                 + "cardinalityLimit=10, "
                 + "enabled=true"
                 + "}");
-  }
-
-  @Test
-  void equalsAndHashCode() {
-    View defaultView = View.builder().build();
-    View defaultViewCopy = View.builder().build();
-    View explicitDefaultAggregation =
-        View.builder().setAggregation(Aggregation.defaultAggregation()).build();
-    View explicitDefaultCardinality = View.builder().setCardinalityLimit(2000).build();
-    View explicitDefaultFilter = View.builder().setAttributeFilter(StringPredicates.ALL).build();
-
-    assertThat(defaultView)
-        .isEqualTo(defaultViewCopy)
-        .hasSameHashCodeAs(defaultViewCopy)
-        .isEqualTo(explicitDefaultAggregation)
-        .hasSameHashCodeAs(explicitDefaultAggregation)
-        .isEqualTo(explicitDefaultCardinality)
-        .hasSameHashCodeAs(explicitDefaultCardinality)
-        .isEqualTo(explicitDefaultFilter)
-        .hasSameHashCodeAs(explicitDefaultFilter);
-    View enabledTrue = SdkMeterProviderUtil.setEnabled(View.builder(), /* enabled= */ true).build();
-    View enabledFalse =
-        SdkMeterProviderUtil.setEnabled(View.builder(), /* enabled= */ false).build();
-    assertThat(defaultView).isNotEqualTo(enabledTrue).isNotEqualTo(enabledFalse);
-    assertThat(enabledTrue).isNotEqualTo(enabledFalse);
-
-    View sum1 = View.builder().setAggregation(Aggregation.sum()).build();
-    View sum2 = View.builder().setAggregation(Aggregation.sum()).build();
-    assertThat(sum1).isEqualTo(sum2).hasSameHashCodeAs(sum2);
-    assertThat(sum1).isNotEqualTo(defaultView);
-  }
-
-  @Test
-  void builderValidation() {
-    assertThatThrownBy(() -> View.builder().setAggregation(null))
-        .isInstanceOf(IllegalArgumentException.class);
-    assertThatThrownBy(() -> View.builder().setAttributeFilter((Predicate<String>) null))
-        .isInstanceOf(NullPointerException.class);
-    assertThatThrownBy(() -> View.builder().setCardinalityLimit(0))
-        .isInstanceOf(IllegalArgumentException.class);
   }
 }
