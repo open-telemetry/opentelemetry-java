@@ -258,6 +258,15 @@ class SdkDoubleHistogramTest {
   }
 
   @Test
+  @SuppressLogger(SdkDoubleHistogram.class)
+  void doubleHistogramRecord_Infinity() {
+    DoubleHistogram histogram = sdkMeter.histogramBuilder("testHistogram").build();
+    histogram.record(Double.POSITIVE_INFINITY);
+    histogram.record(Double.NEGATIVE_INFINITY);
+    assertThat(sdkMeterReader.collectAllMetrics()).hasSize(0);
+  }
+
+  @Test
   void collectMetrics_ExemplarsWithExponentialHistogram() {
     InMemoryMetricReader reader = InMemoryMetricReader.create();
     SdkMeterProvider sdkMeterProvider =

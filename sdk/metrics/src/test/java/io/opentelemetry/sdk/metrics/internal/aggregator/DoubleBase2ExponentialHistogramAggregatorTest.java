@@ -170,13 +170,17 @@ class DoubleBase2ExponentialHistogramAggregatorTest {
   @ParameterizedTest
   @EnumSource(MemoryMode.class)
   void testInvalidRecording(MemoryMode memoryMode) {
-    initialize(memoryMode);
+    aggregator =
+        new DoubleBase2ExponentialHistogramAggregator(
+            reservoirFactory, 160, 20, /* recordMinMax= */ true, memoryMode);
 
     AggregatorHandle<ExponentialHistogramPointData> aggregatorHandle = aggregator.createHandle(0);
     // Non-finite recordings should be ignored
     aggregatorHandle.recordDouble(Double.POSITIVE_INFINITY, Attributes.empty(), Context.current());
     aggregatorHandle.recordDouble(Double.NEGATIVE_INFINITY, Attributes.empty(), Context.current());
     aggregatorHandle.recordDouble(Double.NaN, Attributes.empty(), Context.current());
+    assertThat(aggregatorHandle.hasRecordedValues()).isFalse();
+    Mockito.verifyNoInteractions(reservoir);
 
     ExponentialHistogramPointData point =
         aggregatorHandle.aggregateThenMaybeReset(0, 1, Attributes.empty(), /* reset= */ true);

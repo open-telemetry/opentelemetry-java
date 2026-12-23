@@ -121,12 +121,24 @@ public abstract class AggregatorHandle<T extends PointData> {
   }
 
   public final void recordDouble(double value, Attributes attributes, Context context) {
+    if (!shouldRecordDouble(value)) {
+      return;
+    }
     throwUnsupportedIfNull(this.doubleReservoirFactory, UNSUPPORTED_DOUBLE_MESSAGE)
         .offerDoubleMeasurement(value, attributes, context);
     doRecordDouble(value);
     if (!valuesRecorded) {
       valuesRecorded = true;
     }
+  }
+
+  /**
+   * Returns {@code false} if {@code value} should be discarded before any aggregation or exemplar
+   * state is changed. Discarded values do not mark this handle as having recorded values. Accepts
+   * every value by default.
+   */
+  protected boolean shouldRecordDouble(double value) {
+    return true;
   }
 
   /**
