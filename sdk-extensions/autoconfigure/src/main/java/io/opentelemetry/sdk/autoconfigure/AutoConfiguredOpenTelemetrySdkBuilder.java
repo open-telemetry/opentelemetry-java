@@ -21,6 +21,7 @@ import io.opentelemetry.sdk.autoconfigure.spi.ConfigurationException;
 import io.opentelemetry.sdk.autoconfigure.spi.internal.AutoConfigureListener;
 import io.opentelemetry.sdk.autoconfigure.spi.internal.DefaultConfigProperties;
 import io.opentelemetry.sdk.autoconfigure.spi.traces.SdkTracerProviderConfigurer;
+import io.opentelemetry.sdk.internal.OpenTelemetrySdkBuilderUtil;
 import io.opentelemetry.sdk.logs.LogRecordProcessor;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
 import io.opentelemetry.sdk.logs.SdkLoggerProviderBuilder;
@@ -492,13 +493,14 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
 
     SdkResourceProvider resourceProvider =
         ResourceConfiguration.configureResourceProvider(config, spiHelper, resourceCustomizer);
-    Resource resource = resourceProvider.getResource();
 
     // Track any closeable resources created throughout configuration. If an exception short
     // circuits configuration, partially configured components will be closed.
     List<Closeable> closeables = new ArrayList<>();
+    closeables.add(resourceProvider);
 
     try {
+      Resource resource = resourceProvider.getResource();
       OpenTelemetrySdkBuilder sdkBuilder = OpenTelemetrySdk.builder();
 
       // The propagation system is part of the API and functions in the absence of an SDK.
@@ -508,7 +510,11 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
 
       boolean sdkEnabled = !config.getBoolean("otel.sdk.disabled", false);
       if (sdkEnabled) {
+        OpenTelemetrySdkBuilderUtil.addResourceProvider(sdkBuilder, resourceProvider);
         configureSdk(sdkBuilder, config, resourceProvider, spiHelper, closeables);
+      } else {
+        closeables.remove(resourceProvider);
+        resourceProvider.close();
       }
 
       OpenTelemetrySdk openTelemetrySdk = sdkBuilder.build();

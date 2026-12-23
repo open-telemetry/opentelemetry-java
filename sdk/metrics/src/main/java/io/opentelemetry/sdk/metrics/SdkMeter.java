@@ -36,6 +36,7 @@ import io.opentelemetry.sdk.metrics.internal.state.SdkObservableMeasurement;
 import io.opentelemetry.sdk.metrics.internal.state.SynchronousMetricStorage;
 import io.opentelemetry.sdk.metrics.internal.state.WriteableMetricStorage;
 import io.opentelemetry.sdk.metrics.internal.view.RegisteredView;
+import io.opentelemetry.sdk.resources.Resource;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -148,7 +149,8 @@ final class SdkMeter implements Meter {
   }
 
   /** Collect all metrics for the meter. */
-  Collection<MetricData> collectAll(RegisteredReader registeredReader, long epochNanos) {
+  Collection<MetricData> collectAll(
+      RegisteredReader registeredReader, Resource resource, long epochNanos) {
     List<CallbackRegistration> currentRegisteredCallbacks;
     synchronized (callbackLock) {
       currentRegisteredCallbacks = new ArrayList<>(callbackRegistrations);
@@ -168,9 +170,7 @@ final class SdkMeter implements Meter {
           Objects.requireNonNull(readerStorageRegistries.get(registeredReader)).getStorages();
       List<MetricData> result = new ArrayList<>(storages.size());
       for (MetricStorage storage : storages) {
-        MetricData current =
-            storage.collect(
-                meterProviderSharedState.getResource(), getInstrumentationScopeInfo(), epochNanos);
+        MetricData current = storage.collect(resource, getInstrumentationScopeInfo(), epochNanos);
         // Ignore if the metric data doesn't have any data points, for example when aggregation is
         // Aggregation#drop()
         if (!current.isEmpty()) {
