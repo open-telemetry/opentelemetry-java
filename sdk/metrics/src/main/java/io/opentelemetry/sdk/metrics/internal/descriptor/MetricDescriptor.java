@@ -13,8 +13,10 @@ import io.opentelemetry.sdk.metrics.internal.aggregator.AggregationUtil;
 import io.opentelemetry.sdk.metrics.internal.debug.SourceInfo;
 import io.opentelemetry.sdk.metrics.internal.view.ResolvedStream;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
+import javax.annotation.Nullable;
 import javax.annotation.concurrent.Immutable;
 
 /**
@@ -61,6 +63,7 @@ public abstract class MetricDescriptor {
             stream.getAggregation(),
             stream.getAttributeFilter(),
             stream.getCardinalityLimit(),
+            stream.getEnabled(),
             instrument);
     descriptor.viewSourceInfo.set(stream.getViewSourceInfo());
     return descriptor;
@@ -78,6 +81,11 @@ public abstract class MetricDescriptor {
   abstract Predicate<String> getAttributeFilter();
 
   abstract int getCardinalityLimit();
+
+  // Independent views with the same key predicate can apply attribute advice differently
+  // depending on whether the view was explicitly enabled.
+  @Nullable
+  abstract Boolean getEnabled();
 
   /**
    * The {@link SourceInfo} from where the view was registered. Ignored from {@link #equals(Object)}
@@ -113,6 +121,8 @@ public abstract class MetricDescriptor {
       result *= 1000003;
       result ^= getCardinalityLimit();
       result *= 1000003;
+      result ^= Objects.hashCode(getEnabled());
+      result *= 1000003;
       result ^= getSourceInstrument().hashCode();
       hashcode = result;
     }
@@ -132,6 +142,7 @@ public abstract class MetricDescriptor {
           && this.getAggregation().equals(that.getAggregation())
           && this.getAttributeFilter().equals(that.getAttributeFilter())
           && this.getCardinalityLimit() == that.getCardinalityLimit()
+          && Objects.equals(this.getEnabled(), that.getEnabled())
           && this.getSourceInstrument().equals(that.getSourceInstrument());
     }
     return false;

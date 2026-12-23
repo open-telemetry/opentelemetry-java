@@ -82,6 +82,17 @@ class MetricDescriptorTest {
                 InstrumentValueType.DOUBLE,
                 Advice.builder().setExplicitBucketBoundaries(Arrays.asList(1.0, 2.0)).build()));
     assertThat(descriptor1).isEqualTo(descriptor2).hasSameHashCodeAs(descriptor2);
+    // Explicit enablement changes how independent views apply attribute advice.
+    MetricDescriptor enabled =
+        MetricDescriptor.create(ResolvedStream.builder().setEnabled(true).build(), instrument);
+    MetricDescriptor disabled =
+        MetricDescriptor.create(ResolvedStream.builder().setEnabled(false).build(), instrument);
+    assertThat(descriptor1).isNotEqualTo(enabled).isNotEqualTo(disabled);
+    assertThat(enabled).isNotEqualTo(disabled);
+    assertThat(
+            MetricDescriptor.create(ResolvedStream.builder().setEnabled(true).build(), instrument))
+        .isEqualTo(enabled)
+        .hasSameHashCodeAs(enabled);
     // Different name overridden by view is not equal
     descriptor2 =
         MetricDescriptor.create(

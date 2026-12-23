@@ -47,6 +47,10 @@ public abstract class ResolvedStream {
 
   public abstract int getCardinalityLimit();
 
+  /** Returns the view's explicit enabled setting, or {@code null} when omitted. */
+  @Nullable
+  public abstract Boolean getEnabled();
+
   public abstract Predicate<String> getAttributeFilter();
 
   @Nullable
@@ -85,6 +89,8 @@ public abstract class ResolvedStream {
     abstract Builder setAttributeAdvice(List<AttributeKey<?>> advice);
 
     public abstract Builder setCardinalityLimit(int limit);
+
+    public abstract Builder setEnabled(boolean enabled);
 
     public abstract Builder setViewSourceInfo(SourceInfo source);
 

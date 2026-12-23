@@ -256,6 +256,9 @@ public final class ViewRegistry {
     if (config.getDescription() != null) {
       builder.setDescription(config.getDescription());
     }
+    if (enabled != null) {
+      builder.setEnabled(enabled);
+    }
     // Independent mode historically honors attribute advice only for explicitly enabled views
     // with the default filter. Composition honors advice whenever no rule specifies a filter.
     boolean useAdvice =

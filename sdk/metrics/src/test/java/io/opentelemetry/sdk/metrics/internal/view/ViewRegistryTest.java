@@ -558,7 +558,8 @@ class ViewRegistryTest {
                     InstrumentValueType.LONG,
                     Advice.builder().setOptIn(true).build()),
                 INSTRUMENTATION_SCOPE_INFO))
-        .containsExactly(ResolvedStream.builder().setDescription("enabled view").build());
+        .containsExactly(
+            ResolvedStream.builder().setDescription("enabled view").setEnabled(true).build());
 
     // OptIn instrument matching a view without enabled=true gets drop aggregation
     assertThat(
@@ -573,7 +574,10 @@ class ViewRegistryTest {
                 INSTRUMENTATION_SCOPE_INFO))
         .hasSize(1)
         .element(0)
-        .satisfies(rv -> assertThat(rv.getAggregation()).isEqualTo(Aggregation.drop()));
+        .satisfies(rv -> {
+          assertThat(rv.getAggregation()).isEqualTo(Aggregation.drop());
+          assertThat(rv.getEnabled()).isNull();
+        });
 
     // Non-OptIn instrument matching a view with enabled=false gets drop aggregation regardless of
     // view's aggregation
@@ -589,7 +593,10 @@ class ViewRegistryTest {
                 INSTRUMENTATION_SCOPE_INFO))
         .hasSize(1)
         .element(0)
-        .satisfies(rv -> assertThat(rv.getAggregation()).isEqualTo(Aggregation.drop()));
+        .satisfies(rv -> {
+          assertThat(rv.getAggregation()).isEqualTo(Aggregation.drop());
+          assertThat(rv.getEnabled()).isFalse();
+        });
 
     // Incompatible view with enabled=false still logs a warning and is ignored
     assertThat(
