@@ -90,7 +90,12 @@ public final class PeriodicMetricReaderBuilder {
     return setExporterTimeout(timeout.toNanos(), TimeUnit.NANOSECONDS);
   }
 
-  /** Sets the {@link ScheduledExecutorService} to schedule reads on. */
+  /**
+   * Sets the {@link ScheduledExecutorService} to schedule reads on.
+   *
+   * <p>The caller is responsible for managing the executor's lifecycle. Shutting down the reader
+   * cancels its scheduled task but does not shut down the executor.
+   */
   public PeriodicMetricReaderBuilder setExecutor(ScheduledExecutorService executor) {
     requireNonNull(executor, "executor");
     this.executor = executor;
@@ -124,6 +129,7 @@ public final class PeriodicMetricReaderBuilder {
         intervalNanos,
         exporterTimeoutNanos != null ? exporterTimeoutNanos : intervalNanos,
         executor,
+        this.executor == null,
         maxExportBatchSize,
         internalTelemetryVersion);
   }
