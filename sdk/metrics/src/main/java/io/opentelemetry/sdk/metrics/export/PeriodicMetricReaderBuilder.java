@@ -105,16 +105,7 @@ public final class PeriodicMetricReaderBuilder {
 
   /**
    * Sets the {@link ThreadFactory} used to create the worker thread that collects and exports
-   * metrics. If unset, defaults to a daemon thread named {@code PeriodicMetricReader-worker}.
-   *
-   * <p>The provided factory is used as-is, so it is responsible for any thread naming, daemon, or
-   * context class loader settings. It is invoked once during {@link #build()}; if it returns {@code
-   * null} or throws, construction fails.
-   *
-   * <p>Interrupting the worker thread terminates it, and the reader does not create a replacement
-   * worker.
-   *
-   * <p>Calling this method more than once overrides the previously configured factory.
+   * metrics. The provided factory is used as-is, so its thread settings are preserved.
    */
   public PeriodicMetricReaderBuilder setWorkerThreadFactory(ThreadFactory workerThreadFactory) {
     requireNonNull(workerThreadFactory, "workerThreadFactory");
