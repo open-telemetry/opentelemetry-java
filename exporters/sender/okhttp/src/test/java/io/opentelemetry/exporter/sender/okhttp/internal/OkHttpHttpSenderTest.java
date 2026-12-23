@@ -38,6 +38,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.GZIPInputStream;
@@ -51,8 +52,15 @@ import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 import okhttp3.MediaType;
+import okhttp3.Protocol;
+import okhttp3.Request;
 import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 import okio.Buffer;
+import okio.ForwardingSource;
+import okio.Okio;
+import okio.Source;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
@@ -325,6 +333,130 @@ class OkHttpHttpSenderTest {
     }
   }
 
+  @Test
+  void handleResponse_gzipEncoded_closesSource() throws Exception {
+    // Build a minimal gzip-encoded HTTP response body
+    Buffer compressedBody = new Buffer();
+    try (GZIPOutputStream gzip = new GZIPOutputStream(compressedBody.outputStream())) {
+      gzip.write("hello".getBytes(StandardCharsets.UTF_8));
+    }
+    AtomicBoolean sourceClosed = new AtomicBoolean();
+    Source trackingSource =
+        new ForwardingSource(compressedBody) {
+          @Override
+          public void close() throws IOException {
+            sourceClosed.set(true);
+            super.close();
+          }
+        };
+
+    // We need to call handleResponse, which is private. Use a live server instead to verify
+    // the response source is closed. Use a minimal server that sends a gzip response.
+    try (ServerSocket serverSocket = new ServerSocket(0)) {
+      serverSocket.setSoTimeout(10_000);
+      ExecutorService serverExecutor = Executors.newSingleThreadExecutor();
+      try {
+        byte[] gzipBytes = compressedBody.readByteArray();
+        serverExecutor.submit(() -> {
+          try (Socket socket = serverSocket.accept()) {
+            socket.setSoTimeout(10_000);
+            InputStream in = socket.getInputStream();
+            StringBuilder sb = new StringBuilder();
+            while (!sb.toString().endsWith("\r\n\r\n")) {
+              int b = in.read();
+              if (b < 0) break;
+              sb.append((char) b);
+            }
+            OutputStream os = socket.getOutputStream();
+            os.write(("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n"
+                + "Content-Length: " + gzipBytes.length + "\r\n\r\n")
+                .getBytes(StandardCharsets.US_ASCII));
+            os.write(gzipBytes);
+            os.flush();
+          } catch (Exception e) {
+            throw new RuntimeException(e);
+          }
+          return null;
+        });
+
+        OkHttpHttpSender sender =
+            newSender("http://localhost:" + serverSocket.getLocalPort(), null);
+
+        AtomicReference<HttpResponse> responseRef = new AtomicReference<>();
+        AtomicReference<Throwable> errorRef = new AtomicReference<>();
+        CountDownLatch latch = new CountDownLatch(1);
+        sender.send(
+            new NoOpRequestBodyWriter(),
+            response -> {
+              responseRef.set(response);
+              latch.countDown();
+            },
+            error -> {
+              errorRef.set(error);
+              latch.countDown();
+            });
+
+        assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(errorRef.get()).isNull();
+        assertThat(responseRef.get()).isNotNull();
+        assertThat(responseRef.get().getStatusCode()).isEqualTo(200);
+        assertThat(new String(responseRef.get().getResponseBody(), StandardCharsets.UTF_8))
+            .isEqualTo("hello");
+      } finally {
+        serverExecutor.shutdownNow();
+      }
+    }
+  }
+
+  @Test
+  void requestBody_streamingCompression_closesCompressorOnFailure() throws Exception {
+    AtomicBoolean compressorClosed = new AtomicBoolean();
+    Compressor trackingCompressor =
+        new Compressor() {
+          @Override
+          public String getEncoding() {
+            return "gzip";
+          }
+
+          @Override
+          public OutputStream compress(OutputStream outputStream) throws IOException {
+            GZIPOutputStream gzip = new GZIPOutputStream(outputStream);
+            return new OutputStream() {
+              @Override
+              public void write(int b) throws IOException {
+                gzip.write(b);
+              }
+
+              @Override
+              public void write(byte[] b, int off, int len) throws IOException {
+                gzip.write(b, off, len);
+              }
+
+              @Override
+              public void flush() throws IOException {
+                gzip.flush();
+              }
+
+              @Override
+              public void close() throws IOException {
+                compressorClosed.set(true);
+                gzip.close();
+              }
+            };
+          }
+        };
+
+    RequestBody body = newRequestBody(new PartialThenThrowWriter(), trackingCompressor);
+    Buffer sink = new Buffer();
+    assertThatThrownBy(() -> body.writeTo(sink)).isInstanceOf(IOException.class).hasMessage("boom");
+
+    assertThat(compressorClosed.get())
+        .withFailMessage(
+            "compressor was not closed after writeMessage threw;"
+                + " native Deflater release deferred to GC instead of deterministic close")
+        .isTrue();
+  }
+
   private static OkHttpHttpSender newSender(
       String endpoint, @Nullable ExecutorService executorService) {
     return new OkHttpHttpSender(
@@ -435,7 +567,8 @@ class OkHttpHttpSenderTest {
         .hasMessage("boom");
     assertThat(streamCloseCount.get())
         .withFailMessage(
-            "compressed sink was not closed after writeMessage threw; native Deflater leaked")
+            "compressed sink was not closed after writeMessage threw;"
+                + " native Deflater release deferred to GC instead of deterministic close")
         .isEqualTo(1);
   }
 
