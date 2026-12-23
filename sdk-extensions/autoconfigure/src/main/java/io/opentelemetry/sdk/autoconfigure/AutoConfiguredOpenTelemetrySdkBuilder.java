@@ -316,7 +316,7 @@ public final class AutoConfiguredOpenTelemetrySdkBuilder implements AutoConfigur
   }
 
   /**
-   * Adds a {@link BiFunction} to invoke with the default autoconfigured {@link SpanExporter} to
+   * Adds a {@link BiFunction} to invoke with the default autoconfigured {@link MetricExporter} to
    * allow customization. The return value of the {@link BiFunction} will replace the passed-in
    * argument.
    *
