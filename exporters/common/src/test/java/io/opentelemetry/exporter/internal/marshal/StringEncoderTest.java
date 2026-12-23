@@ -116,9 +116,9 @@ class StringEncoderTest {
 
   static String testUtf8(String string, int utf8Length, StringEncoder stringEncoder) {
     try (ByteArrayOutputStream outputStream = new ByteArrayOutputStream()) {
-      CodedOutputStream codedOutputStream = CodedOutputStream.newInstance(outputStream);
-      stringEncoder.writeUtf8(codedOutputStream, string, utf8Length);
-      codedOutputStream.flush();
+      try (CodedOutputStream codedOutputStream = CodedOutputStream.newInstance(outputStream)) {
+        stringEncoder.writeUtf8(codedOutputStream, string, utf8Length);
+      }
       return new String(outputStream.toByteArray(), StandardCharsets.UTF_8);
     } catch (Exception exception) {
       throw new IllegalArgumentException(exception);
