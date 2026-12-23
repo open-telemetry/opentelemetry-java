@@ -18,6 +18,7 @@ import io.opentelemetry.sdk.common.export.ProxyOptions;
 import io.opentelemetry.sdk.common.export.RetryPolicy;
 import io.opentelemetry.sdk.common.export.impl.HttpExportUtil;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.URI;
 import java.time.Duration;
 import java.util.Collections;
@@ -51,7 +52,9 @@ import okio.Buffer;
 import okio.BufferedSink;
 import okio.GzipSource;
 import okio.Okio;
+import okio.Sink;
 import okio.Source;
+import okio.Timeout;
 
 /**
  * {@link HttpSender} which is backed by OkHttp.
@@ -211,8 +214,7 @@ public final class OkHttpHttpSender implements HttpSender {
       long readUpTo =
           maxResponseBodySize == Long.MAX_VALUE ? Long.MAX_VALUE : maxResponseBodySize + 1;
       Buffer buffer = new Buffer();
-      try {
-        Source source = decompress ? new GzipSource(body.source()) : body.source();
+      try (Source source = decompress ? new GzipSource(body.source()) : body.source()) {
         while (buffer.size() <= maxResponseBodySize) {
           long n = source.read(buffer, readUpTo - buffer.size());
           if (n == -1L) {
@@ -306,12 +308,74 @@ public final class OkHttpHttpSender implements HttpSender {
     @Override
     public void writeTo(BufferedSink bufferedSink) throws IOException {
       if (compressor != null) {
+        FailureAwareSink guard = new FailureAwareSink(bufferedSink);
         BufferedSink compressedSink =
-            Okio.buffer(Okio.sink(compressor.compress(bufferedSink.outputStream())));
-        requestBodyWriter.writeMessage(compressedSink.outputStream());
-        compressedSink.close();
+            Okio.buffer(Okio.sink(compressor.compress(guard.outputStream())));
+        try {
+          requestBodyWriter.writeMessage(compressedSink.outputStream());
+          compressedSink.close();
+        } catch (IOException e) {
+          guard.discard();
+          try {
+            compressedSink.close();
+          } catch (IOException suppressed) {
+            e.addSuppressed(suppressed);
+          }
+          throw e;
+        }
       } else {
         requestBodyWriter.writeMessage(bufferedSink.outputStream());
+      }
+    }
+  }
+
+  /**
+   * A sink wrapper that streams to the delegate until {@link #discard()} is called, after which
+   * writes are silently dropped and {@link #close()} is a no-op. This prevents a partial
+   * compressed body from reaching OkHttp's request sink when serialization fails, while still
+   * allowing the compressor to be closed for deterministic native resource release.
+   */
+  private static final class FailureAwareSink extends Sink {
+    private final BufferedSink delegate;
+    private boolean discarding;
+
+    FailureAwareSink(BufferedSink delegate) {
+      this.delegate = delegate;
+    }
+
+    void discard() {
+      discarding = true;
+    }
+
+    OutputStream outputStream() {
+      return Okio.buffer(this).outputStream();
+    }
+
+    @Override
+    public void write(Buffer source, long byteCount) throws IOException {
+      if (discarding) {
+        source.skip(byteCount);
+        return;
+      }
+      delegate.write(source, byteCount);
+    }
+
+    @Override
+    public void flush() throws IOException {
+      if (!discarding) {
+        delegate.flush();
+      }
+    }
+
+    @Override
+    public Timeout timeout() {
+      return delegate.timeout();
+    }
+
+    @Override
+    public void close() throws IOException {
+      if (!discarding) {
+        delegate.flush();
       }
     }
   }

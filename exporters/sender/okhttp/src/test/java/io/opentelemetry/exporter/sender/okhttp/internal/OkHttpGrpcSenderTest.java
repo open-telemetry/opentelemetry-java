@@ -20,6 +20,8 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.ConnectException;
 import java.net.ServerSocket;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -31,7 +33,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.GZIPOutputStream;
 import javax.net.ssl.SSLContext;
 import okhttp3.Headers;
 import okhttp3.MediaType;
@@ -39,6 +43,10 @@ import okhttp3.Protocol;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
+import okio.Buffer;
+import okio.ForwardingSource;
+import okio.Okio;
+import okio.Source;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -472,6 +480,145 @@ class OkHttpGrpcSenderTest {
         .containsExactly(
             "Attempt 0 failed with retryable exception",
             "Attempt 1 failed with retryable exception");
+  }
+
+  @Test
+  void handleResponse_successfulGzip_closesGzipSource() {
+    OkHttpGrpcSender sender = createSender(Long.MAX_VALUE);
+    AtomicReference<GrpcResponse> responseRef = new AtomicReference<>();
+    AtomicBoolean bodyClosed = new AtomicBoolean();
+
+    byte[] payload = new byte[] {'o', 'k'};
+    byte[] compressed = gzipCompress(payload);
+    byte[] frame = grpcFrame(true, compressed);
+
+    ResponseBody trackingBody = trackingResponseBody(frame, GRPC_MEDIA_TYPE, bodyClosed);
+    Response response =
+        new Response.Builder()
+            .request(new Request.Builder().url("http://localhost/").build())
+            .protocol(Protocol.HTTP_2)
+            .code(200)
+            .body(trackingBody)
+            .message("OK")
+            .trailers(() -> Headers.of("grpc-status", "0"))
+            .addHeader("grpc-encoding", "gzip")
+            .build();
+
+    sender.handleResponse(response, responseRef::set);
+
+    assertThat(bodyClosed.get())
+        .withFailMessage(
+            "ResponseBody not closed; GzipSource release deferred to GC"
+                + " instead of deterministic close")
+        .isTrue();
+    assertThat(responseRef.get().getResponseMessage()).containsExactly((byte) 'o', (byte) 'k');
+  }
+
+  @Test
+  void handleResponse_readFailure_closesResponseBody() {
+    OkHttpGrpcSender sender = createSender(Long.MAX_VALUE);
+    AtomicReference<GrpcResponse> responseRef = new AtomicReference<>();
+    AtomicBoolean bodyClosed = new AtomicBoolean();
+
+    byte[] frame = grpcFrame(false, new byte[0]);
+
+    ResponseBody trackingBody = trackingResponseBody(frame, GRPC_MEDIA_TYPE, bodyClosed);
+    Response response =
+        new Response.Builder()
+            .request(new Request.Builder().url("http://localhost/").build())
+            .protocol(Protocol.HTTP_2)
+            .code(200)
+            .body(trackingBody)
+            .message("OK")
+            .trailers(() -> Headers.of("grpc-status", "0"))
+            .build();
+
+    sender.handleResponse(response, responseRef::set);
+
+    assertThat(bodyClosed.get())
+        .withFailMessage(
+            "ResponseBody not closed after read failure;"
+                + " resource release deferred to GC instead of deterministic close")
+        .isTrue();
+  }
+
+  @Test
+  void handleResponse_oversizedMessage_closesResponseBody() {
+    OkHttpGrpcSender sender = createSender(1);
+    AtomicReference<GrpcResponse> responseRef = new AtomicReference<>();
+    AtomicBoolean bodyClosed = new AtomicBoolean();
+
+    byte[] payload = new byte[] {'a', 'b', 'c'};
+    byte[] frame = grpcFrame(false, payload);
+
+    ResponseBody trackingBody = trackingResponseBody(frame, GRPC_MEDIA_TYPE, bodyClosed);
+    Response response =
+        new Response.Builder()
+            .request(new Request.Builder().url("http://localhost/").build())
+            .protocol(Protocol.HTTP_2)
+            .code(200)
+            .body(trackingBody)
+            .message("OK")
+            .trailers(() -> Headers.of("grpc-status", "0"))
+            .build();
+
+    sender.handleResponse(response, responseRef::set);
+
+    assertThat(bodyClosed.get())
+        .withFailMessage(
+            "ResponseBody not closed for oversized message;"
+                + " resource release deferred to GC instead of deterministic close")
+        .isTrue();
+    assertThat(responseRef.get().getStatusCode()).isEqualTo(GrpcStatusCode.RESOURCE_EXHAUSTED);
+  }
+
+  private static ResponseBody trackingResponseBody(
+      byte[] data, MediaType mediaType, AtomicBoolean closedFlag) {
+    return new ResponseBody() {
+      private final Buffer buf = new Buffer().write(data);
+
+      @Override
+      public MediaType contentType() {
+        return mediaType;
+      }
+
+      @Override
+      public long contentLength() {
+        return data.length;
+      }
+
+      @Override
+      public okio.BufferedSource source() {
+        return Okio.buffer(
+            new ForwardingSource(buf) {
+              @Override
+              public void close() throws IOException {
+                closedFlag.set(true);
+                super.close();
+              }
+            });
+      }
+    };
+  }
+
+  private static byte[] grpcFrame(boolean compressed, byte[] payload) {
+    ByteBuffer buf = ByteBuffer.allocate(5 + payload.length).order(ByteOrder.BIG_ENDIAN);
+    buf.put((byte) (compressed ? 1 : 0));
+    buf.putInt(payload.length);
+    buf.put(payload);
+    return buf.array();
+  }
+
+  private static byte[] gzipCompress(byte[] data) {
+    try {
+      Buffer buffer = new Buffer();
+      try (GZIPOutputStream gzip = new GZIPOutputStream(buffer.outputStream())) {
+        gzip.write(data);
+      }
+      return buffer.readByteArray();
+    } catch (IOException e) {
+      throw new AssertionError(e);
+    }
   }
 
   /** Simple test marshaler for testing purposes. */
