@@ -43,6 +43,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -110,6 +111,31 @@ class PeriodicMetricReaderTest {
     reader.register(collectionRegistration);
 
     verify(scheduler, times(1)).scheduleAtFixedRate(any(), anyLong(), anyLong(), any());
+  }
+
+  @Test
+  void workerThreadFactory() {
+    ThreadFactory threadFactory =
+        spy(
+            new ThreadFactory() {
+              @Override
+              public Thread newThread(Runnable runnable) {
+                Thread thread = new Thread(runnable);
+                thread.setDaemon(true);
+                return thread;
+              }
+            });
+
+    when(metricExporter.flush()).thenReturn(CompletableResultCode.ofSuccess());
+    when(metricExporter.shutdown()).thenReturn(CompletableResultCode.ofSuccess());
+    PeriodicMetricReader reader =
+        PeriodicMetricReader.builder(metricExporter).setWorkerThreadFactory(threadFactory).build();
+    try {
+      reader.register(CollectionRegistration.noop());
+      verify(threadFactory).newThread(any(Runnable.class));
+    } finally {
+      reader.shutdown();
+    }
   }
 
   @Test
@@ -470,6 +496,10 @@ class PeriodicMetricReaderTest {
     assertThatThrownBy(() -> PeriodicMetricReader.builder(metricExporter).setExecutor(null))
         .isInstanceOf(NullPointerException.class)
         .hasMessage("executor");
+    assertThatThrownBy(
+            () -> PeriodicMetricReader.builder(metricExporter).setWorkerThreadFactory(null))
+        .isInstanceOf(NullPointerException.class)
+        .hasMessage("workerThreadFactory");
   }
 
   @Test
