@@ -131,6 +131,7 @@ class PeriodicMetricReaderTest {
     PeriodicMetricReader reader =
         PeriodicMetricReader.builder(metricExporter).setWorkerThreadFactory(threadFactory).build();
     try {
+      reader.register(CollectionRegistration.noop());
       verify(threadFactory).newThread(any(Runnable.class));
     } finally {
       reader.shutdown();
