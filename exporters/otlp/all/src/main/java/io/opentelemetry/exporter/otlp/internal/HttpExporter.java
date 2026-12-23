@@ -76,14 +76,18 @@ public final class HttpExporter {
     MessageWriter messageWriter =
         exportAsJson ? exportRequest.toJsonMessageWriter() : exportRequest.toBinaryMessageWriter();
 
-    long requestBodySize;
-    try {
-      requestBodySize = getRequestBodySize(messageWriter);
-    } catch (IOException e) {
-      return failRequestBodySizeComputation(metricRecording, e);
-    }
-    if (requestBodySize > maxRequestBodySize) {
-      return failRequestTooLarge(metricRecording, requestBodySize);
+    // Long.MAX_VALUE disables the limit. Skip the size check then, since counting a JSON body
+    // serializes it an extra time.
+    if (maxRequestBodySize != Long.MAX_VALUE) {
+      long requestBodySize;
+      try {
+        requestBodySize = getRequestBodySize(messageWriter);
+      } catch (IOException e) {
+        return failRequestBodySizeComputation(metricRecording, e);
+      }
+      if (requestBodySize > maxRequestBodySize) {
+        return failRequestTooLarge(metricRecording, requestBodySize);
+      }
     }
 
     CompletableResultCode result = new CompletableResultCode();

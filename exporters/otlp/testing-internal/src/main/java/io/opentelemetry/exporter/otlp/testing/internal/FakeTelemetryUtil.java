@@ -86,6 +86,7 @@ public class FakeTelemetryUtil {
         .setInstrumentationScopeInfo(SCOPE_INFO)
         .setBody("log body")
         .setAttributes(Attributes.builder().put("key", "value").build())
+        .setTotalAttributeCount(1)
         .setSeverity(Severity.INFO)
         .setSeverityText(Severity.INFO.name())
         .setTimestamp(Instant.now())
