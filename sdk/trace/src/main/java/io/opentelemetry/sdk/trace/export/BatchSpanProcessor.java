@@ -25,6 +25,8 @@ import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -196,6 +198,9 @@ public final class BatchSpanProcessor implements SpanProcessor {
     private final AtomicReference<CompletableResultCode> flushRequested = new AtomicReference<>();
     private final AtomicBoolean isShutdown = new AtomicBoolean(false);
     private volatile boolean continueWork = true;
+    private final ExecutorService exportExecutor;
+    // Only the worker submits exports. The export thread clears this when export() returns.
+    private volatile boolean exportInProgress;
     private final ArrayList<SpanData> batch;
     private final long maxQueueSize;
     private final AtomicInteger droppedSpanCount = new AtomicInteger(0);
@@ -215,6 +220,8 @@ public final class BatchSpanProcessor implements SpanProcessor {
       this.exporterTimeoutNanos = exporterTimeoutNanos;
       this.queue = queue;
       this.signal = new ArrayBlockingQueue<>(1);
+      this.exportExecutor =
+          Executors.newSingleThreadExecutor(DaemonThreadFactory.create("bsp-export"));
 
       spanProcessorInstrumentation =
           SpanProcessorInstrumentation.get(
@@ -306,6 +313,7 @@ public final class BatchSpanProcessor implements SpanProcessor {
       CompletableResultCode flushResult = forceFlush();
       flushResult.whenComplete(() -> {
         continueWork = false;
+        exportExecutor.shutdownNow();
         CompletableResultCode shutdownResult = spanExporter.shutdown();
         shutdownResult.whenComplete(() -> {
           if (!flushResult.isSuccess() || !shutdownResult.isSuccess()) {
@@ -349,14 +357,55 @@ public final class BatchSpanProcessor implements SpanProcessor {
                 + ")");
       }
 
+      // A timed-out synchronous call may still be blocked. Drop subsequent batches instead of
+      // queuing them behind it, so they cannot run after their deadline or after shutdown.
+      if (exportInProgress || !continueWork) {
+        logger.log(Level.FINE, "Dropping batch because the exporter is busy or shut down");
+        batch.clear();
+        return;
+      }
+
+      // Copy the batch for the export task since we clear the batch immediately
+      List<SpanData> spansToExport = Collections.unmodifiableList(new ArrayList<>(batch));
+
       try {
         // We always increment for every export invocation, so we increment before the export call
         // to make sure thrown errors don't affect it.
         spanProcessorInstrumentation.finishSpans(batch.size());
-        CompletableResultCode result = spanExporter.export(Collections.unmodifiableList(batch));
+
+        // Run export on a separate thread so the timeout can be enforced
+        CompletableResultCode result = new CompletableResultCode();
+        exportInProgress = true;
+        exportExecutor.execute(() -> {
+          try {
+            CompletableResultCode exportResult;
+            try {
+              if (!continueWork) {
+                result.fail();
+                return;
+              }
+              exportResult = spanExporter.export(spansToExport);
+            } finally {
+              exportInProgress = false;
+            }
+            exportResult.whenComplete(() -> {
+              if (exportResult.isSuccess()) {
+                result.succeed();
+              } else {
+                result.fail();
+              }
+            });
+          } catch (Throwable t) {
+            result.fail();
+            ThrowableUtil.propagateIfFatal(t);
+            logger.log(Level.WARNING, "Exporter threw an Exception", t);
+          }
+        });
+
+        // Wait for the export to complete with timeout
         result.join(exporterTimeoutNanos, TimeUnit.NANOSECONDS);
         if (!result.isSuccess()) {
-          logger.log(Level.FINE, "Exporter failed");
+          logger.log(Level.FINE, "Exporter failed or timed out");
         }
       } catch (Throwable t) {
         ThrowableUtil.propagateIfFatal(t);
