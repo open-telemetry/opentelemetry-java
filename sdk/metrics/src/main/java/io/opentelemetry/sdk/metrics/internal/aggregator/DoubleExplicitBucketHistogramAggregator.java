@@ -6,6 +6,7 @@
 package io.opentelemetry.sdk.metrics.internal.aggregator;
 
 import io.opentelemetry.api.common.Attributes;
+import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.InstrumentationScopeInfo;
 import io.opentelemetry.sdk.common.export.MemoryMode;
@@ -31,6 +32,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongFieldUpdater;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import javax.annotation.Nullable;
 
 /**
@@ -41,6 +44,10 @@ import javax.annotation.Nullable;
  */
 public final class DoubleExplicitBucketHistogramAggregator
     implements Aggregator<HistogramPointData> {
+  private static final ThrottlingLogger logger =
+      ThrottlingLogger.create(
+          Logger.getLogger(DoubleExplicitBucketHistogramAggregator.class.getName()));
+
   private final double[] boundaries;
   private final boolean recordMinMax;
   private final MemoryMode memoryMode;
@@ -195,7 +202,12 @@ public final class DoubleExplicitBucketHistogramAggregator
     @Override
     protected boolean shouldRecordDouble(double value) {
       // Discard NaN and infinity so they cannot contaminate the sum, min, max, or exemplars.
-      return Double.isFinite(value);
+      if (!Double.isFinite(value)) {
+        logger.log(
+            Level.WARNING, "Histogram aggregator discarded non-finite measurement: " + value);
+        return false;
+      }
+      return true;
     }
 
     @Override
