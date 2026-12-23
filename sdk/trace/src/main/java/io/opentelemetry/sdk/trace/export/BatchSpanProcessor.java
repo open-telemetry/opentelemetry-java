@@ -132,6 +132,13 @@ public final class BatchSpanProcessor implements SpanProcessor {
 
   @Override
   public CompletableResultCode forceFlush() {
+    // Once shutdown has flipped the worker's isShutdown the worker thread is on its way out
+    // (or already exited). A fresh forceFlush would install a flushRequested that nothing is
+    // left to complete, and callers blocking on the returned result would wait forever.
+    // Mirror the no-op success behavior already used by the shutdown re-entry guard.
+    if (worker.isShutdown.get()) {
+      return CompletableResultCode.ofSuccess();
+    }
     return worker.forceFlush();
   }
 
@@ -244,28 +251,38 @@ public final class BatchSpanProcessor implements SpanProcessor {
     public void run() {
       updateNextExportTime();
 
-      while (continueWork) {
-        if (flushRequested.get() != null) {
-          flush();
-        }
-        drain(maxExportBatchSize - batch.size());
-
-        if (batch.size() >= maxExportBatchSize || System.nanoTime() >= nextExportTime) {
-          exportCurrentBatch();
-          updateNextExportTime();
-        }
-        if (queue.isEmpty()) {
-          try {
-            long pollWaitTime = nextExportTime - System.nanoTime();
-            if (pollWaitTime > 0) {
-              spansNeeded.set(maxExportBatchSize - batch.size());
-              signal.poll(pollWaitTime, TimeUnit.NANOSECONDS);
-              spansNeeded.set(Integer.MAX_VALUE);
-            }
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return;
+      try {
+        while (continueWork) {
+          if (flushRequested.get() != null) {
+            flush();
           }
+          drain(maxExportBatchSize - batch.size());
+
+          if (batch.size() >= maxExportBatchSize || System.nanoTime() >= nextExportTime) {
+            exportCurrentBatch();
+            updateNextExportTime();
+          }
+          if (queue.isEmpty()) {
+            try {
+              long pollWaitTime = nextExportTime - System.nanoTime();
+              if (pollWaitTime > 0) {
+                spansNeeded.set(maxExportBatchSize - batch.size());
+                signal.poll(pollWaitTime, TimeUnit.NANOSECONDS);
+                spansNeeded.set(Integer.MAX_VALUE);
+              }
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+              return;
+            }
+          }
+        }
+      } finally {
+        // Complete any flushRequested that was installed after the loop's last check
+        // (or during an InterruptedException exit). Without this, a forceFlush() that
+        // raced with shutdown() would return a result that no worker can ever complete.
+        CompletableResultCode orphanedFlush = flushRequested.getAndSet(null);
+        if (orphanedFlush != null && !orphanedFlush.isDone()) {
+          orphanedFlush.succeed();
         }
       }
     }
@@ -321,14 +338,19 @@ public final class BatchSpanProcessor implements SpanProcessor {
 
     private CompletableResultCode forceFlush() {
       CompletableResultCode flushResult = new CompletableResultCode();
-      // we set the atomic here to trigger the worker loop to do a flush of the entire queue.
       if (flushRequested.compareAndSet(null, flushResult)) {
         signal.offer(true);
+        if (!continueWork) {
+          // The worker loop has exited (or is about to). The finally block may have already
+          // run, so this flushRequested would never be completed. Succeed it here and clear
+          // the slot so callers do not block forever.
+          if (flushRequested.compareAndSet(flushResult, null)) {
+            flushResult.succeed();
+          }
+          return flushResult;
+        }
       }
       CompletableResultCode possibleResult = flushRequested.get();
-      // there's a race here where the flush happening in the worker loop could complete before we
-      // get what's in the atomic. In that case, just return success, since we know it succeeded in
-      // the interim.
       return possibleResult == null ? CompletableResultCode.ofSuccess() : possibleResult;
     }
 
