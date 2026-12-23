@@ -3,11 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package io.opentelemetry.sdk.common.internal;
+package io.opentelemetry.common.impl;
 
 /**
- * This class is internal and is hence not for public use. Its APIs are unstable and can change at
- * any time.
+ * {@link Throwable} utilities.
+ *
+ * <p>This class is not intended for use by application developers. Its API is stable and will not
+ * be changed or removed in a backwards-incompatible manner.
  */
 public final class ThrowableUtil {
 
@@ -15,6 +17,8 @@ public final class ThrowableUtil {
    * Throw the {@link Throwable} if fatal.
    *
    * <p>Taken from RxJava throwIfFatal, which was taken from scala.
+   *
+   * @param t the throwable to check
    */
   public static void propagateIfFatal(Throwable t) {
     if (t instanceof VirtualMachineError) {

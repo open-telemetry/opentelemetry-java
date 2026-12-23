@@ -5,9 +5,9 @@
 
 package io.opentelemetry.sdk.logs.export;
 
+import io.opentelemetry.common.impl.ThrowableUtil;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.CompletableResultCode;
-import io.opentelemetry.sdk.common.internal.ThrowableUtil;
 import io.opentelemetry.sdk.logs.data.LogRecordData;
 import io.opentelemetry.sdk.logs.internal.GuardedLogger;
 import java.util.ArrayList;
