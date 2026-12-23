@@ -9,6 +9,7 @@ import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.exporter.otlp.http.trace.OtlpHttpSpanExporter;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
+import java.time.Duration;
 import java.util.concurrent.ExecutorService;
 
 /**
@@ -27,10 +28,14 @@ public final class ClassLoaderCollectionApp {
   private ClassLoaderCollectionApp() {}
 
   public static void run(String endpoint, ExecutorService executorService) {
+    // Use a short call timeout: OkHttp's AsyncTimeout watchdog keeps the last scheduled call
+    // timeout (and through it the RealCall, request body, and application classes) reachable
+    // until the call timeout elapses. The default 10s timeout would race the GC assertion below.
     OtlpHttpSpanExporter exporter =
         OtlpHttpSpanExporter.builder()
             .setEndpoint(endpoint)
             .setExecutorService(executorService)
+            .setTimeout(Duration.ofSeconds(2))
             .build();
     SdkTracerProvider tracerProvider =
         SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exporter)).build();
