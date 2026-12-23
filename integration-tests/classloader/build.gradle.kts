@@ -9,6 +9,7 @@ otelJava.osgiEnabled.set(false)
 
 dependencies {
   testImplementation(project(":exporters:otlp:all"))
+  testImplementation("com.squareup.okhttp3:okhttp")
 
   testImplementation("com.google.guava:guava-testlib")
   testImplementation("com.linecorp.armeria:armeria-junit5")

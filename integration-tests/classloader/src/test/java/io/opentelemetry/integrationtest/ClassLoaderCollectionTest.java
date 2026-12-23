@@ -20,6 +20,7 @@ import java.io.File;
 import java.lang.ref.WeakReference;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -29,6 +30,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -74,6 +79,26 @@ class ClassLoaderCollectionTest {
         }
       };
 
+  /**
+   * Creates OkHttp's shared TaskRunner and Okio watchdog threads before the application runs so
+   * they are created by the test class loader. On Java 8-17 a new thread captures the protection
+   * domains of the classes on the creating thread's stack; if these long-lived threads were first
+   * created by application-loaded code, they would retain the application class loader.
+   */
+  @BeforeAll
+  static void warmUpHttpClient() throws Exception {
+    OkHttpClient client = new OkHttpClient.Builder().callTimeout(Duration.ofSeconds(2)).build();
+    try (Response response =
+        client
+            .newCall(
+                new Request.Builder()
+                    .url("http://localhost:" + server.httpPort() + "/v1/traces")
+                    .build())
+            .execute()) {
+      assertThat(response.code()).isEqualTo(200);
+    }
+  }
+
   @BeforeEach
   void reset() {
     receivedRequest.set(null);
@@ -90,6 +115,9 @@ class ClassLoaderCollectionTest {
           thread.setDaemon(true);
           return thread;
         });
+    // Create the executor thread before running the application so it also captures the test
+    // class loader's protection domains rather than the application's.
+    exporterExecutor.submit(() -> {}).get();
     AtomicReference<WeakReference<ClassLoader>> loaderReference = new AtomicReference<>();
     AtomicReference<Throwable> appFailure = new AtomicReference<>();
     CountDownLatch appFinished = new CountDownLatch(1);
