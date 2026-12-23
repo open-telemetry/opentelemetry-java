@@ -12,7 +12,6 @@ import io.opentelemetry.sdk.metrics.InstrumentValueType;
 import io.opentelemetry.sdk.metrics.internal.aggregator.AggregationUtil;
 import io.opentelemetry.sdk.metrics.internal.debug.SourceInfo;
 import io.opentelemetry.sdk.metrics.internal.view.ResolvedStream;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
@@ -53,13 +52,10 @@ public abstract class MetricDescriptor {
 
   /** Construct the metric identity from the resolved settings, excluding diagnostic source info. */
   public static MetricDescriptor create(ResolvedStream stream, InstrumentDescriptor instrument) {
-    String name = stream.getName() == null ? instrument.getName() : stream.getName();
-    String description =
-        stream.getDescription() == null ? instrument.getDescription() : stream.getDescription();
     MetricDescriptor descriptor =
         new AutoValue_MetricDescriptor(
-            name,
-            description,
+            stream.getName(),
+            stream.getDescription(),
             stream.getAggregation(),
             stream.getAttributeFilter(),
             stream.getCardinalityLimit(),
@@ -71,9 +67,22 @@ public abstract class MetricDescriptor {
 
   MetricDescriptor() {}
 
-  public abstract String getName();
+  // Preserve explicit overrides for storage identity, even when they match the instrument.
+  @Nullable
+  abstract String getNameOverride();
 
-  public abstract String getDescription();
+  @Nullable
+  abstract String getDescriptionOverride();
+
+  public final String getName() {
+    String name = getNameOverride();
+    return name == null ? getSourceInstrument().getName() : name;
+  }
+
+  public final String getDescription() {
+    String description = getDescriptionOverride();
+    return description == null ? getSourceInstrument().getDescription() : description;
+  }
 
   public abstract Aggregation getAggregation();
 
@@ -104,16 +113,16 @@ public abstract class MetricDescriptor {
     return AggregationUtil.aggregationName(getAggregation());
   }
 
-  /** Uses case-insensitive version of {@link #getName()}. */
+  /** Instrument names are case-insensitive. Explicit view overrides retain their exact values. */
   @Override
   public final int hashCode() {
     int result = hashcode;
     if (result == 0) {
       result = 1;
       result *= 1000003;
-      result ^= getName().toLowerCase(Locale.ROOT).hashCode();
+      result ^= Objects.hashCode(getNameOverride());
       result *= 1000003;
-      result ^= getDescription().hashCode();
+      result ^= Objects.hashCode(getDescriptionOverride());
       result *= 1000003;
       result ^= getAggregation().hashCode();
       result *= 1000003;
@@ -129,7 +138,7 @@ public abstract class MetricDescriptor {
     return result;
   }
 
-  /** Uses case-insensitive version of {@link #getName()}. */
+  /** Instrument names are case-insensitive. Explicit view overrides retain their exact values. */
   @Override
   public final boolean equals(Object o) {
     if (o == this) {
@@ -137,8 +146,8 @@ public abstract class MetricDescriptor {
     }
     if (o instanceof MetricDescriptor) {
       MetricDescriptor that = (MetricDescriptor) o;
-      return this.getName().equalsIgnoreCase(that.getName())
-          && this.getDescription().equals(that.getDescription())
+      return Objects.equals(getNameOverride(), that.getNameOverride())
+          && Objects.equals(getDescriptionOverride(), that.getDescriptionOverride())
           && this.getAggregation().equals(that.getAggregation())
           && this.getAttributeFilter().equals(that.getAttributeFilter())
           && this.getCardinalityLimit() == that.getCardinalityLimit()

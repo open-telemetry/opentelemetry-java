@@ -31,8 +31,12 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Locale;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.slf4j.event.Level;
 
 @SuppressLogger(MetricStorageRegistry.class)
@@ -597,6 +601,40 @@ class SdkMeterTest {
             assertThat(metric.getLongSumData().getPoints().iterator().next().getValue())
                 .isEqualTo(1);
           });
+    }
+  }
+
+  private static Stream<Arguments> independentOverrides() {
+    View plain = View.builder().build();
+    View named = View.builder().setName("requests").build();
+    return Stream.of(
+        Arguments.argumentSet("explicit instrument name", plain, named),
+        Arguments.argumentSet(
+            "explicit instrument description",
+            plain,
+            View.builder().setDescription("count").build()),
+        Arguments.argumentSet(
+            "case-only names", named, View.builder().setName("REQUESTS").build()));
+  }
+
+  @ParameterizedTest
+  @MethodSource("independentOverrides")
+  void independentOverridesKeepSeparateStorage(View first, View second) {
+    InMemoryMetricReader reader = InMemoryMetricReader.create();
+    InstrumentSelector selector = InstrumentSelector.builder().setName("requests").build();
+    try (SdkMeterProvider provider =
+        SdkMeterProvider.builder()
+            .registerView(selector, first)
+            .registerView(selector, second)
+            .registerMetricReader(reader)
+            .build()) {
+      provider.get("test").counterBuilder("requests").setDescription("count").build().add(1);
+      assertThat(reader.collectAllMetrics())
+          .hasSize(2)
+          .allSatisfy(metric ->
+              assertThat(metric.getLongSumData().getPoints())
+                  .extracting(LongPointData::getValue)
+                  .containsExactly(1L));
     }
   }
 }
