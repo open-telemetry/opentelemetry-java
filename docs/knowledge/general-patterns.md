@@ -47,21 +47,18 @@ In general, order class members as follows:
 
 ## Class-loader retention
 
-Components may cache state in `ThreadLocal`s on threads owned by the application, and those threads
-can outlive the application class loader that configured the SDK. After components are closed and
-their work has completed, caches and thread-local state on caller-owned threads must not prevent
-application class-loader collection.
+After components shut down and in-flight work completes, OpenTelemetry must not leave references on
+surviving threads or in shared state that prevent application class-loader collection.
 
-- Evaluate the complete retained object graph, not just the cached value's declared type. Caching
-  primitive arrays is safe; caching an object that transitively references `Class`, `Method`, or
-  other application-loaded types is not.
-- Prefer caching bootstrap-loaded values, such as `byte[]`, over encoder or buffer objects.
-- Clean up cached state on both success and failure paths.
-- Changes that introduce or modify long-lived caches should consider class-loader retention and
-  extend the relevant regression tests. `ClassLoaderCollectionTest` in
-  [`integration-tests/otlp`](../../integration-tests/otlp/src/test/java/io/opentelemetry/integrationtest/ClassLoaderCollectionTest.java)
-  is the reference test: it runs the SDK and an OTLP exporter from an isolated class loader, keeps
-  the exporting thread alive after shutdown, and asserts that the class loader is collected.
+For example, `CodedOutputStream` previously cached an encoder in a thread-local. The encoder's class
+and its last output stream could retain application class loaders. Caching only its byte buffer
+avoids those references. A JDK collection is not automatically safe: its contents may still retain
+application-loaded objects.
+
+Changes affecting retained state should extend
+[`ClassLoaderCollectionTest`](../../integration-tests/classloader/src/test/java/io/opentelemetry/integrationtest/ClassLoaderCollectionTest.java)
+in [`integration-tests/classloader`](../../integration-tests/classloader), keeping host-owned
+threads alive after application shutdown.
 
 ## Dedicated lock objects
 

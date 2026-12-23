@@ -15,8 +15,6 @@ dependencies {
 
   compileOnly("com.google.errorprone:error_prone_annotations")
 
-  testImplementation("com.google.guava:guava-testlib")
-
   implementation("com.linecorp.armeria:armeria-grpc-protocol")
   implementation("com.linecorp.armeria:armeria-junit5")
   implementation("io.opentelemetry.proto:opentelemetry-proto")
