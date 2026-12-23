@@ -9,6 +9,7 @@ import static io.opentelemetry.api.common.AttributeKey.stringKey;
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.assertThat;
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.equalTo;
 import static java.util.Arrays.asList;
+import static java.util.Collections.singletonList;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import io.opentelemetry.api.common.AttributeKey;
@@ -37,6 +38,8 @@ import io.opentelemetry.api.metrics.LongHistogram;
 import io.opentelemetry.api.metrics.LongHistogramBuilder;
 import io.opentelemetry.api.metrics.LongUpDownCounter;
 import io.opentelemetry.api.metrics.LongUpDownCounterBuilder;
+import io.opentelemetry.internal.testing.slf4j.SuppressLogger;
+import io.opentelemetry.sdk.metrics.internal.state.MetricStorageRegistry;
 import io.opentelemetry.sdk.testing.assertj.AbstractPointAssert;
 import io.opentelemetry.sdk.testing.assertj.DoublePointAssert;
 import io.opentelemetry.sdk.testing.assertj.HistogramPointAssert;
@@ -53,6 +56,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.ArgumentsProvider;
 import org.junit.jupiter.params.provider.ArgumentsSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.support.ParameterDeclarations;
 
 class AttributesAdviceTest {
@@ -135,6 +139,45 @@ class AttributesAdviceTest {
                 point ->
                     point.hasAttributesSatisfyingExactly(
                         equalTo(stringKey("key2"), "2"), equalTo(stringKey("key3"), "3"))));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  @SuppressLogger(MetricStorageRegistry.class)
+  void independentViewsCountOncePerFilter(boolean enabledFirst) {
+    InstrumentSelector selector = InstrumentSelector.builder().setName("http.requests").build();
+    View all = View.builder().build();
+    View advised = View.builder().setEnabled(true).build();
+    InMemoryMetricReader reader = InMemoryMetricReader.create();
+    meterProvider =
+        SdkMeterProvider.builder()
+            .registerMetricReader(reader)
+            .registerView(selector, enabledFirst ? advised : all)
+            .registerView(selector, enabledFirst ? all : advised)
+            .build();
+
+    AttributeKey<String> route = stringKey("http.route");
+    LongCounter counter =
+        ((ExtendedLongCounterBuilder) meterProvider.get("test").counterBuilder("http.requests"))
+            .setAttributesAdvice(singletonList(route))
+            .build();
+    Attributes routeOnly = Attributes.of(route, "/orders");
+    Attributes attributes = routeOnly.toBuilder().put("region", "eu").build();
+    counter.add(1, attributes);
+
+    // Only the explicitly enabled view honors advice. Shared storage would count the request twice.
+    assertThat(reader.collectAllMetrics())
+        .satisfiesExactlyInAnyOrder(
+            metric ->
+                assertThat(metric)
+                    .hasLongSumSatisfying(sum ->
+                        sum.hasPointsSatisfying(
+                            point -> point.hasValue(1).hasAttributes(attributes))),
+            metric ->
+                assertThat(metric)
+                    .hasLongSumSatisfying(sum ->
+                        sum.hasPointsSatisfying(
+                            point -> point.hasValue(1).hasAttributes(routeOnly))));
   }
 
   @ParameterizedTest

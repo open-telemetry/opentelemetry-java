@@ -8,9 +8,12 @@ package io.opentelemetry.sdk.metrics.internal;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.sdk.common.InstrumentationScopeInfo;
 import io.opentelemetry.sdk.common.internal.ScopeConfigurator;
+import io.opentelemetry.sdk.metrics.InstrumentSelector;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.metrics.SdkMeterProviderBuilder;
 import io.opentelemetry.sdk.metrics.ViewBuilder;
+import io.opentelemetry.sdk.metrics.internal.view.StreamConfig;
+import io.opentelemetry.sdk.metrics.internal.view.ViewMatchingMode;
 import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -145,5 +148,36 @@ public final class SdkMeterProviderUtil {
           "Error calling setContextScopedAttributesFilter on SdkMeterProviderBuilder", e);
     }
     return sdkMeterProviderBuilder;
+  }
+
+  /** Reflectively set the {@link ViewMatchingMode} on the {@link SdkMeterProviderBuilder}. */
+  public static SdkMeterProviderBuilder setViewMatchingMode(
+      SdkMeterProviderBuilder sdkMeterProviderBuilder, ViewMatchingMode viewMatchingMode) {
+    try {
+      Method method =
+          SdkMeterProviderBuilder.class.getDeclaredMethod(
+              "setViewMatchingMode", ViewMatchingMode.class);
+      method.setAccessible(true);
+      method.invoke(sdkMeterProviderBuilder, viewMatchingMode);
+    } catch (NoSuchMethodException | IllegalAccessException | InvocationTargetException e) {
+      throw new IllegalStateException(
+          "Error calling setViewMatchingMode on SdkMeterProviderBuilder", e);
+    }
+    return sdkMeterProviderBuilder;
+  }
+
+  /** Registers a view using stream settings that preserve omitted properties for composition. */
+  public static SdkMeterProviderBuilder registerView(
+      SdkMeterProviderBuilder builder, InstrumentSelector selector, StreamConfig config) {
+    try {
+      Method method =
+          SdkMeterProviderBuilder.class.getDeclaredMethod(
+              "registerView", InstrumentSelector.class, StreamConfig.class);
+      method.setAccessible(true);
+      method.invoke(builder, selector, config);
+    } catch (NoSuchMethodException | IllegalAccessException | InvocationTargetException e) {
+      throw new IllegalStateException("Error calling registerView on SdkMeterProviderBuilder", e);
+    }
+    return builder;
   }
 }

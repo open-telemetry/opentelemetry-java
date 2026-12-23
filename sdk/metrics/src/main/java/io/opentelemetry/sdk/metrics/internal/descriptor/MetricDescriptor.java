@@ -9,11 +9,13 @@ import com.google.auto.value.AutoValue;
 import io.opentelemetry.sdk.metrics.Aggregation;
 import io.opentelemetry.sdk.metrics.InstrumentType;
 import io.opentelemetry.sdk.metrics.InstrumentValueType;
-import io.opentelemetry.sdk.metrics.View;
 import io.opentelemetry.sdk.metrics.internal.aggregator.AggregationUtil;
 import io.opentelemetry.sdk.metrics.internal.debug.SourceInfo;
-import java.util.Locale;
+import io.opentelemetry.sdk.metrics.internal.view.ResolvedStream;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
+import javax.annotation.Nullable;
 import javax.annotation.concurrent.Immutable;
 
 /**
@@ -38,8 +40,7 @@ public abstract class MetricDescriptor {
    */
   public static MetricDescriptor create(String name, String description, String unit) {
     return create(
-        View.builder().build(),
-        SourceInfo.fromCurrentStack(),
+        ResolvedStream.builder().setViewSourceInfo(SourceInfo.fromCurrentStack()).build(),
         InstrumentDescriptor.create(
             name,
             description,
@@ -49,34 +50,51 @@ public abstract class MetricDescriptor {
             Advice.empty()));
   }
 
-  /** Constructs a metric descriptor for a given View + instrument. */
-  public static MetricDescriptor create(
-      View view, SourceInfo viewSourceInfo, InstrumentDescriptor instrument) {
-    String name = (view.getName() == null) ? instrument.getName() : view.getName();
-    String description =
-        (view.getDescription() == null) ? instrument.getDescription() : view.getDescription();
-    MetricDescriptor metricDescriptor =
-        new AutoValue_MetricDescriptor(name, description, view, instrument);
-    metricDescriptor.viewSourceInfo.set(viewSourceInfo);
-    return metricDescriptor;
+  /** Construct the metric identity from the resolved settings, excluding diagnostic source info. */
+  public static MetricDescriptor create(ResolvedStream stream, InstrumentDescriptor instrument) {
+    MetricDescriptor descriptor =
+        new AutoValue_MetricDescriptor(
+            stream.getName(),
+            stream.getDescription(),
+            stream.getAggregation(),
+            stream.getAttributeFilter(),
+            stream.getCardinalityLimit(),
+            stream.getEnabled(),
+            instrument);
+    descriptor.viewSourceInfo.set(stream.getViewSourceInfo());
+    return descriptor;
   }
 
   MetricDescriptor() {}
 
-  /**
-   * The name of the descriptor, equal to {@link View#getName()} if not null, else {@link
-   * InstrumentDescriptor#getName()}.
-   */
-  public abstract String getName();
+  // Preserve explicit overrides for storage identity, even when they match the instrument.
+  @Nullable
+  abstract String getNameOverride();
 
-  /**
-   * The description of the descriptor, equal to {@link View#getDescription()} if not null, else
-   * {@link InstrumentDescriptor#getDescription()}.
-   */
-  public abstract String getDescription();
+  @Nullable
+  abstract String getDescriptionOverride();
 
-  /** The view that lead to the creation of this metric. */
-  public abstract View getView();
+  public final String getName() {
+    String name = getNameOverride();
+    return name == null ? getSourceInstrument().getName() : name;
+  }
+
+  public final String getDescription() {
+    String description = getDescriptionOverride();
+    return description == null ? getSourceInstrument().getDescription() : description;
+  }
+
+  public abstract Aggregation getAggregation();
+
+  // Compare the key predicate, not the recording function created separately for each storage.
+  abstract Predicate<String> getAttributeFilter();
+
+  abstract int getCardinalityLimit();
+
+  // Independent views with the same key predicate can apply attribute advice differently
+  // depending on whether the view was explicitly enabled.
+  @Nullable
+  abstract Boolean getEnabled();
 
   /**
    * The {@link SourceInfo} from where the view was registered. Ignored from {@link #equals(Object)}
@@ -92,21 +110,27 @@ public abstract class MetricDescriptor {
 
   /** The {@link AggregationUtil#aggregationName(Aggregation)} of the view aggregation. */
   public String getAggregationName() {
-    return AggregationUtil.aggregationName(getView().getAggregation());
+    return AggregationUtil.aggregationName(getAggregation());
   }
 
-  /** Uses case-insensitive version of {@link #getName()}. */
+  /** Instrument names are case-insensitive. Explicit view overrides retain their exact values. */
   @Override
   public final int hashCode() {
     int result = hashcode;
     if (result == 0) {
       result = 1;
       result *= 1000003;
-      result ^= getName().toLowerCase(Locale.ROOT).hashCode();
+      result ^= Objects.hashCode(getNameOverride());
       result *= 1000003;
-      result ^= getDescription().hashCode();
+      result ^= Objects.hashCode(getDescriptionOverride());
       result *= 1000003;
-      result ^= getView().hashCode();
+      result ^= getAggregation().hashCode();
+      result *= 1000003;
+      result ^= getAttributeFilter().hashCode();
+      result *= 1000003;
+      result ^= getCardinalityLimit();
+      result *= 1000003;
+      result ^= Objects.hashCode(getEnabled());
       result *= 1000003;
       result ^= getSourceInstrument().hashCode();
       hashcode = result;
@@ -114,7 +138,7 @@ public abstract class MetricDescriptor {
     return result;
   }
 
-  /** Uses case-insensitive version of {@link #getName()}. */
+  /** Instrument names are case-insensitive. Explicit view overrides retain their exact values. */
   @Override
   public final boolean equals(Object o) {
     if (o == this) {
@@ -122,9 +146,12 @@ public abstract class MetricDescriptor {
     }
     if (o instanceof MetricDescriptor) {
       MetricDescriptor that = (MetricDescriptor) o;
-      return this.getName().equalsIgnoreCase(that.getName())
-          && this.getDescription().equals(that.getDescription())
-          && this.getView().equals(that.getView())
+      return Objects.equals(getNameOverride(), that.getNameOverride())
+          && Objects.equals(getDescriptionOverride(), that.getDescriptionOverride())
+          && this.getAggregation().equals(that.getAggregation())
+          && this.getAttributeFilter().equals(that.getAttributeFilter())
+          && this.getCardinalityLimit() == that.getCardinalityLimit()
+          && Objects.equals(this.getEnabled(), that.getEnabled())
           && this.getSourceInstrument().equals(that.getSourceInstrument());
     }
     return false;

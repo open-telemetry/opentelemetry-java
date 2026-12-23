@@ -15,7 +15,7 @@ import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.ViewStreamMode
 import io.opentelemetry.sdk.common.internal.IncludeExcludePredicate;
 import io.opentelemetry.sdk.metrics.Aggregation;
 import io.opentelemetry.sdk.metrics.ExplicitBucketHistogramOptions;
-import io.opentelemetry.sdk.metrics.View;
+import io.opentelemetry.sdk.metrics.internal.view.StreamConfig;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.stream.Stream;
@@ -27,15 +27,18 @@ class ViewFactoryTest {
 
   @ParameterizedTest
   @MethodSource("createArguments")
-  void create(ViewStreamModel model, View expectedView) {
-    View view = ViewFactory.getInstance().create(model, mock(DeclarativeConfigContext.class));
+  void create(ViewStreamModel model, StreamConfig expectedView) {
+    StreamConfig view =
+        ViewFactory.getInstance().create(model, mock(DeclarativeConfigContext.class));
     assertThat(view.toString()).isEqualTo(expectedView.toString());
   }
 
   private static Stream<Arguments> createArguments() {
     return Stream.of(
         Arguments.argumentSet(
-            "defaults", new ViewStreamModel().setAttributeKeys(null), View.builder().build()),
+            "defaults",
+            new ViewStreamModel().setAttributeKeys(null),
+            StreamConfig.builder().build()),
         // https://github.com/open-telemetry/opentelemetry-java/issues/8337
         Arguments.argumentSet(
             "included only no excluded",
@@ -45,7 +48,7 @@ class ViewFactoryTest {
                         .setIncluded(
                             Arrays.asList(
                                 "url.full", "http.request.method", "http.response.status_code"))),
-            View.builder()
+            StreamConfig.builder()
                 .setAttributeFilter(
                     IncludeExcludePredicate.createPatternMatching(
                         Arrays.asList(
@@ -66,7 +69,7 @@ class ViewFactoryTest {
                         .setExplicitBucketHistogram(
                             new ExplicitBucketHistogramAggregationModel()
                                 .setBoundaries(Arrays.asList(1.0, 2.0)))),
-            View.builder()
+            StreamConfig.builder()
                 .setName("name")
                 .setDescription("description")
                 .setAttributeFilter(

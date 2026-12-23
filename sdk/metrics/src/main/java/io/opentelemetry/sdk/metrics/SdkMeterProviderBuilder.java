@@ -17,8 +17,9 @@ import io.opentelemetry.sdk.metrics.internal.MeterConfig;
 import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
 import io.opentelemetry.sdk.metrics.internal.debug.SourceInfo;
 import io.opentelemetry.sdk.metrics.internal.exemplar.ExemplarFilterInternal;
-import io.opentelemetry.sdk.metrics.internal.view.AttributesFilters;
 import io.opentelemetry.sdk.metrics.internal.view.RegisteredView;
+import io.opentelemetry.sdk.metrics.internal.view.StreamConfig;
+import io.opentelemetry.sdk.metrics.internal.view.ViewMatchingMode;
 import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import java.util.ArrayList;
@@ -52,6 +53,7 @@ public final class SdkMeterProviderBuilder {
       new IdentityHashMap<>();
   private final List<MetricProducer> metricProducers = new ArrayList<>();
   private final List<RegisteredView> registeredViews = new ArrayList<>();
+  private ViewMatchingMode viewMatchingMode = ViewMatchingMode.INDEPENDENT;
   private ExemplarFilterInternal exemplarFilter = DEFAULT_EXEMPLAR_FILTER;
   private ScopeConfiguratorBuilder<MeterConfig> meterConfiguratorBuilder =
       MeterConfig.configuratorBuilder();
@@ -165,14 +167,43 @@ public final class SdkMeterProviderBuilder {
   public SdkMeterProviderBuilder registerView(InstrumentSelector selector, View view) {
     Objects.requireNonNull(selector, "selector");
     Objects.requireNonNull(view, "view");
-    registeredViews.add(
-        RegisteredView.create(
-            selector,
-            view,
-            AttributesFilters.byKeyName(view.getAttributeFilter()),
-            view.getCardinalityLimit(),
-            SourceInfo.fromCurrentStack(),
-            view.getEnabled()));
+    // Legacy views have already applied defaults. Treat those values as explicit, since a caller
+    // may have deliberately selected the default to override an earlier matching view.
+    StreamConfig.Builder config =
+        StreamConfig.builder()
+            .setAggregation(view.getAggregation())
+            .setAttributeFilter(view.getAttributeFilter())
+            .setCardinalityLimit(view.getCardinalityLimit());
+    if (view.getName() != null) {
+      config.setName(view.getName());
+    }
+    if (view.getDescription() != null) {
+      config.setDescription(view.getDescription());
+    }
+    if (view.getEnabled() != null) {
+      config.setEnabled(view.getEnabled());
+    }
+    return registerView(selector, config.build());
+  }
+
+  /**
+   * Registers a view that applies the stream settings in {@code config} to instruments matching
+   * {@code selector}.
+   *
+   * <p>By default, matching views create independent streams. In composable mode, views with the
+   * same case-insensitive stream name combine in registration order. Unnamed views apply to every
+   * group, or form one group if no view specifies a name. Attribute filters intersect. For other
+   * settings, the last compatible value wins.
+   *
+   * <p>Omitting a setting preserves earlier values. Explicitly selecting the default aggregation
+   * resets an earlier aggregation. The legacy {@link #registerView(InstrumentSelector, View)}
+   * overload receives a view that has already filled in defaults for aggregation, attribute
+   * filtering and cardinality, so it treats those values as explicit.
+   *
+   * @return this builder
+   */
+  SdkMeterProviderBuilder registerView(InstrumentSelector selector, StreamConfig config) {
+    registeredViews.add(RegisteredView.create(selector, config, SourceInfo.fromCurrentStack()));
     return this;
   }
 
@@ -264,6 +295,17 @@ public final class SdkMeterProviderBuilder {
     return this;
   }
 
+  /**
+   * Set the view matching mode.
+   *
+   * <p>This method is experimental so not public. You may reflectively call it using {@link
+   * SdkMeterProviderUtil#setViewMatchingMode(SdkMeterProviderBuilder, ViewMatchingMode)}.
+   */
+  SdkMeterProviderBuilder setViewMatchingMode(ViewMatchingMode viewMatchingMode) {
+    this.viewMatchingMode = Objects.requireNonNull(viewMatchingMode, "viewMatchingMode");
+    return this;
+  }
+
   /** Returns an {@link SdkMeterProvider} built with the configuration of this builder. */
   public SdkMeterProvider build() {
     SdkResourceProvider effectiveSdkResourceProvider =
@@ -276,6 +318,7 @@ public final class SdkMeterProviderBuilder {
         effectiveSdkResourceProvider,
         exemplarFilter,
         meterConfiguratorBuilder.build(),
-        contextScopedAttributesFilter);
+        contextScopedAttributesFilter,
+        viewMatchingMode);
   }
 }

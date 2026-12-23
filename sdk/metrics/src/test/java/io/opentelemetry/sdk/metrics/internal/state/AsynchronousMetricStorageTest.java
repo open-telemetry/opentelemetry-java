@@ -18,21 +18,17 @@ import io.opentelemetry.internal.testing.slf4j.SuppressLogger;
 import io.opentelemetry.sdk.common.InstrumentationScopeInfo;
 import io.opentelemetry.sdk.common.export.MemoryMode;
 import io.opentelemetry.sdk.metrics.ExemplarFilter;
-import io.opentelemetry.sdk.metrics.InstrumentSelector;
 import io.opentelemetry.sdk.metrics.InstrumentType;
 import io.opentelemetry.sdk.metrics.InstrumentValueType;
-import io.opentelemetry.sdk.metrics.View;
 import io.opentelemetry.sdk.metrics.data.AggregationTemporality;
 import io.opentelemetry.sdk.metrics.data.MetricData;
 import io.opentelemetry.sdk.metrics.data.PointData;
 import io.opentelemetry.sdk.metrics.export.MetricReader;
 import io.opentelemetry.sdk.metrics.internal.data.MutableLongPointData;
-import io.opentelemetry.sdk.metrics.internal.debug.SourceInfo;
 import io.opentelemetry.sdk.metrics.internal.descriptor.Advice;
 import io.opentelemetry.sdk.metrics.internal.descriptor.InstrumentDescriptor;
 import io.opentelemetry.sdk.metrics.internal.export.RegisteredReader;
-import io.opentelemetry.sdk.metrics.internal.view.AttributesFilters;
-import io.opentelemetry.sdk.metrics.internal.view.RegisteredView;
+import io.opentelemetry.sdk.metrics.internal.view.ResolvedStream;
 import io.opentelemetry.sdk.metrics.internal.view.ViewRegistry;
 import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.testing.time.TestClock;
@@ -64,14 +60,8 @@ class AsynchronousMetricStorageTest {
   private final TestClock testClock = TestClock.create(Instant.ofEpochSecond(1));
   private final Resource resource = Resource.empty();
   private final InstrumentationScopeInfo scope = InstrumentationScopeInfo.empty();
-  private final InstrumentSelector selector = InstrumentSelector.builder().setName("*").build();
-  private final RegisteredView registeredView =
-      RegisteredView.create(
-          selector,
-          View.builder().build(),
-          AttributesFilters.ALLOW_ALL,
-          CARDINALITY_LIMIT,
-          SourceInfo.noSourceInfo());
+  private final ResolvedStream stream =
+      ResolvedStream.builder().setCardinalityLimit(CARDINALITY_LIMIT).build();
 
   @Mock private MetricReader reader;
   private RegisteredReader registeredReader;
@@ -97,7 +87,7 @@ class AsynchronousMetricStorageTest {
     longCounterStorage =
         AsynchronousMetricStorage.create(
             registeredReader,
-            registeredView,
+            stream,
             testClock,
             InstrumentDescriptor.create(
                 "long-counter",
@@ -111,7 +101,7 @@ class AsynchronousMetricStorageTest {
     doubleCounterStorage =
         AsynchronousMetricStorage.create(
             registeredReader,
-            registeredView,
+            stream,
             testClock,
             InstrumentDescriptor.create(
                 "double-counter",
@@ -172,12 +162,10 @@ class AsynchronousMetricStorageTest {
     AsynchronousMetricStorage<?> storage =
         AsynchronousMetricStorage.create(
             registeredReader,
-            RegisteredView.create(
-                selector,
-                View.builder().setAttributeFilter(key -> key.equals("key1")).build(),
-                AttributesFilters.byKeyName(key -> key.equals("key1")),
-                CARDINALITY_LIMIT,
-                SourceInfo.noSourceInfo()),
+            ResolvedStream.builder()
+                .setAttributeFilter(key -> key.equals("key1"))
+                .setCardinalityLimit(CARDINALITY_LIMIT)
+                .build(),
             testClock,
             InstrumentDescriptor.create(
                 "name",
@@ -270,7 +258,7 @@ class AsynchronousMetricStorageTest {
     AsynchronousMetricStorage<?> newStorage =
         AsynchronousMetricStorage.create(
             registeredReader,
-            registeredView,
+            stream,
             testClock,
             InstrumentDescriptor.create(
                 "new-counter",
@@ -306,7 +294,7 @@ class AsynchronousMetricStorageTest {
     AsynchronousMetricStorage<?> newStorage =
         AsynchronousMetricStorage.create(
             registeredReader,
-            registeredView,
+            stream,
             testClock,
             InstrumentDescriptor.create(
                 "new-counter",
@@ -496,7 +484,7 @@ class AsynchronousMetricStorageTest {
     longCounterStorage =
         AsynchronousMetricStorage.create(
             registeredReader,
-            registeredView,
+            stream,
             testClock,
             InstrumentDescriptor.create(
                 "long-counter",

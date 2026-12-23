@@ -13,11 +13,8 @@ import io.opentelemetry.sdk.metrics.Aggregation;
 import io.opentelemetry.sdk.metrics.InstrumentSelector;
 import io.opentelemetry.sdk.metrics.InstrumentType;
 import io.opentelemetry.sdk.metrics.SdkMeterProviderBuilder;
-import io.opentelemetry.sdk.metrics.View;
-import io.opentelemetry.sdk.metrics.ViewBuilder;
 import io.opentelemetry.sdk.metrics.export.CardinalityLimitSelector;
 import io.opentelemetry.sdk.metrics.export.DefaultAggregationSelector;
-import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
 import io.opentelemetry.sdk.metrics.internal.aggregator.AggregationUtil;
 import io.opentelemetry.sdk.metrics.internal.aggregator.AggregatorFactory;
 import io.opentelemetry.sdk.metrics.internal.debug.SourceInfo;
@@ -27,10 +24,14 @@ import io.opentelemetry.sdk.metrics.internal.state.MetricStorage;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import javax.annotation.Nullable;
 import javax.annotation.concurrent.Immutable;
 
 /**
@@ -42,53 +43,52 @@ import javax.annotation.concurrent.Immutable;
  */
 @Immutable
 public final class ViewRegistry {
-  static final View DEFAULT_VIEW = View.builder().build();
-  static final RegisteredView DEFAULT_REGISTERED_VIEW =
-      RegisteredView.create(
-          InstrumentSelector.builder().setName("*").build(),
-          DEFAULT_VIEW,
-          AttributesFilters.ALLOW_ALL,
-          MetricStorage.DEFAULT_MAX_CARDINALITY,
-          SourceInfo.noSourceInfo());
-  static final RegisteredView DROP_REGISTERED_VIEW =
-      RegisteredView.create(
-          InstrumentSelector.builder().setName("*").build(),
-          View.builder().setAggregation(Aggregation.drop()).build(),
-          AttributesFilters.ALLOW_ALL,
-          MetricStorage.DEFAULT_MAX_CARDINALITY,
-          SourceInfo.noSourceInfo());
+  static final ResolvedStream DEFAULT_STREAM =
+      defaultStream(Aggregation.defaultAggregation(), MetricStorage.DEFAULT_MAX_CARDINALITY);
+  static final ResolvedStream DROP_STREAM =
+      defaultStream(Aggregation.drop(), MetricStorage.DEFAULT_MAX_CARDINALITY);
+
   private static final Logger logger = Logger.getLogger(ViewRegistry.class.getName());
 
-  private final Map<InstrumentType, RegisteredView> instrumentDefaultRegisteredView;
+  private final ViewMatchingMode viewMatchingMode;
+  private final Map<InstrumentType, ResolvedStream> defaultStreams;
   private final List<RegisteredView> registeredViews;
 
   ViewRegistry(
       DefaultAggregationSelector defaultAggregationSelector,
       CardinalityLimitSelector cardinalityLimitSelector,
-      List<RegisteredView> registeredViews) {
-    instrumentDefaultRegisteredView = new HashMap<>();
-    for (InstrumentType instrumentType : InstrumentType.values()) {
-      instrumentDefaultRegisteredView.put(
-          instrumentType,
-          RegisteredView.create(
-              InstrumentSelector.builder().setName("*").build(),
-              View.builder()
-                  .setAggregation(defaultAggregationSelector.getDefaultAggregation(instrumentType))
-                  .build(),
-              AttributesFilters.ALLOW_ALL,
-              cardinalityLimitSelector.getCardinalityLimit(instrumentType),
-              SourceInfo.noSourceInfo()));
+      List<RegisteredView> registeredViews,
+      ViewMatchingMode viewMatchingMode) {
+    this.viewMatchingMode = viewMatchingMode;
+    this.defaultStreams = new HashMap<>();
+    for (InstrumentType type : InstrumentType.values()) {
+      // A selector may allocate a new aggregation on each call. Reuse it for identical streams.
+      defaultStreams.put(
+          type,
+          defaultStream(
+              StreamConfig.validateAggregation(
+                  defaultAggregationSelector.getDefaultAggregation(type)),
+              StreamConfig.validateCardinalityLimit(
+                  cardinalityLimitSelector.getCardinalityLimit(type))));
     }
     this.registeredViews = registeredViews;
+  }
+
+  private static ResolvedStream defaultStream(Aggregation aggregation, int limit) {
+    return ResolvedStream.builder().setAggregation(aggregation).setCardinalityLimit(limit).build();
   }
 
   /** Returns a {@link ViewRegistry}. */
   public static ViewRegistry create(
       DefaultAggregationSelector defaultAggregationSelector,
       CardinalityLimitSelector cardinalityLimitSelector,
-      List<RegisteredView> registeredViews) {
+      List<RegisteredView> registeredViews,
+      ViewMatchingMode viewMatchingMode) {
     return new ViewRegistry(
-        defaultAggregationSelector, cardinalityLimitSelector, new ArrayList<>(registeredViews));
+        defaultAggregationSelector,
+        cardinalityLimitSelector,
+        new ArrayList<>(registeredViews),
+        viewMatchingMode);
   }
 
   /** Return a {@link ViewRegistry} using the default aggregation and no views registered. */
@@ -96,90 +96,203 @@ public final class ViewRegistry {
     return create(
         unused -> Aggregation.defaultAggregation(),
         CardinalityLimitSelector.defaultCardinalityLimitSelector(),
-        Collections.emptyList());
+        Collections.emptyList(),
+        ViewMatchingMode.INDEPENDENT);
   }
 
-  /**
-   * Returns the metric {@link View} for a given instrument.
-   *
-   * @param descriptor description of the instrument.
-   * @return The list of {@link View}s for this instrument, or a default view.
-   */
-  public List<RegisteredView> findViews(
+  /** Returns the resolved streams for this instrument and meter. */
+  public List<ResolvedStream> findViews(
       InstrumentDescriptor descriptor, InstrumentationScopeInfo meterScope) {
-    List<RegisteredView> result = new ArrayList<>();
-    // Find matching views for the instrument
+    List<RegisteredView> matches = new ArrayList<>();
     for (RegisteredView entry : registeredViews) {
       if (matchesSelector(entry.getInstrumentSelector(), descriptor, meterScope)) {
-        AggregatorFactory viewAggregatorFactory =
-            (AggregatorFactory) entry.getView().getAggregation();
-        if (viewAggregatorFactory.isCompatibleWithInstrument(descriptor)) {
-          // Drop the stream if the view explicitly sets enabled=false, or if the instrument is
-          // opt-in and the view does not explicitly set enabled=true.
-          if (Boolean.FALSE.equals(entry.getEnabled())
-              || (descriptor.getAdvice().isOptIn() && !Boolean.TRUE.equals(entry.getEnabled()))) {
-            result.add(applyDropAggregation(entry));
-          } else if (Boolean.TRUE.equals(entry.getEnabled())
-              && descriptor.getAdvice().hasAttributes()
-              && entry.getView().getAttributeFilter().equals(StringPredicates.ALL)) {
-            // When a view enables an instrument without configuring an attribute filter, apply the
-            // instrument's attributes advice so enabling an opt-in instrument respects its other
-            // advisory parameters.
-            result.add(applyAdviceToDefaultView(entry, descriptor.getAdvice()));
-          } else {
-            // Otherwise, use the matched view as configured.
-            result.add(entry);
-          }
-        } else {
-          logger.log(
-              Level.WARNING,
-              "View aggregation "
-                  + AggregationUtil.aggregationName(entry.getView().getAggregation())
-                  + " is incompatible with instrument "
-                  + descriptor.getName()
-                  + " of type "
-                  + descriptor.getType());
-        }
+        matches.add(entry);
+      }
+    }
+    if (matches.isEmpty()) {
+      return defaultFor(descriptor);
+    }
+    if (viewMatchingMode == ViewMatchingMode.COMPOSABLE) {
+      return findComposableViews(descriptor, matches);
+    }
+
+    List<ResolvedStream> result = new ArrayList<>();
+    for (RegisteredView entry : matches) {
+      StreamConfig config = entry.getStreamConfig();
+      Aggregation aggregation = config.getAggregation();
+      if (aggregation == null) {
+        aggregation = Aggregation.defaultAggregation();
+      }
+      if (isCompatible(descriptor, aggregation, "View aggregation ")) {
+        result.add(resolveStream(descriptor, config, aggregation, entry.getViewSourceInfo()));
+      }
+    }
+    return result.isEmpty() ? defaultFor(descriptor) : Collections.unmodifiableList(result);
+  }
+
+  private List<ResolvedStream> findComposableViews(
+      InstrumentDescriptor descriptor, List<RegisteredView> matchingViews) {
+    // Collect distinct configured stream names case-insensitively, preserving order of appearance
+    // Key: lowercase canonical name; Value: latest configured name casing
+    LinkedHashMap<String, String> configuredNames = new LinkedHashMap<>();
+    for (RegisteredView entry : matchingViews) {
+      String viewName = entry.getStreamConfig().getName();
+      if (viewName != null) {
+        configuredNames.put(viewName.toLowerCase(Locale.ROOT), viewName);
       }
     }
 
-    // If a view matched, return it
-    if (!result.isEmpty()) {
-      return Collections.unmodifiableList(result);
+    List<ResolvedStream> result = new ArrayList<>();
+
+    if (configuredNames.isEmpty()) {
+      // No matching View configures a stream name: single group using instrument's default name
+      result.add(composeStreamGroup(descriptor, null, matchingViews));
+    } else {
+      for (Map.Entry<String, String> entry : configuredNames.entrySet()) {
+        String canonicalName = entry.getKey();
+        String targetName = entry.getValue();
+        List<RegisteredView> group = new ArrayList<>();
+        for (RegisteredView viewEntry : matchingViews) {
+          String viewName = viewEntry.getStreamConfig().getName();
+          if (viewName == null || canonicalName.equals(viewName.toLowerCase(Locale.ROOT))) {
+            group.add(viewEntry);
+          }
+        }
+        result.add(composeStreamGroup(descriptor, targetName, group));
+      }
     }
 
-    if (descriptor.getAdvice().isOptIn()) {
-      return Collections.singletonList(DROP_REGISTERED_VIEW);
+    return Collections.unmodifiableList(result);
+  }
+
+  private ResolvedStream composeStreamGroup(
+      InstrumentDescriptor descriptor, @Nullable String targetName, List<RegisteredView> group) {
+    StreamConfig.Builder merged = StreamConfig.builder();
+    if (targetName != null) {
+      merged.setName(targetName);
     }
-
-    // No views matched, use default view
-    RegisteredView instrumentDefaultView =
-        requireNonNull(instrumentDefaultRegisteredView.get(descriptor.getType()));
-
-    AggregatorFactory viewAggregatorFactory =
-        (AggregatorFactory) instrumentDefaultView.getView().getAggregation();
-
-    if (!viewAggregatorFactory.isCompatibleWithInstrument(descriptor)) {
-      // The aggregation from default aggregation selector was incompatible with instrument, use
-      // default aggregation instead
-      logger.log(
-          Level.WARNING,
-          "Instrument default aggregation "
-              + AggregationUtil.aggregationName(instrumentDefaultView.getView().getAggregation())
-              + " is incompatible with instrument "
-              + descriptor.getName()
-              + " of type "
-              + descriptor.getType());
-      instrumentDefaultView = DEFAULT_REGISTERED_VIEW;
+    List<Predicate<String>> filters = new ArrayList<>();
+    for (RegisteredView entry : group) {
+      StreamConfig config = entry.getStreamConfig();
+      if (config.getDescription() != null) {
+        merged.setDescription(config.getDescription());
+      }
+      if (config.getEnabled() != null) {
+        merged.setEnabled(config.getEnabled());
+      }
+      if (config.getCardinalityLimit() != null) {
+        merged.setCardinalityLimit(config.getCardinalityLimit());
+      }
+      if (config.getAttributeFilter() != null) {
+        filters.add(config.getAttributeFilter());
+      }
     }
-
-    // if the user defined an attributes advice, use it
-    if (descriptor.getAdvice().hasAttributes()) {
-      instrumentDefaultView =
-          applyAdviceToDefaultView(instrumentDefaultView, descriptor.getAdvice());
+    if (!filters.isEmpty()) {
+      merged.setAttributeFilter(CompositeAndPredicate.create(filters));
     }
+    return resolveStream(
+        descriptor,
+        merged.build(),
+        resolveAggregation(descriptor, group),
+        group.get(group.size() - 1).getViewSourceInfo());
+  }
 
-    return Collections.singletonList(instrumentDefaultView);
+  private Aggregation resolveAggregation(
+      InstrumentDescriptor descriptor, List<RegisteredView> group) {
+    // An incompatible aggregation invalidates only that setting, not the rest of the rule.
+    for (int i = group.size() - 1; i >= 0; i--) {
+      Aggregation aggregation = group.get(i).getStreamConfig().getAggregation();
+      if (aggregation != null && isCompatible(descriptor, aggregation, "View aggregation ")) {
+        return aggregation;
+      }
+    }
+    return compatibleDefault(descriptor).getAggregation();
+  }
+
+  private static boolean isCompatible(
+      InstrumentDescriptor descriptor, Aggregation aggregation, String label) {
+    if (((AggregatorFactory) aggregation).isCompatibleWithInstrument(descriptor)) {
+      return true;
+    }
+    logger.log(
+        Level.WARNING,
+        label
+            + AggregationUtil.aggregationName(aggregation)
+            + " is incompatible with instrument "
+            + descriptor.getName()
+            + " of type "
+            + descriptor.getType());
+    return false;
+  }
+
+  private ResolvedStream resolveStream(
+      InstrumentDescriptor descriptor,
+      StreamConfig config,
+      Aggregation aggregation,
+      SourceInfo source) {
+    Boolean enabled = config.getEnabled();
+    Predicate<String> filter = config.getAttributeFilter();
+    Integer limit = config.getCardinalityLimit();
+    if (limit == null) {
+      limit =
+          viewMatchingMode == ViewMatchingMode.COMPOSABLE
+              ? defaults(descriptor).getCardinalityLimit()
+              : MetricStorage.DEFAULT_MAX_CARDINALITY;
+    }
+    Advice advice = descriptor.getAdvice();
+    if (Boolean.FALSE.equals(enabled) || (advice.isOptIn() && !Boolean.TRUE.equals(enabled))) {
+      aggregation = Aggregation.drop();
+    }
+    Predicate<String> effectiveFilter = filter == null ? StringPredicates.ALL : filter;
+    ResolvedStream.Builder builder =
+        ResolvedStream.builder()
+            .setAggregation(aggregation)
+            .setCardinalityLimit(limit)
+            .setAttributeFilter(effectiveFilter)
+            .setViewSourceInfo(source);
+    if (config.getName() != null) {
+      builder.setName(config.getName());
+    }
+    if (config.getDescription() != null) {
+      builder.setDescription(config.getDescription());
+    }
+    if (enabled != null) {
+      builder.setEnabled(enabled);
+    }
+    // Independent mode historically honors attribute advice only for explicitly enabled views
+    // with the default filter. Composition honors advice whenever no rule specifies a filter.
+    boolean useAdvice =
+        viewMatchingMode == ViewMatchingMode.COMPOSABLE
+            ? filter == null
+            : Boolean.TRUE.equals(enabled) && effectiveFilter.equals(StringPredicates.ALL);
+    if (useAdvice && advice.hasAttributes()) {
+      builder.setAttributeAdvice(requireNonNull(advice.getAttributes()));
+    }
+    return builder.build();
+  }
+
+  private ResolvedStream defaults(InstrumentDescriptor descriptor) {
+    return requireNonNull(defaultStreams.get(descriptor.getType()));
+  }
+
+  private ResolvedStream compatibleDefault(InstrumentDescriptor descriptor) {
+    ResolvedStream stream = defaults(descriptor);
+    return isCompatible(descriptor, stream.getAggregation(), "Instrument default aggregation ")
+        ? stream
+        : DEFAULT_STREAM;
+  }
+
+  private List<ResolvedStream> defaultFor(InstrumentDescriptor descriptor) {
+    Advice advice = descriptor.getAdvice();
+    if (advice.isOptIn()) {
+      return Collections.singletonList(DROP_STREAM);
+    }
+    ResolvedStream stream = compatibleDefault(descriptor);
+    if (advice.hasAttributes()) {
+      stream =
+          stream.toBuilder().setAttributeAdvice(requireNonNull(advice.getAttributes())).build();
+    }
+    return Collections.singletonList(stream);
   }
 
   // Matches an instrument selector against an instrument + meter.
@@ -215,44 +328,5 @@ public final class ViewRegistry {
     }
     return selector.getMeterSchemaUrl() == null
         || selector.getMeterSchemaUrl().equals(meterScope.getSchemaUrl());
-  }
-
-  private static RegisteredView applyAdviceToDefaultView(
-      RegisteredView registeredView, Advice advice) {
-    return RegisteredView.create(
-        registeredView.getInstrumentSelector(),
-        registeredView.getView(),
-        AttributesFilters.byAdvice(requireNonNull(advice.getAttributes())),
-        registeredView.getCardinalityLimit(),
-        registeredView.getViewSourceInfo(),
-        registeredView.getEnabled());
-  }
-
-  private static RegisteredView applyDropAggregation(RegisteredView registeredView) {
-    if (Aggregation.drop().equals(registeredView.getView().getAggregation())) {
-      return registeredView;
-    }
-    View view = registeredView.getView();
-    ViewBuilder viewBuilder =
-        View.builder()
-            .setAggregation(Aggregation.drop())
-            .setAttributeFilter(view.getAttributeFilter())
-            .setCardinalityLimit(view.getCardinalityLimit());
-    if (view.getName() != null) {
-      viewBuilder.setName(view.getName());
-    }
-    if (view.getDescription() != null) {
-      viewBuilder.setDescription(view.getDescription());
-    }
-    if (registeredView.getEnabled() != null) {
-      SdkMeterProviderUtil.setEnabled(viewBuilder, registeredView.getEnabled());
-    }
-    return RegisteredView.create(
-        registeredView.getInstrumentSelector(),
-        viewBuilder.build(),
-        registeredView.getAttributesFilter(),
-        registeredView.getCardinalityLimit(),
-        registeredView.getViewSourceInfo(),
-        registeredView.getEnabled());
   }
 }
