@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-package io.opentelemetry.sdk.common.internal;
+package io.opentelemetry.common.impl;
 
-import static io.opentelemetry.sdk.common.internal.ThrowableUtil.propagateIfFatal;
+import static io.opentelemetry.common.impl.ThrowableUtil.propagateIfFatal;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 

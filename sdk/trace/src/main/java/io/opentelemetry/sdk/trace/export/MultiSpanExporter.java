@@ -5,8 +5,8 @@
 
 package io.opentelemetry.sdk.trace.export;
 
+import io.opentelemetry.common.impl.ThrowableUtil;
 import io.opentelemetry.sdk.common.CompletableResultCode;
-import io.opentelemetry.sdk.common.internal.ThrowableUtil;
 import io.opentelemetry.sdk.trace.SpanProcessor;
 import io.opentelemetry.sdk.trace.data.SpanData;
 import java.util.ArrayList;

@@ -5,7 +5,7 @@
 
 package io.opentelemetry.sdk.metrics.internal.state;
 
-import static io.opentelemetry.sdk.common.internal.ThrowableUtil.propagateIfFatal;
+import static io.opentelemetry.common.impl.ThrowableUtil.propagateIfFatal;
 import static java.util.stream.Collectors.toList;
 
 import io.opentelemetry.common.impl.ThrottlingLogger;
