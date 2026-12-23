@@ -107,6 +107,16 @@ class HttpExporterBuilderTest {
   }
 
   @Test
+  void encodingJson_nonHttpExporterType() {
+    builder =
+        new HttpExporterBuilder(
+            StandardComponentId.ExporterType.OTLP_GRPC_SPAN_EXPORTER, "http://localhost:4318");
+    builder.setEncoding("json");
+
+    assertThat(builder.toString()).contains("exporterType=OTLP_GRPC_SPAN_EXPORTER");
+  }
+
+  @Test
   void maxRequestBodySize() {
     builder.setMaxRequestBodySize(1234);
 

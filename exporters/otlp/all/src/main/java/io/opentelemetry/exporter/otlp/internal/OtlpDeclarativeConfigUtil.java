@@ -60,9 +60,15 @@ public final class OtlpDeclarativeConfigUtil {
 
   /** Determine the OTLP protocol from the configured OTLP/HTTP encoding. */
   public static String getOtlpHttpProtocol(DeclarativeConfigProperties config) {
-    return "json".equals(config.getString("encoding"))
-        ? PROTOCOL_HTTP_JSON
-        : PROTOCOL_HTTP_PROTOBUF;
+    String encoding = config.getString("encoding", "protobuf");
+    switch (encoding) {
+      case "protobuf":
+        return PROTOCOL_HTTP_PROTOBUF;
+      case "json":
+        return PROTOCOL_HTTP_JSON;
+      default:
+        throw new ConfigurationException("Unsupported OTLP HTTP encoding: " + encoding);
+    }
   }
 
   /** Invoke the setters with the OTLP configuration for the {@code dataType}. */

@@ -7,7 +7,10 @@ package io.opentelemetry.exporter.otlp.internal;
 
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import io.github.netmikey.logunit.api.LogCapturer;
@@ -409,6 +412,30 @@ class HttpExporterTest {
         .hasMessageContaining(
             "Failed to export spans. Request body size 2 exceeded limit of 1 bytes");
     verifyNoInteractions(mockSender);
+  }
+
+  @Test
+  void export_disabledRequestBodyLimitSkipsSizeComputation() throws IOException {
+    HttpSender mockSender = Mockito.mock(HttpSender.class);
+    HttpExporter exporter =
+        new HttpExporter(
+            ComponentId.generateLazy(StandardComponentId.ExporterType.OTLP_HTTP_SPAN_EXPORTER),
+            mockSender,
+            MeterProvider::noop,
+            InternalTelemetryVersion.LATEST,
+            URI.create("http://testing:1234"),
+            true,
+            Long.MAX_VALUE);
+
+    Marshaler mockMarshaller = Mockito.mock(Marshaler.class);
+    MessageWriter messageWriter = Mockito.mock(MessageWriter.class);
+    Mockito.when(messageWriter.getContentLength()).thenReturn(-1);
+    Mockito.when(mockMarshaller.toJsonMessageWriter()).thenReturn(messageWriter);
+
+    exporter.export(mockMarshaller, 1);
+
+    verify(mockSender).send(eq(messageWriter), any(), any());
+    verify(messageWriter, never()).writeMessage(any());
   }
 
   private static class FakeHttpResponse implements HttpResponse {
