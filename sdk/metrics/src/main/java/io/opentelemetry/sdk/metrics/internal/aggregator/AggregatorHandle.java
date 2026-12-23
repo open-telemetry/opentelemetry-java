@@ -6,6 +6,7 @@
 package io.opentelemetry.sdk.metrics.internal.aggregator;
 
 import io.opentelemetry.api.common.Attributes;
+import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.metrics.data.DoubleExemplarData;
 import io.opentelemetry.sdk.metrics.data.LongExemplarData;
@@ -14,6 +15,8 @@ import io.opentelemetry.sdk.metrics.internal.exemplar.DoubleExemplarReservoir;
 import io.opentelemetry.sdk.metrics.internal.exemplar.ExemplarReservoirFactory;
 import io.opentelemetry.sdk.metrics.internal.exemplar.LongExemplarReservoir;
 import java.util.List;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.ThreadSafe;
 
@@ -34,6 +37,8 @@ public abstract class AggregatorHandle<T extends PointData> {
       "This aggregator does not support long values.";
   private static final String UNSUPPORTED_DOUBLE_MESSAGE =
       "This aggregator does not support double values.";
+  private static final ThrottlingLogger nonFiniteLogger =
+      ThrottlingLogger.create(Logger.getLogger(AggregatorHandle.class.getName()));
 
   private final long creationEpochNanos;
   // A reservoir of sampled exemplars for this time period.
@@ -122,6 +127,10 @@ public abstract class AggregatorHandle<T extends PointData> {
 
   public final void recordDouble(double value, Attributes attributes, Context context) {
     if (!shouldRecordDouble(value)) {
+      if (!Double.isFinite(value)) {
+        nonFiniteLogger.log(
+            Level.WARNING, "Histogram aggregator discarded non-finite measurement: " + value);
+      }
       return;
     }
     throwUnsupportedIfNull(this.doubleReservoirFactory, UNSUPPORTED_DOUBLE_MESSAGE)

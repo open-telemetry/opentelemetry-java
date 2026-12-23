@@ -258,6 +258,7 @@ class SdkDoubleHistogramTest {
   }
 
   @Test
+  @SuppressLogger(SdkDoubleHistogram.class)
   void doubleHistogramRecord_Infinity() {
     DoubleHistogram histogram = sdkMeter.histogramBuilder("testHistogram").build();
     histogram.record(Double.POSITIVE_INFINITY);
