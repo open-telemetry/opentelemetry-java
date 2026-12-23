@@ -26,7 +26,6 @@ import java.util.Queue;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -40,7 +39,8 @@ import java.util.logging.Logger;
  * <p>All spans reported by the SDK implementation are first added to a synchronized queue (with a
  * {@code maxQueueSize} maximum size, if queue is full spans are dropped). Spans are exported either
  * when there are {@code maxExportBatchSize} pending spans or {@code scheduleDelayNanos} has passed
- * since the last export finished.
+ * since the last batch was submitted. Exporters that {@link SpanExporter#managesExportAdmission()
+ * manage admission} can accept another batch while earlier exports are pending.
  */
 public final class BatchSpanProcessor implements SpanProcessor {
 
@@ -125,11 +125,20 @@ public final class BatchSpanProcessor implements SpanProcessor {
     return true;
   }
 
+  /**
+   * Stops accepting spans and waits for producers already admitting spans to finish before the
+   * final flush. Repeated calls share the same result, which fails if the final flush fails or the
+   * exporter fails or throws during shutdown.
+   */
   @Override
   public CompletableResultCode shutdown() {
     return worker.shutdown();
   }
 
+  /**
+   * Flushes spans queued before this request. A request made while a drain is in progress triggers
+   * another drain. Once shutdown begins, this returns the shared shutdown result.
+   */
   @Override
   public CompletableResultCode forceFlush() {
     return worker.forceFlush();
@@ -194,7 +203,12 @@ public final class BatchSpanProcessor implements SpanProcessor {
     private final AtomicInteger spansNeeded = new AtomicInteger(Integer.MAX_VALUE);
     private final BlockingQueue<Boolean> signal;
     private final AtomicReference<CompletableResultCode> flushRequested = new AtomicReference<>();
-    private final AtomicBoolean isShutdown = new AtomicBoolean(false);
+    private final AtomicReference<CompletableResultCode> shutdownResult = new AtomicReference<>();
+    private final boolean managesAdmission;
+    // Shutdown releases the initial reference. The last admitted producer starts the final drain.
+    private final AtomicInteger admissions = new AtomicInteger(1);
+    private PendingExports pendingExports = new PendingExports();
+
     private volatile boolean continueWork = true;
     private final ArrayList<SpanData> batch;
     private final long maxQueueSize;
@@ -210,6 +224,7 @@ public final class BatchSpanProcessor implements SpanProcessor {
         Queue<ReadableSpan> queue,
         long maxQueueSize) {
       this.spanExporter = spanExporter;
+      this.managesAdmission = spanExporter.managesExportAdmission();
       this.scheduleDelayNanos = scheduleDelayNanos;
       this.maxExportBatchSize = maxExportBatchSize;
       this.exporterTimeoutNanos = exporterTimeoutNanos;
@@ -225,18 +240,25 @@ public final class BatchSpanProcessor implements SpanProcessor {
     }
 
     private void addSpan(ReadableSpan span) {
-      if (isShutdown.get()) {
-        spanProcessorInstrumentation.dropSpansAlreadyShutdown(1);
-        return;
-      }
-      spanProcessorInstrumentation.buildQueueMetricsOnce(maxQueueSize, queue::size);
-      if (!queue.offer(span)) {
-        spanProcessorInstrumentation.dropSpansQueueFull(1);
-        droppedSpanCount.incrementAndGet();
-      } else {
-        if (queueSize.incrementAndGet() >= spansNeeded.get()) {
+      int current;
+      do {
+        current = admissions.get();
+        if (current == 0 || shutdownResult.get() != null) {
+          spanProcessorInstrumentation.dropSpansAlreadyShutdown(1);
+          return;
+        }
+      } while (!admissions.compareAndSet(current, current + 1));
+
+      try {
+        spanProcessorInstrumentation.buildQueueMetricsOnce(maxQueueSize, queue::size);
+        if (!queue.offer(span)) {
+          spanProcessorInstrumentation.dropSpansQueueFull(1);
+          droppedSpanCount.incrementAndGet();
+        } else if (queueSize.incrementAndGet() >= spansNeeded.get()) {
           signal.offer(true);
         }
+      } finally {
+        releaseAdmission();
       }
     }
 
@@ -246,7 +268,11 @@ public final class BatchSpanProcessor implements SpanProcessor {
 
       while (continueWork) {
         if (flushRequested.get() != null) {
-          flush();
+          // Detach this request before draining so a later flush covers newly queued spans.
+          flush(requireNonNull(flushRequested.getAndSet(null)));
+          if (!continueWork) {
+            return;
+          }
         }
         drain(maxExportBatchSize - batch.size());
 
@@ -276,7 +302,7 @@ public final class BatchSpanProcessor implements SpanProcessor {
       return drained;
     }
 
-    private void flush() {
+    private void flush(CompletableResultCode flushResult) {
       int spansToFlush = queueSize.get();
       while (spansToFlush > 0) {
         int drained = drain(maxExportBatchSize - batch.size());
@@ -286,10 +312,42 @@ public final class BatchSpanProcessor implements SpanProcessor {
         }
       }
       exportCurrentBatch();
-      CompletableResultCode flushResult = flushRequested.get();
-      if (flushResult != null) {
-        flushResult.succeed();
-        flushRequested.set(null);
+      if (managesAdmission) {
+        // A late completion must only affect the exports covered by this flush.
+        PendingExports outstanding = pendingExports;
+        pendingExports = new PendingExports();
+        if (!outstanding.awaitCompletion(exporterTimeoutNanos)) {
+          flushResult.fail();
+          return;
+        }
+      }
+      flushResult.succeed();
+    }
+
+    private static final class PendingExports {
+      // Hold one reference until the worker has submitted the last batch for this flush.
+      private final AtomicInteger remaining = new AtomicInteger(1);
+      private final CompletableResultCode drained = new CompletableResultCode();
+
+      void track(CompletableResultCode result) {
+        remaining.incrementAndGet();
+        result.whenComplete(() -> {
+          release();
+          if (!result.isSuccess()) {
+            logger.log(Level.FINE, "Exporter failed");
+          }
+        });
+      }
+
+      private void release() {
+        if (remaining.decrementAndGet() == 0) {
+          drained.succeed();
+        }
+      }
+
+      boolean awaitCompletion(long timeoutNanos) {
+        release();
+        return drained.join(timeoutNanos, TimeUnit.NANOSECONDS).isSuccess();
       }
     }
 
@@ -298,38 +356,63 @@ public final class BatchSpanProcessor implements SpanProcessor {
     }
 
     private CompletableResultCode shutdown() {
-      if (isShutdown.getAndSet(true)) {
-        return CompletableResultCode.ofSuccess();
-      }
       CompletableResultCode result = new CompletableResultCode();
+      if (!shutdownResult.compareAndSet(null, result)) {
+        return requireNonNull(shutdownResult.get());
+      }
 
-      CompletableResultCode flushResult = forceFlush();
+      releaseAdmission();
+      return result;
+    }
+
+    private void releaseAdmission() {
+      if (admissions.decrementAndGet() != 0) {
+        return;
+      }
+      CompletableResultCode result = requireNonNull(shutdownResult.get());
+      CompletableResultCode flushResult = requestFlush();
       flushResult.whenComplete(() -> {
         continueWork = false;
-        CompletableResultCode shutdownResult = spanExporter.shutdown();
-        shutdownResult.whenComplete(() -> {
-          if (!flushResult.isSuccess() || !shutdownResult.isSuccess()) {
+        CompletableResultCode exporterShutdown;
+        try {
+          exporterShutdown = spanExporter.shutdown();
+        } catch (Throwable t) {
+          result.failExceptionally(t);
+          ThrowableUtil.propagateIfFatal(t);
+          return;
+        }
+        exporterShutdown.whenComplete(() -> {
+          if (!flushResult.isSuccess() || !exporterShutdown.isSuccess()) {
             result.fail();
           } else {
             result.succeed();
           }
         });
       });
-
-      return result;
     }
 
     private CompletableResultCode forceFlush() {
-      CompletableResultCode flushResult = new CompletableResultCode();
-      // we set the atomic here to trigger the worker loop to do a flush of the entire queue.
-      if (flushRequested.compareAndSet(null, flushResult)) {
-        signal.offer(true);
+      CompletableResultCode shutdown = shutdownResult.get();
+      if (shutdown != null) {
+        return shutdown;
       }
-      CompletableResultCode possibleResult = flushRequested.get();
-      // there's a race here where the flush happening in the worker loop could complete before we
-      // get what's in the atomic. In that case, just return success, since we know it succeeded in
-      // the interim.
-      return possibleResult == null ? CompletableResultCode.ofSuccess() : possibleResult;
+      CompletableResultCode flush = requestFlush();
+      // Shutdown may have taken its final flush before this request was published.
+      shutdown = shutdownResult.get();
+      return shutdown != null ? shutdown : flush;
+    }
+
+    private CompletableResultCode requestFlush() {
+      CompletableResultCode result = new CompletableResultCode();
+      while (!flushRequested.compareAndSet(null, result)) {
+        CompletableResultCode requested = flushRequested.get();
+        if (requested != null) {
+          return requested;
+        }
+        // The worker took the previous request. Publish another for the next drain.
+      }
+      signal.offer(true);
+      return result;
     }
 
     private void exportCurrentBatch() {
@@ -353,7 +436,13 @@ public final class BatchSpanProcessor implements SpanProcessor {
         // We always increment for every export invocation, so we increment before the export call
         // to make sure thrown errors don't affect it.
         spanProcessorInstrumentation.finishSpans(batch.size());
-        CompletableResultCode result = spanExporter.export(Collections.unmodifiableList(batch));
+        // An asynchronous exporter may retain its batch after the worker starts the next one.
+        List<SpanData> spans = managesAdmission ? new ArrayList<>(batch) : batch;
+        CompletableResultCode result = spanExporter.export(Collections.unmodifiableList(spans));
+        if (managesAdmission && !result.isDone()) {
+          pendingExports.track(result);
+          return;
+        }
         result.join(exporterTimeoutNanos, TimeUnit.NANOSECONDS);
         if (!result.isSuccess()) {
           logger.log(Level.FINE, "Exporter failed");
