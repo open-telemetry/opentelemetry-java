@@ -50,6 +50,14 @@ class SpanExporterConfigurationTest {
     assertThatThrownBy(() -> configureExporter("foo", spiExportersManager))
         .isInstanceOf(ConfigurationException.class)
         .hasMessage("Unrecognized value for otel.traces.exporter: foo");
+  }
+
+  @Test
+  void configureExporter_RemovedExporterHasNoArtifactHint() {
+    NamedSpiManager<SpanExporter> spiExportersManager =
+        SpanExporterConfiguration.spanExporterSpiManager(
+            DefaultConfigProperties.createFromMap(Collections.emptyMap()),
+            SpiHelper.create(SpanExporterConfigurationTest.class.getClassLoader()));
 
     // The jaeger exporter was removed, so it must not point to a missing artifact
     assertThatThrownBy(() -> configureExporter("jaeger", spiExportersManager))
