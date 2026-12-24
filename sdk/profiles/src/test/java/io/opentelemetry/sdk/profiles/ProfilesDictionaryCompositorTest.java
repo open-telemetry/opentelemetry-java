@@ -42,6 +42,13 @@ class ProfilesDictionaryCompositorTest {
   }
 
   @Test
+  void initialAttributeTableElementIsZeroValue() {
+    ProfilesDictionaryData data = compositor.getProfileDictionaryData();
+    assertThat(data.getAttributeTable().get(0))
+        .isEqualTo(KeyValueAndUnitData.create(0, Value.empty(), 0));
+  }
+
+  @Test
   void handlesMappings() {
     MappingData a = MappingData.create(1, 2, 3, 4, Collections.emptyList());
     MappingData b = MappingData.create(2, 3, 4, 5, Collections.emptyList());
