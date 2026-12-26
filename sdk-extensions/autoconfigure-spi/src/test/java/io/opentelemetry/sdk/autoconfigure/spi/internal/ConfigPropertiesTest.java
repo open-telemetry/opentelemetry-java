@@ -255,6 +255,7 @@ class ConfigPropertiesTest {
     assertThat(config.getBoolean("bool")).isFalse();
     logs.assertContains(
         "Invalid value for property bool. Must be true or false. Interpreting as false.");
+    assertThat(logs.getEvents()).hasSize(1);
   }
 
   @Test
@@ -270,6 +271,7 @@ class ConfigPropertiesTest {
     assertThat(config.getBoolean("lower.false")).isFalse();
     assertThat(config.getBoolean("upper.false")).isFalse();
     assertThat(config.getBoolean("empty")).isNull();
+    assertThat(config.getBoolean("missing")).isNull();
     assertThat(logs.getEvents()).isEmpty();
   }
 

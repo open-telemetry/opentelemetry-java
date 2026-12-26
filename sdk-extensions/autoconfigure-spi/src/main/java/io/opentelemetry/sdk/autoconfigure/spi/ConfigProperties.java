@@ -41,7 +41,6 @@ public interface ConfigProperties {
    * {@link Boolean#parseBoolean(String)} for handling the values.
    *
    * @return null if the property has not been configured.
-   * @throws ConfigurationException if the property is not a valid boolean.
    */
   @Nullable
   Boolean getBoolean(String name);
@@ -51,7 +50,6 @@ public interface ConfigProperties {
    *
    * @return a Boolean-valued configuration property or {@code defaultValue} if a property with
    *     {@code name} has not been configured.
-   * @throws ConfigurationException if the property is not a valid string.
    * @since 1.15.0
    */
   default boolean getBoolean(String name, boolean defaultValue) {
