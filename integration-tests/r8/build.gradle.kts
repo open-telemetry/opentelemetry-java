@@ -30,6 +30,7 @@ otelJava.minJavaVersionSupported.set(JavaVersion.VERSION_11)
 val consumerRuntime = configurations.create("consumerRuntime") {
   isCanBeConsumed = false
 }
+val r8JavaVersion = providers.gradleProperty("r8JavaVersion").map(String::toInt).orElse(25)
 
 abstract class OptimizeConsumer @Inject constructor(private val execOperations: ExecOperations) : DefaultTask() {
   @get:Classpath abstract val r8Classpath: ConfigurableFileCollection
@@ -137,7 +138,11 @@ val optimize = tasks.register("optimizeConsumer", OptimizeConsumer::class.java) 
   keepRulesFile.set(layout.projectDirectory.file("consumer-keep-rules.pro"))
   optimizedOutput.set(layout.buildDirectory.dir("r8/optimized"))
   logFile.set(layout.buildDirectory.file("r8/optimization.log"))
-  launcher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+  launcher.set(
+    javaToolchains.launcherFor {
+      languageVersion.set(r8JavaVersion.map(JavaLanguageVersion::of))
+    },
+  )
 }
 
 tasks.test {
@@ -145,7 +150,7 @@ tasks.test {
   systemProperty("optimizedConsumer", layout.buildDirectory.dir("r8/optimized").get().asFile.absolutePath)
   systemProperty("optimizationLog", layout.buildDirectory.file("r8/optimization.log").get().asFile.absolutePath)
   javaLauncher.set(javaToolchains.launcherFor {
-    languageVersion.set(JavaLanguageVersion.of(21))
+    languageVersion.set(r8JavaVersion.map(JavaLanguageVersion::of))
   })
   inputs.files(consumerRuntime)
   jvmArgumentProviders.add(ConsumerClasspathArguments(consumerRuntime))
