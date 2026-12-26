@@ -21,7 +21,6 @@ dependencies {
   implementation("org.assertj:assertj-core")
   implementation("org.awaitility:awaitility")
   implementation("org.junit.jupiter:junit-jupiter-params")
-
 }
 
 testing {
@@ -32,8 +31,6 @@ testing {
         runtimeOnly("io.grpc:grpc-stub")
       }
     }
-
-
   }
 }
 
