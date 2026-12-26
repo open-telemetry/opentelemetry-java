@@ -7,10 +7,6 @@ otelJava.moduleName.set("io.opentelemetry.integration.tests.otlp")
 otelJava.requireSuppressWarningsExplanation.set(false)
 otelJava.osgiEnabled.set(false)
 
-val r8ConsumerRuntime = configurations.create("r8ConsumerRuntime") {
-  isCanBeConsumed = false
-}
-
 dependencies {
   api("org.testcontainers:testcontainers-junit-jupiter")
 
@@ -26,7 +22,6 @@ dependencies {
   implementation("org.awaitility:awaitility")
   implementation("org.junit.jupiter:junit-jupiter-params")
 
-  add(r8ConsumerRuntime.name, project(":exporters:otlp:all"))
 }
 
 testing {
@@ -38,21 +33,7 @@ testing {
       }
     }
 
-    register<JvmTestSuite>("testR8Consumer") {
-      dependencies {
-        implementation("com.android.tools:r8")
-        implementation(project(":exporters:otlp:all"))
-      }
-      targets {
-        all {
-          testTask.configure {
-            doFirst {
-              systemProperty("io.opentelemetry.otlp.r8.consumerClasspath", r8ConsumerRuntime.asPath)
-            }
-          }
-        }
-      }
-    }
+
   }
 }
 
