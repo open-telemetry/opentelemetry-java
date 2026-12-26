@@ -80,6 +80,10 @@ final class B3PropagatorExtractorSingleHeader implements B3PropagatorExtractor {
               .with(Span.wrap(Common.buildSpanContext(traceId, spanId, Common.TRUE_INT))));
     }
 
+    // Explicitly clear any inherited true value so injectors do not propagate stale debug state.
+    if (Boolean.TRUE.equals(context.get(B3Propagator.DEBUG_CONTEXT_KEY))) {
+      context = context.with(B3Propagator.DEBUG_CONTEXT_KEY, false);
+    }
     return Optional.of(context.with(Span.wrap(Common.buildSpanContext(traceId, spanId, sampled))));
   }
 }
