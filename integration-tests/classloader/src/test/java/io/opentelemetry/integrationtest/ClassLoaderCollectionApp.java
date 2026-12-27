@@ -28,14 +28,18 @@ public final class ClassLoaderCollectionApp {
   private ClassLoaderCollectionApp() {}
 
   public static void run(String endpoint, ExecutorService executorService) {
-    // Use a short call timeout: OkHttp's AsyncTimeout watchdog keeps the last scheduled call
-    // timeout (and through it the RealCall, request body, and application classes) reachable
-    // until the call timeout elapses. The default 10s timeout would race the GC assertion below.
     OtlpHttpSpanExporter exporter =
         OtlpHttpSpanExporter.builder()
             .setEndpoint(endpoint)
             .setExecutorService(executorService)
-            .setTimeout(Duration.ofSeconds(2))
+            // On older JDKs, OkHttp helper threads can inherit the protection domains of
+            // application code on the stack. Avoid starting them from the retry interceptor
+            // or from connection pool cleanup during exporter shutdown.
+            .setRetryPolicy(null)
+            .addHeader("Connection", "close")
+            // Okio's watchdog can retain the call until its timeout. Keep this below the
+            // GC assertion's timeout while allowing for a cold start on busy CI workers.
+            .setTimeout(Duration.ofSeconds(5))
             .build();
     SdkTracerProvider tracerProvider =
         SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exporter)).build();
