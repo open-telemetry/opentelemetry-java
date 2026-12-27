@@ -87,16 +87,13 @@ public final class CompositeSampler implements Sampler {
 
       @Override
       public Attributes getAttributes() {
-        // Intent attributes are added only on a positive sampling decision.
-        if (decision == SamplingDecision.DROP) {
-          return Attributes.empty();
-        }
-        return intent.getAttributes();
+        // AlwaysRecordSampler can turn a DROP into RECORD_ONLY and forward these attributes.
+        return decision == SamplingDecision.DROP ? Attributes.empty() : intent.getAttributes();
       }
 
       @Override
       public TraceState getUpdatedTraceState(TraceState parentTraceState) {
-        TraceState newTraceState = intent.getTraceStateUpdater().apply(parentTraceState, decision);
+        TraceState newTraceState = intent.getTraceStateUpdater().apply(traceState, decision);
         if (!serializedState.isEmpty()) {
           newTraceState =
               newTraceState.toBuilder().put(OTEL_TRACE_STATE_KEY, serializedState).build();

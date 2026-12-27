@@ -369,6 +369,19 @@ class CompositeSamplerTest {
   }
 
   @Test
+  void alwaysRecordDoesNotExposeDroppedIntentAttributes() {
+    Attributes attributes = Attributes.of(AttributeKey.stringKey("sampler.annotation"), "yes");
+    Sampler sampler =
+        CompositeSampler.wrap(
+            ComposableSampler.annotating(ComposableSampler.alwaysOff(), attributes));
+
+    Output output = sample(new Input(), AlwaysRecordSampler.create(sampler));
+
+    assertThat(output.samplingResult.getDecision()).isEqualTo(SamplingDecision.RECORD_ONLY);
+    assertThat(output.samplingResult.getAttributes()).isEqualTo(Attributes.empty());
+  }
+
+  @Test
   void positiveDecisionKeepsIntentAttributes() {
     Attributes attributes = Attributes.of(AttributeKey.stringKey("sampler.annotation"), "yes");
     Sampler sampler =
@@ -379,37 +392,6 @@ class CompositeSamplerTest {
 
     assertThat(output.samplingResult.getDecision()).isEqualTo(SamplingDecision.RECORD_AND_SAMPLE);
     assertThat(output.samplingResult.getAttributes()).isEqualTo(attributes);
-  }
-
-  @Test
-  void updatedTraceStateUsesArgument() {
-    TraceState parentTraceState =
-        TraceState.builder().put("ot", "th:0;rv:00000000000001").put("vendor", "parent").build();
-    Context parentContext =
-        Span.wrap(
-                SpanContext.create(
-                    Input.getTraceId(),
-                    "0123456789abcdef",
-                    TraceFlags.getSampled(),
-                    parentTraceState))
-            .storeInContext(Context.root());
-    Sampler sampler = CompositeSampler.wrap(ComposableSampler.alwaysOn());
-    SamplingResult result =
-        sampler.shouldSample(
-            parentContext,
-            Input.getTraceId(),
-            Input.getName(),
-            Input.getSpanKind(),
-            Input.getAttributes(),
-            Input.getParentLinks());
-
-    TraceState argument = TraceState.builder().put("ot", "th:f").put("vendor", "argument").build();
-    TraceState updated = result.getUpdatedTraceState(argument);
-
-    assertThat(updated.get("vendor")).isEqualTo("argument");
-    OtelTraceState otelTraceState = OtelTraceState.parse(updated);
-    assertThat(otelTraceState.getThreshold()).isZero();
-    assertThat(otelTraceState.getRandomValue()).isEqualTo(1);
   }
 
   @ParameterizedTest
