@@ -139,15 +139,16 @@ class AttributesAdviceTest {
 
   @ParameterizedTest
   @ArgumentsSource(InstrumentsProvider.class)
-  void instrumentWithAdviceAndDescriptionViews(
+  void onlyViewsWithoutAnExplicitFilterInheritAdvice(
       InstrumentFactory instrumentFactory, PointsAssert<AbstractPointAssert<?, ?>> pointsAssert) {
     InMemoryMetricReader reader = InMemoryMetricReader.create();
+    InstrumentSelector selector = InstrumentSelector.builder().setName("test").build();
     meterProvider =
         SdkMeterProvider.builder()
             .registerMetricReader(reader)
+            .registerView(selector, View.builder().setDescription("description").build())
             .registerView(
-                InstrumentSelector.builder().setName("test").build(),
-                View.builder().setDescription("description").build())
+                selector, View.builder().setName("all").setAttributeFilter(key -> true).build())
             .build();
 
     Instrument instrument =
@@ -156,14 +157,16 @@ class AttributesAdviceTest {
     instrument.record(1, ATTRIBUTES);
 
     assertThat(reader.collectAllMetrics())
-        .satisfiesExactly(metric -> {
-          assertThat(metric).hasDescription("description");
-          pointsAssert.hasPointSatisfying(
-              assertThat(metric),
-              point ->
-                  point.hasAttributesSatisfyingExactly(
-                      equalTo(stringKey("key1"), "1"), equalTo(stringKey("key2"), "2")));
-        });
+        .satisfiesExactlyInAnyOrder(
+            metric ->
+                pointsAssert.hasPointSatisfying(
+                    assertThat(metric).hasName("test").hasDescription("description"),
+                    point ->
+                        point.hasAttributesSatisfyingExactly(
+                            equalTo(stringKey("key1"), "1"), equalTo(stringKey("key2"), "2"))),
+            metric ->
+                pointsAssert.hasPointSatisfying(
+                    assertThat(metric).hasName("all"), point -> point.hasAttributes(ATTRIBUTES)));
   }
 
   static final class InstrumentsProvider implements ArgumentsProvider {
