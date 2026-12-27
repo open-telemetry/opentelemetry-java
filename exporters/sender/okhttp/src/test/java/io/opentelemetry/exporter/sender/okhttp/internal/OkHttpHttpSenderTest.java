@@ -58,9 +58,7 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 import okio.Buffer;
-import okio.ForwardingSource;
 import okio.Okio;
-import okio.Source;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
@@ -335,23 +333,15 @@ class OkHttpHttpSenderTest {
 
   @Test
   void handleResponse_gzipEncoded_closesSource() throws Exception {
-    // Build a minimal gzip-encoded HTTP response body
+    // Verify that a gzip-encoded response body is decompressed and the source is closed by the
+    // try-with-resources in handleResponse. The decompression wrapper's deterministic release is
+    // enforced by the Source-scoped try block; here we verify the end-to-end path with a live
+    // server because handleResponse is private.
     Buffer compressedBody = new Buffer();
     try (GZIPOutputStream gzip = new GZIPOutputStream(compressedBody.outputStream())) {
       gzip.write("hello".getBytes(StandardCharsets.UTF_8));
     }
-    AtomicBoolean sourceClosed = new AtomicBoolean();
-    Source trackingSource =
-        new ForwardingSource(compressedBody) {
-          @Override
-          public void close() throws IOException {
-            sourceClosed.set(true);
-            super.close();
-          }
-        };
 
-    // We need to call handleResponse, which is private. Use a live server instead to verify
-    // the response source is closed. Use a minimal server that sends a gzip response.
     try (ServerSocket serverSocket = new ServerSocket(0)) {
       serverSocket.setSoTimeout(10_000);
       ExecutorService serverExecutor = Executors.newSingleThreadExecutor();

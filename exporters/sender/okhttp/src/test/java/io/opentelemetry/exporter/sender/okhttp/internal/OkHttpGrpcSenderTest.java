@@ -16,12 +16,13 @@ import io.opentelemetry.sdk.common.export.GrpcResponse;
 import io.opentelemetry.sdk.common.export.GrpcStatusCode;
 import io.opentelemetry.sdk.common.export.MessageWriter;
 import io.opentelemetry.sdk.common.export.RetryPolicy;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.ConnectException;
 import java.net.ServerSocket;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -43,9 +44,8 @@ import okhttp3.Protocol;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
-import okio.Buffer;
+import okio.BufferedSource;
 import okio.ForwardingSource;
-import okio.Okio;
 import okio.Source;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -483,141 +483,120 @@ class OkHttpGrpcSenderTest {
   }
 
   @Test
-  void handleResponse_successfulGzip_closesGzipSource() {
-    OkHttpGrpcSender sender = createSender(Long.MAX_VALUE);
+  void handleResponse_gzipResponse_success() throws IOException {
+    CloseTrackingSender sender = createTrackingSender(Long.MAX_VALUE);
     AtomicReference<GrpcResponse> responseRef = new AtomicReference<>();
-    AtomicBoolean bodyClosed = new AtomicBoolean();
+    byte[] message = "ok!".getBytes(StandardCharsets.UTF_8);
 
-    byte[] payload = new byte[] {'o', 'k'};
-    byte[] compressed = gzipCompress(payload);
-    byte[] frame = grpcFrame(true, compressed);
+    sender.handleResponse(
+        gzipEncodedResponse(compressedFrame(gzip(message)), "0"), responseRef::set);
 
-    ResponseBody trackingBody = trackingResponseBody(frame, GRPC_MEDIA_TYPE, bodyClosed);
-    Response response =
-        new Response.Builder()
-            .request(new Request.Builder().url("http://localhost/").build())
-            .protocol(Protocol.HTTP_2)
-            .code(200)
-            .body(trackingBody)
-            .message("OK")
-            .trailers(() -> Headers.of("grpc-status", "0"))
-            .addHeader("grpc-encoding", "gzip")
-            .build();
-
-    sender.handleResponse(response, responseRef::set);
-
-    assertThat(bodyClosed.get())
-        .withFailMessage(
-            "ResponseBody not closed; GzipSource release deferred to GC"
-                + " instead of deterministic close")
-        .isTrue();
-    assertThat(responseRef.get().getResponseMessage()).containsExactly((byte) 'o', (byte) 'k');
+    assertThat(responseRef.get().getStatusCode()).isEqualTo(GrpcStatusCode.OK);
+    assertThat(responseRef.get().getResponseMessage()).containsExactly(message);
+    // Regression: the decompression wrapper must be closed after a successful read, not left to
+    // GC-driven cleanup. Removing the try-with-resources in handleResponse would fail this.
+    assertThat(sender.gzipSourceClosed.get()).as("GzipSource was closed on success").isTrue();
   }
 
   @Test
-  void handleResponse_readFailure_closesResponseBody() {
-    OkHttpGrpcSender sender = createSender(Long.MAX_VALUE);
+  void handleResponse_gzipResponse_oversized() throws IOException {
+    // The compressed payload fits within the limit, but the decompressed message does not.
+    long maxResponseBodySize = 128;
+    byte[] compressed = gzip(new byte[4096]);
+    assertThat((long) compressed.length).isLessThan(maxResponseBodySize);
+    CloseTrackingSender sender = createTrackingSender(maxResponseBodySize);
     AtomicReference<GrpcResponse> responseRef = new AtomicReference<>();
-    AtomicBoolean bodyClosed = new AtomicBoolean();
 
-    byte[] frame = grpcFrame(false, new byte[0]);
+    sender.handleResponse(gzipEncodedResponse(compressedFrame(compressed), "0"), responseRef::set);
 
-    ResponseBody trackingBody = trackingResponseBody(frame, GRPC_MEDIA_TYPE, bodyClosed);
-    Response response =
-        new Response.Builder()
-            .request(new Request.Builder().url("http://localhost/").build())
-            .protocol(Protocol.HTTP_2)
-            .code(200)
-            .body(trackingBody)
-            .message("OK")
-            .trailers(() -> Headers.of("grpc-status", "0"))
-            .build();
-
-    sender.handleResponse(response, responseRef::set);
-
-    assertThat(bodyClosed.get())
-        .withFailMessage(
-            "ResponseBody not closed after read failure;"
-                + " resource release deferred to GC instead of deterministic close")
-        .isTrue();
-  }
-
-  @Test
-  void handleResponse_oversizedMessage_closesResponseBody() {
-    OkHttpGrpcSender sender = createSender(1);
-    AtomicReference<GrpcResponse> responseRef = new AtomicReference<>();
-    AtomicBoolean bodyClosed = new AtomicBoolean();
-
-    byte[] payload = new byte[] {'a', 'b', 'c'};
-    byte[] frame = grpcFrame(false, payload);
-
-    ResponseBody trackingBody = trackingResponseBody(frame, GRPC_MEDIA_TYPE, bodyClosed);
-    Response response =
-        new Response.Builder()
-            .request(new Request.Builder().url("http://localhost/").build())
-            .protocol(Protocol.HTTP_2)
-            .code(200)
-            .body(trackingBody)
-            .message("OK")
-            .trailers(() -> Headers.of("grpc-status", "0"))
-            .build();
-
-    sender.handleResponse(response, responseRef::set);
-
-    assertThat(bodyClosed.get())
-        .withFailMessage(
-            "ResponseBody not closed for oversized message;"
-                + " resource release deferred to GC instead of deterministic close")
-        .isTrue();
     assertThat(responseRef.get().getStatusCode()).isEqualTo(GrpcStatusCode.RESOURCE_EXHAUSTED);
+    assertThat(responseRef.get().getResponseMessage()).isEmpty();
+    // Regression: the decompression wrapper must be closed on the oversized early return.
+    assertThat(sender.gzipSourceClosed.get()).as("GzipSource was closed on oversized").isTrue();
   }
 
-  private static ResponseBody trackingResponseBody(
-      byte[] data, MediaType mediaType, AtomicBoolean closedFlag) {
-    return new ResponseBody() {
-      private final Buffer buf = new Buffer().write(data);
+  @Test
+  void handleResponse_gzipResponse_corrupt() {
+    CloseTrackingSender sender = createTrackingSender(Long.MAX_VALUE);
+    AtomicReference<GrpcResponse> responseRef = new AtomicReference<>();
+    byte[] notGzip = "not gzip".getBytes(StandardCharsets.UTF_8);
 
-      @Override
-      public MediaType contentType() {
-        return mediaType;
-      }
+    sender.handleResponse(gzipEncodedResponse(compressedFrame(notGzip), "14"), responseRef::set);
 
-      @Override
-      public long contentLength() {
-        return data.length;
-      }
-
-      @Override
-      public okio.BufferedSource source() {
-        return Okio.buffer(
-            new ForwardingSource(buf) {
-              @Override
-              public void close() throws IOException {
-                closedFlag.set(true);
-                super.close();
-              }
-            });
-      }
-    };
+    assertThat(responseRef.get().getStatusCode()).isEqualTo(GrpcStatusCode.UNAVAILABLE);
+    assertThat(responseRef.get().getResponseMessage()).isEmpty();
+    // Regression: the decompression wrapper must be closed on the IOException path.
+    assertThat(sender.gzipSourceClosed.get()).as("GzipSource was closed on read failure").isTrue();
   }
 
-  private static byte[] grpcFrame(boolean compressed, byte[] payload) {
-    ByteBuffer buf = ByteBuffer.allocate(5 + payload.length).order(ByteOrder.BIG_ENDIAN);
-    buf.put((byte) (compressed ? 1 : 0));
-    buf.putInt(payload.length);
-    buf.put(payload);
-    return buf.array();
+  private static byte[] gzip(byte[] bytes) throws IOException {
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    try (GZIPOutputStream gzipOut = new GZIPOutputStream(out)) {
+      gzipOut.write(bytes);
+    }
+    return out.toByteArray();
   }
 
-  private static byte[] gzipCompress(byte[] data) {
-    try {
-      Buffer buffer = new Buffer();
-      try (GZIPOutputStream gzip = new GZIPOutputStream(buffer.outputStream())) {
-        gzip.write(data);
-      }
-      return buffer.readByteArray();
-    } catch (IOException e) {
-      throw new AssertionError(e);
+  /** Builds a gRPC message frame with the compression flag set. */
+  private static byte[] compressedFrame(byte[] payload) {
+    return ByteBuffer.allocate(5 + payload.length)
+        .put((byte) 1)
+        .putInt(payload.length)
+        .put(payload)
+        .array();
+  }
+
+  private static Response gzipEncodedResponse(byte[] frame, String grpcStatus) {
+    return new Response.Builder()
+        .request(new Request.Builder().url("http://localhost/").build())
+        .protocol(Protocol.HTTP_2)
+        .code(200)
+        .header("grpc-encoding", "gzip")
+        .body(ResponseBody.create(frame, GRPC_MEDIA_TYPE))
+        .message("HTTP message")
+        .trailers(() -> Headers.of("grpc-status", grpcStatus))
+        .build();
+  }
+
+  private static CloseTrackingSender createTrackingSender(long maxResponseBodySize) {
+    return new CloseTrackingSender(maxResponseBodySize);
+  }
+
+  /**
+   * An OkHttpGrpcSender that wraps the GzipSource returned by {@link
+   * OkHttpGrpcSender#openGzipSource} and records whether {@link Source#close()} was invoked. This
+   * is how the regression tests detect the wrapper cleanup: without the try-with-resources in
+   * {@code handleResponse}, {@link #gzipSourceClosed} stays {@code false}.
+   */
+  private static final class CloseTrackingSender extends OkHttpGrpcSender {
+    final AtomicBoolean gzipSourceClosed = new AtomicBoolean(false);
+
+    CloseTrackingSender(long maxResponseBodySize) {
+      super(
+          "http://localhost",
+          null,
+          Duration.ofSeconds(10),
+          Duration.ofSeconds(10),
+          Collections::emptyMap,
+          null,
+          null,
+          null,
+          null,
+          maxResponseBodySize,
+          null,
+          RETRYABLE_GRPC_STATUS_CODES);
+    }
+
+    @Override
+    Source openGzipSource(BufferedSource source) {
+      Source delegate = super.openGzipSource(source);
+      return new ForwardingSource(delegate) {
+        @Override
+        public void close() throws IOException {
+          gzipSourceClosed.set(true);
+          super.close();
+        }
+      };
     }
   }
 
