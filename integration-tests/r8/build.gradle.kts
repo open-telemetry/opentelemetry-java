@@ -30,6 +30,11 @@ otelJava.minJavaVersionSupported.set(JavaVersion.VERSION_11)
 val consumerRuntime = configurations.create("consumerRuntime") {
   isCanBeConsumed = false
 }
+val r8Tool = configurations.create("r8Tool") {
+  isCanBeConsumed = false
+  isCanBeResolved = true
+  extendsFrom(configurations.getByName("dependencyManagement"))
+}
 val r8JavaVersion = providers.gradleProperty("r8JavaVersion").map(String::toInt).orElse(25)
 
 abstract class OptimizeConsumer @Inject constructor(private val execOperations: ExecOperations) : DefaultTask() {
@@ -86,7 +91,9 @@ abstract class OptimizeConsumer @Inject constructor(private val execOperations: 
       isIgnoreExitValue = true
     }
     Files.write(log.toPath(), processOutput.toByteArray())
-    check(result.exitValue == 0) { "R8 optimization failed with exit code ${result.exitValue}" }
+    check(result.exitValue == 0) {
+      "R8 optimization failed with exit code ${result.exitValue}:\n${processOutput.toString(Charsets.UTF_8.name())}"
+    }
   }
 }
 
@@ -122,6 +129,7 @@ class ConsumerClasspathArguments(@get:Classpath val files: FileCollection) : Com
 dependencies {
   implementation(project(":exporters:otlp:all"))
   testImplementation("com.android.tools:r8")
+  add(r8Tool.name, "com.android.tools:r8")
   add(consumerRuntime.name, project(":exporters:otlp:all"))
 }
 
@@ -131,7 +139,7 @@ val mergedRules = tasks.register("mergeConsumerRules", MergeConsumerRules::class
 }
 val optimize = tasks.register("optimizeConsumer", OptimizeConsumer::class.java) {
   dependsOn(tasks.named("classes"), mergedRules)
-  r8Classpath.from(configurations.getByName("testRuntimeClasspath"))
+  r8Classpath.from(r8Tool)
   consumerClasspath.from(consumerRuntime)
   consumerClasses.from(sourceSets.main.get().output.classesDirs)
   rulesFile.set(mergedRules.flatMap { it.outputFile })
