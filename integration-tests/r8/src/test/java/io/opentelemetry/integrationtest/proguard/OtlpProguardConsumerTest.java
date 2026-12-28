@@ -36,7 +36,7 @@ class OtlpProguardConsumerTest {
           "io.opentelemetry.api.incubator.trace.ExtendedSpanBuilder",
           "io.opentelemetry.api.incubator.trace.ExtendedTracer",
           "io.opentelemetry.sdk.autoconfigure.spi.internal.AutoConfigureListener",
-          "io.opentelemetry.sdk.autoconfigure.spi.internal.ComponentProvider",
+          "io.opentelemetry.sdk.autoconfigure.spi.declarativeconfig.ComponentProvider",
           "io.opentelemetry.sdk.autoconfigure.spi.logs.ConfigurableLogRecordExporterProvider",
           "io.opentelemetry.sdk.autoconfigure.spi.metrics.ConfigurableMetricExporterProvider",
           "io.opentelemetry.sdk.autoconfigure.spi.traces.ConfigurableSpanExporterProvider");
