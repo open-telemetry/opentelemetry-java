@@ -8,11 +8,11 @@ package io.opentelemetry.sdk.trace.export;
 import static java.util.Objects.requireNonNull;
 
 import io.opentelemetry.api.metrics.MeterProvider;
+import io.opentelemetry.common.impl.ThrowableUtil;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.InternalTelemetryVersion;
 import io.opentelemetry.sdk.common.internal.ComponentId;
-import io.opentelemetry.sdk.common.internal.ThrowableUtil;
 import io.opentelemetry.sdk.trace.ReadWriteSpan;
 import io.opentelemetry.sdk.trace.ReadableSpan;
 import io.opentelemetry.sdk.trace.SpanProcessor;
@@ -37,8 +37,6 @@ import java.util.logging.Logger;
  * {@link SimpleSpanProcessor} is generally meant to for logging exporters only.
  */
 public final class SimpleSpanProcessor implements SpanProcessor {
-
-  private static final ComponentId COMPONENT_ID = ComponentId.generateLazy("simple_span_processor");
 
   private static final Logger logger = Logger.getLogger(SimpleSpanProcessor.class.getName());
 
@@ -84,7 +82,9 @@ public final class SimpleSpanProcessor implements SpanProcessor {
     this.exportUnsampledSpans = exportUnsampledSpans;
     spanProcessorInstrumentation =
         SpanProcessorInstrumentation.get(
-            InternalTelemetryVersion.LATEST, COMPONENT_ID, meterProvider);
+            InternalTelemetryVersion.LATEST,
+            ComponentId.generateLazy("simple_span_processor"),
+            meterProvider);
   }
 
   @Override

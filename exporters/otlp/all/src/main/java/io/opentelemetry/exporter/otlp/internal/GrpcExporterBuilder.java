@@ -230,6 +230,7 @@ public class GrpcExporterBuilder {
         };
 
     boolean isPlainHttp = "http".equals(endpoint.getScheme());
+    TlsConfigHelper.ResolvedTls resolvedTls = isPlainHttp ? null : tlsConfigHelper.resolve();
     GrpcSenderProvider grpcSenderProvider = resolveGrpcSenderProvider(componentLoader);
     GrpcSender grpcSender =
         grpcSenderProvider.createSender(
@@ -241,8 +242,8 @@ public class GrpcExporterBuilder {
                 connectTimeout,
                 headerSupplier,
                 retryPolicy,
-                isPlainHttp ? null : tlsConfigHelper.getSslContext(),
-                isPlainHttp ? null : tlsConfigHelper.getTrustManager(),
+                resolvedTls == null ? null : resolvedTls.getSslContext(),
+                resolvedTls == null ? null : resolvedTls.getTrustManager(),
                 executorService,
                 grpcChannel,
                 // 4mb to align with spec guidance - even though we don't do anything with the

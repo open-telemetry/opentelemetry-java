@@ -8,8 +8,6 @@ package io.opentelemetry.api.baggage.propagation;
 import io.opentelemetry.api.baggage.BaggageBuilder;
 import io.opentelemetry.api.baggage.BaggageEntryMetadata;
 import java.nio.charset.StandardCharsets;
-import java.util.logging.Level;
-import java.util.logging.Logger;
 import javax.annotation.Nullable;
 
 /**
@@ -21,8 +19,6 @@ import javax.annotation.Nullable;
  * anything besides element terminator (comma).
  */
 class Parser {
-
-  private static final Logger LOGGER = Logger.getLogger(Parser.class.getName());
 
   private enum State {
     KEY,
@@ -41,6 +37,7 @@ class Parser {
   private int metaStart;
 
   private boolean skipToNext;
+  private boolean invalidMembers;
   private int entriesAdded;
 
   Parser(String baggageHeader, int maxEntries) {
@@ -136,6 +133,10 @@ class Parser {
     return entriesAdded;
   }
 
+  boolean hasInvalidMembers() {
+    return invalidMembers;
+  }
+
   private void putBaggage(
       BaggageBuilder baggage,
       @Nullable String key,
@@ -144,15 +145,10 @@ class Parser {
     if (entriesAdded >= maxEntries) {
       return;
     }
-    String decodedValue;
-    try {
-      decodedValue = decodeValue(value);
-    } catch (IllegalArgumentException e) {
-      LOGGER.log(Level.WARNING, "Skipping invalid baggage member", e);
-      return;
-    }
-    if (!W3CBaggagePropagator.isValidBaggageMetadata(metadataValue)) {
-      LOGGER.log(Level.WARNING, "Skipping baggage member with invalid metadata");
+    String decodedValue = decodeValue(value);
+    if ((value != null && decodedValue == null)
+        || !W3CBaggagePropagator.isValidBaggageMetadata(metadataValue)) {
+      invalidMembers = true;
       return;
     }
     BaggageEntryMetadata baggageEntryMetadata =

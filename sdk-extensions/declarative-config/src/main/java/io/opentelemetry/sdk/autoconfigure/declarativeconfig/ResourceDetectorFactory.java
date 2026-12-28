@@ -9,7 +9,7 @@ import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.Exper
 import io.opentelemetry.sdk.resources.Resource;
 
 final class ResourceDetectorFactory
-    implements Factory<ExperimentalResourceDetectorModel, Resource> {
+    implements Factory<ExperimentalResourceDetectorModel, ResourceAndName> {
   private static final ResourceDetectorFactory INSTANCE = new ResourceDetectorFactory();
 
   private ResourceDetectorFactory() {}
@@ -19,10 +19,11 @@ final class ResourceDetectorFactory
   }
 
   @Override
-  public Resource create(
+  public ResourceAndName create(
       ExperimentalResourceDetectorModel model, DeclarativeConfigContext context) {
     ConfigKeyValue detectorKeyValue =
         FileConfigUtil.validateSingleKeyValue(context, model, "resource detector");
-    return context.loadComponent(Resource.class, detectorKeyValue);
+    return ResourceAndName.create(
+        context.loadComponent(Resource.class, detectorKeyValue), detectorKeyValue.getKey());
   }
 }

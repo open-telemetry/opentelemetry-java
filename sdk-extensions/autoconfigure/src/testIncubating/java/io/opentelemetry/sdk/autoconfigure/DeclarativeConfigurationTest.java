@@ -32,10 +32,17 @@ import io.opentelemetry.sdk.autoconfigure.spi.internal.DefaultConfigProperties;
 import io.opentelemetry.sdk.internal.ExtendedOpenTelemetrySdk;
 import io.opentelemetry.sdk.internal.OpenTelemetrySdkBuilderUtil;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
+import io.opentelemetry.sdk.logs.SdkLoggerProviderBuilder;
+import io.opentelemetry.sdk.logs.internal.SdkLoggerProviderUtil;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
+import io.opentelemetry.sdk.metrics.SdkMeterProviderBuilder;
+import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
 import io.opentelemetry.sdk.resources.Resource;
+import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.SdkTracerProviderBuilder;
 import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
+import io.opentelemetry.sdk.trace.internal.SdkTracerProviderUtil;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -123,22 +130,39 @@ class DeclarativeConfigurationTest {
 
     OpenTelemetrySdk openTelemetrySdk = autoConfiguredOpenTelemetrySdk.getOpenTelemetrySdk();
     Resource resource = Resource.getDefault().toBuilder().put("service.name", "test").build();
+    SdkResourceProvider expectedResourceProvider =
+        SdkResourceProvider.builder()
+            .addConstantResource(Resource.getDefault(), "default")
+            .addConstantResource(
+                Resource.builder().put("service.name", "test").build(), "attributes")
+            .build();
+    SdkMeterProviderBuilder expectedMeterBuilder = SdkMeterProvider.builder();
+    SdkMeterProviderUtil.setSdkResourceProvider(expectedMeterBuilder, expectedResourceProvider);
+    SdkLoggerProviderBuilder expectedLoggerBuilder = SdkLoggerProvider.builder();
+    SdkLoggerProviderUtil.setSdkResourceProvider(expectedLoggerBuilder, expectedResourceProvider);
+    SdkTracerProviderBuilder expectedTracerBuilder =
+        SdkTracerProvider.builder()
+            .addSpanProcessor(SimpleSpanProcessor.create(LoggingSpanExporter.create()));
+    SdkTracerProviderUtil.setSdkResourceProvider(expectedTracerBuilder, expectedResourceProvider);
     OpenTelemetrySdk expectedSdk =
         OpenTelemetrySdkBuilderUtil.setConfigProvider(
                 OpenTelemetrySdk.builder()
-                    .setMeterProvider(SdkMeterProvider.builder().setResource(resource).build())
-                    .setLoggerProvider(SdkLoggerProvider.builder().setResource(resource).build())
-                    .setTracerProvider(
-                        SdkTracerProvider.builder()
-                            .setResource(resource)
-                            .addSpanProcessor(
-                                SimpleSpanProcessor.create(LoggingSpanExporter.create()))
-                            .build()),
+                    .setMeterProvider(expectedMeterBuilder.build())
+                    .setLoggerProvider(expectedLoggerBuilder.build())
+                    .setTracerProvider(expectedTracerBuilder.build()),
                 ((ExtendedOpenTelemetrySdk) openTelemetrySdk).getSdkConfigProvider())
             .build();
 
     cleanup.addCloseable(expectedSdk);
     assertThat(openTelemetrySdk.toString()).hasToString(expectedSdk.toString());
+    SdkResourceProvider tracerRp =
+        SdkTracerProviderUtil.getSdkResourceProvider(openTelemetrySdk.getSdkTracerProvider());
+    assertThat(tracerRp)
+        .isSameAs(
+            SdkMeterProviderUtil.getSdkResourceProvider(openTelemetrySdk.getSdkMeterProvider()));
+    assertThat(tracerRp)
+        .isSameAs(
+            SdkLoggerProviderUtil.getSdkResourceProvider(openTelemetrySdk.getSdkLoggerProvider()));
     // AutoConfiguredOpenTelemetrySdk#getResource() is set to a dummy value when configuring from
     // file
     assertThat(autoConfiguredOpenTelemetrySdk.getResource()).isEqualTo(resource);

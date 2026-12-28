@@ -70,9 +70,10 @@ public abstract class AutoConfiguredOpenTelemetrySdk {
    * <p>This method is experimental so not public. You may reflectively call it using {@link
    * AutoConfigureUtil#getConfig(AutoConfiguredOpenTelemetrySdk)}.
    *
-   * <p>If declarative config was used, {@link #getOpenTelemetrySdk()} will return an instance of
-   * {@link ExtendedOpenTelemetry} and you can use {@link ExtendedOpenTelemetry#getConfigProvider()}
-   * to access the configuration.
+   * <p>If declarative config was used and {@code io.opentelemetry:opentelemetry-api-incubator} is
+   * on the classpath, {@link #getOpenTelemetrySdk()} will return an instance of {@link
+   * ExtendedOpenTelemetry} and you can use {@link ExtendedOpenTelemetry#getConfigProvider()} to
+   * access the configuration.
    */
   @Nullable
   abstract ConfigProperties getConfig();

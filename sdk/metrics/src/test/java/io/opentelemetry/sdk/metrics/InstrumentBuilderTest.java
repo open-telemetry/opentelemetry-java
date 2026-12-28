@@ -24,7 +24,8 @@ class InstrumentBuilderTest {
       MeterProviderSharedState.create(
           TestClock.create(),
           SdkResourceProvider.create(Resource.getDefault()),
-          asExemplarFilterInternal(ExemplarFilter.alwaysOff()));
+          asExemplarFilterInternal(ExemplarFilter.alwaysOff()),
+          /* contextScopedAttributesFilter= */ null);
   static final InstrumentationScopeInfo SCOPE = InstrumentationScopeInfo.create("scope-name");
   public static final SdkMeter SDK_METER =
       new SdkMeter(
@@ -48,7 +49,7 @@ class InstrumentBuilderTest {
                 + "unit=instrument-unit, "
                 + "type=COUNTER, "
                 + "valueType=LONG, "
-                + "advice=Advice{explicitBucketBoundaries=null, attributes=null}"
+                + "advice=Advice{explicitBucketBoundaries=null, attributes=null, optIn=false}"
                 + "}}");
   }
 
@@ -71,7 +72,7 @@ class InstrumentBuilderTest {
                 + "unit=instrument-unit, "
                 + "type=HISTOGRAM, "
                 + "valueType=DOUBLE, "
-                + "advice=Advice{explicitBucketBoundaries=null, attributes=null}"
+                + "advice=Advice{explicitBucketBoundaries=null, attributes=null, optIn=false}"
                 + "}}");
   }
 }

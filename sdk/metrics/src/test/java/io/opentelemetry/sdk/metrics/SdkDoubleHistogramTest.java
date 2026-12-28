@@ -9,7 +9,6 @@ import static io.opentelemetry.api.common.AttributeKey.stringKey;
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.assertThat;
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.attributeEntry;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.netmikey.logunit.api.LogCapturer;
 import io.opentelemetry.api.common.Attributes;
@@ -52,13 +51,6 @@ class SdkDoubleHistogramTest {
 
   @RegisterExtension
   LogCapturer logs = LogCapturer.create().captureForType(SdkDoubleHistogram.class);
-
-  @Test
-  void record_PreventNullAttributes() {
-    assertThatThrownBy(() -> sdkMeter.histogramBuilder("testHistogram").build().record(1.0, null))
-        .isInstanceOf(NullPointerException.class)
-        .hasMessage("attributes");
-  }
 
   @Test
   void collectMetrics_NoRecords() {
@@ -262,6 +254,15 @@ class SdkDoubleHistogramTest {
   void doubleHistogramRecord_NaN() {
     DoubleHistogram histogram = sdkMeter.histogramBuilder("testHistogram").build();
     histogram.record(Double.NaN);
+    assertThat(sdkMeterReader.collectAllMetrics()).hasSize(0);
+  }
+
+  @Test
+  @SuppressLogger(SdkDoubleHistogram.class)
+  void doubleHistogramRecord_Infinity() {
+    DoubleHistogram histogram = sdkMeter.histogramBuilder("testHistogram").build();
+    histogram.record(Double.POSITIVE_INFINITY);
+    histogram.record(Double.NEGATIVE_INFINITY);
     assertThat(sdkMeterReader.collectAllMetrics()).hasSize(0);
   }
 

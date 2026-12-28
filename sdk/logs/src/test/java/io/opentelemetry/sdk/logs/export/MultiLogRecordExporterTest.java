@@ -6,7 +6,11 @@
 package io.opentelemetry.sdk.logs.export;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.same;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -18,6 +22,10 @@ import io.opentelemetry.sdk.testing.logs.TestLogRecordData;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentMatchers;
@@ -135,6 +143,41 @@ class MultiLogRecordExporterTest {
     assertThat(multiLogRecordExporter.shutdown().isSuccess()).isFalse();
     verify(logRecordExporter1).shutdown();
     verify(logRecordExporter2).shutdown();
+  }
+
+  @Test
+  @SuppressLogger(MultiLogRecordExporter.class)
+  void suppressesReentrantExportDiagnostics() {
+    LogRecordExporter exporter =
+        LogRecordExporter.composite(logRecordExporter1, logRecordExporter2);
+    when(logRecordExporter1.export(LOG_LIST))
+        .thenThrow(new IllegalArgumentException("Export failed"));
+    when(logRecordExporter2.export(LOG_LIST)).thenReturn(CompletableResultCode.ofSuccess());
+    AtomicInteger diagnostics = new AtomicInteger();
+    Handler handler = mock(Handler.class);
+    doAnswer(
+            invocation -> {
+              if (diagnostics.incrementAndGet() == 1) {
+                assertThat(exporter.export(LOG_LIST).isSuccess()).isFalse();
+              }
+              return null;
+            })
+        .when(handler)
+        .publish(any());
+    Logger logger = Logger.getLogger(MultiLogRecordExporter.class.getName());
+    Level originalLevel = logger.getLevel();
+    logger.setLevel(Level.WARNING);
+    logger.addHandler(handler);
+    try {
+      assertThat(exporter.export(LOG_LIST).isSuccess()).isFalse();
+
+      assertThat(diagnostics.get()).isEqualTo(1);
+      verify(logRecordExporter1, times(2)).export(LOG_LIST);
+      verify(logRecordExporter2, times(2)).export(LOG_LIST);
+    } finally {
+      logger.removeHandler(handler);
+      logger.setLevel(originalLevel);
+    }
   }
 
   @Test

@@ -10,11 +10,11 @@ import static io.opentelemetry.sdk.common.export.MemoryMode.REUSABLE_DATA;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.metrics.ObservableDoubleMeasurement;
 import io.opentelemetry.api.metrics.ObservableLongMeasurement;
+import io.opentelemetry.common.impl.ThrottlingLogger;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.Clock;
 import io.opentelemetry.sdk.common.InstrumentationScopeInfo;
 import io.opentelemetry.sdk.common.export.MemoryMode;
-import io.opentelemetry.sdk.common.internal.ThrottlingLogger;
 import io.opentelemetry.sdk.metrics.View;
 import io.opentelemetry.sdk.metrics.data.AggregationTemporality;
 import io.opentelemetry.sdk.metrics.data.MetricData;
@@ -49,7 +49,7 @@ import javax.annotation.Nullable;
 public abstract class AsynchronousMetricStorage<T extends PointData> implements MetricStorage {
   private static final Logger logger = Logger.getLogger(AsynchronousMetricStorage.class.getName());
 
-  private final ThrottlingLogger throttlingLogger = new ThrottlingLogger(logger);
+  private final ThrottlingLogger throttlingLogger = ThrottlingLogger.create(logger);
   protected final RegisteredReader registeredReader;
   private final MetricDescriptor metricDescriptor;
   private final AggregationTemporality aggregationTemporality;
@@ -187,7 +187,9 @@ public abstract class AsynchronousMetricStorage<T extends PointData> implements 
 
   protected AggregatorHandle<T> createAggregatorHandle() {
     return aggregator.createHandle(
-        registeredReader.getLastCollectEpochNanosOrDefault(instrumentCreationEpochNanos));
+        Math.max(
+            registeredReader.getLastCollectEpochNanosOrDefault(instrumentCreationEpochNanos),
+            instrumentCreationEpochNanos));
   }
 
   @Nullable
@@ -274,10 +276,12 @@ public abstract class AsynchronousMetricStorage<T extends PointData> implements 
         currentPoints = new HashMap<>();
       }
 
-      // Start time for asynchronous delta instruments is the time of the last collection, or if no
-      // collection has yet taken place, the time the instrument was created.
+      // Start time for asynchronous delta instruments is the later of the previous collection
+      // and instrument creation, so newly created instruments never predate their creation.
       long startEpochNanos =
-          registeredReader.getLastCollectEpochNanosOrDefault(instrumentCreationEpochNanos);
+          Math.max(
+              registeredReader.getLastCollectEpochNanosOrDefault(instrumentCreationEpochNanos),
+              instrumentCreationEpochNanos);
 
       aggregatorHandles.forEach((attributes, handle) -> {
         T point =

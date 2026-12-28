@@ -7,7 +7,7 @@ package io.opentelemetry.sdk.autoconfigure.declarativeconfig;
 
 import static io.opentelemetry.sdk.autoconfigure.declarativeconfig.FileConfigUtil.requireNonNull;
 
-import io.opentelemetry.api.incubator.config.DeclarativeConfigException;
+import io.opentelemetry.api.config.DeclarativeConfigException;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.MetricReaderModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.PeriodicMetricReaderModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.PullMetricExporterModel;
@@ -68,6 +68,9 @@ final class MetricReaderFactory
 
       if (model.getInterval() != null) {
         builder.setInterval(Duration.ofMillis(model.getInterval()));
+      }
+      if (model.getTimeout() != null) {
+        builder.setExporterTimeout(Duration.ofMillis(model.getTimeout()));
       }
       CardinalityLimitSelector cardinalityLimitSelector = null;
       if (model.getCardinalityLimits() != null) {

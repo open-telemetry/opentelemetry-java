@@ -9,10 +9,11 @@ import static io.opentelemetry.api.internal.Utils.checkArgument;
 import static java.util.Objects.requireNonNull;
 
 import io.opentelemetry.sdk.common.InternalTelemetryVersion;
-import io.opentelemetry.sdk.common.internal.DaemonThreadFactory;
+import io.opentelemetry.sdk.common.impl.DaemonThreadFactory;
 import java.time.Duration;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import javax.annotation.Nullable;
 
@@ -34,6 +35,8 @@ public final class PeriodicMetricReaderBuilder {
   @Nullable private Long exporterTimeoutNanos;
 
   @Nullable private ScheduledExecutorService executor;
+
+  @Nullable private ThreadFactory workerThreadFactoryOverride;
 
   private int maxExportBatchSize;
 
@@ -90,10 +93,23 @@ public final class PeriodicMetricReaderBuilder {
     return setExporterTimeout(timeout.toNanos(), TimeUnit.NANOSECONDS);
   }
 
-  /** Sets the {@link ScheduledExecutorService} to schedule reads on. */
+  /**
+   * Sets the {@link ScheduledExecutorService} used to schedule periodic reads. Collection and
+   * export run on the worker thread configured by {@link #setWorkerThreadFactory(ThreadFactory)}.
+   */
   public PeriodicMetricReaderBuilder setExecutor(ScheduledExecutorService executor) {
     requireNonNull(executor, "executor");
     this.executor = executor;
+    return this;
+  }
+
+  /**
+   * Sets the {@link ThreadFactory} used to create the worker thread that collects and exports
+   * metrics. The provided factory is used as-is, so its thread settings are preserved.
+   */
+  public PeriodicMetricReaderBuilder setWorkerThreadFactory(ThreadFactory workerThreadFactory) {
+    requireNonNull(workerThreadFactory, "workerThreadFactory");
+    this.workerThreadFactoryOverride = workerThreadFactory;
     return this;
   }
 
@@ -117,13 +133,18 @@ public final class PeriodicMetricReaderBuilder {
     ScheduledExecutorService executor = this.executor;
     if (executor == null) {
       executor =
-          Executors.newScheduledThreadPool(1, new DaemonThreadFactory("PeriodicMetricReader"));
+          Executors.newScheduledThreadPool(1, DaemonThreadFactory.create("PeriodicMetricReader"));
     }
+    ThreadFactory workerThreadFactory =
+        workerThreadFactoryOverride != null
+            ? workerThreadFactoryOverride
+            : DaemonThreadFactory.create("PeriodicMetricReader-worker");
     return new PeriodicMetricReader(
         metricExporter,
         intervalNanos,
         exporterTimeoutNanos != null ? exporterTimeoutNanos : intervalNanos,
         executor,
+        workerThreadFactory,
         maxExportBatchSize,
         internalTelemetryVersion);
   }

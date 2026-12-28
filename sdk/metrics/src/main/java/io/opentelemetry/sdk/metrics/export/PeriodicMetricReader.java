@@ -5,13 +5,14 @@
 
 package io.opentelemetry.sdk.metrics.export;
 
+import static java.util.Objects.requireNonNull;
+
 import io.opentelemetry.api.metrics.MeterProvider;
 import io.opentelemetry.sdk.common.Clock;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.InternalTelemetryVersion;
 import io.opentelemetry.sdk.common.export.MemoryMode;
 import io.opentelemetry.sdk.common.internal.ComponentId;
-import io.opentelemetry.sdk.common.internal.DaemonThreadFactory;
 import io.opentelemetry.sdk.metrics.Aggregation;
 import io.opentelemetry.sdk.metrics.InstrumentType;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
@@ -23,6 +24,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
@@ -43,8 +45,7 @@ public final class PeriodicMetricReader implements MetricReader {
 
   private static final Clock CLOCK = Clock.getDefault();
 
-  private static final ComponentId COMPONENT_ID =
-      ComponentId.generateLazy("periodic_metric_reader");
+  private final ComponentId componentId = ComponentId.generateLazy("periodic_metric_reader");
 
   private final MetricExporter exporter;
   private final long intervalNanos;
@@ -71,7 +72,7 @@ public final class PeriodicMetricReader implements MetricReader {
   @Nullable private volatile ScheduledFuture<?> scheduledFuture;
 
   private volatile MetricReaderInstrumentation instrumentation =
-      new MetricReaderInstrumentation(COMPONENT_ID, MeterProvider.noop());
+      new MetricReaderInstrumentation(componentId, MeterProvider.noop());
 
   /**
    * Returns a new {@link PeriodicMetricReader} which exports to the {@code exporter} once every
@@ -91,6 +92,7 @@ public final class PeriodicMetricReader implements MetricReader {
       long intervalNanos,
       long exporterTimeoutNanos,
       ScheduledExecutorService scheduler,
+      ThreadFactory workerThreadFactory,
       int maxExportBatchSize,
       InternalTelemetryVersion internalTelemetryVersion) {
     this.exporter = exporter;
@@ -100,7 +102,9 @@ public final class PeriodicMetricReader implements MetricReader {
     this.maxExportBatchSize = maxExportBatchSize;
     this.internalTelemetryVersion = internalTelemetryVersion;
     this.worker =
-        new DaemonThreadFactory("PeriodicMetricReader-worker").newThread(this::workerLoop);
+        requireNonNull(
+            workerThreadFactory.newThread(this::workerLoop),
+            "workerThreadFactory.newThread() returned null");
   }
 
   @Override
@@ -202,7 +206,7 @@ public final class PeriodicMetricReader implements MetricReader {
   @SuppressWarnings("UnusedMethod")
   private void setMeterProvider(MeterProvider meterProvider) {
     if (internalTelemetryVersion != InternalTelemetryVersion.LEGACY) {
-      instrumentation = new MetricReaderInstrumentation(COMPONENT_ID, meterProvider);
+      instrumentation = new MetricReaderInstrumentation(componentId, meterProvider);
     }
   }
 
@@ -215,6 +219,8 @@ public final class PeriodicMetricReader implements MetricReader {
         + intervalNanos
         + ", maxExportBatchSize="
         + maxExportBatchSize
+        + ", exporterTimeoutNanos="
+        + exporterTimeoutNanos
         + '}';
   }
 

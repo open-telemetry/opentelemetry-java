@@ -35,12 +35,13 @@ class StreamJsonWriterTest {
   @SuppressWarnings("SystemOut")
   void testToString() throws IOException {
     assertThat(
-            new StreamJsonWriter(Files.newOutputStream(tempDir.resolve("foo")), "type").toString())
+            new StreamJsonWriter(Files.newOutputStream(tempDir.resolve("foo")), "type", null)
+                .toString())
         .startsWith("StreamJsonWriter{outputStream=")
         .contains("Channel");
-    assertThat(new StreamJsonWriter(System.out, "type").toString())
+    assertThat(new StreamJsonWriter(System.out, "type", null).toString())
         .isEqualTo("StreamJsonWriter{outputStream=stdout}");
-    assertThat(new StreamJsonWriter(System.err, "type").toString())
+    assertThat(new StreamJsonWriter(System.err, "type", null).toString())
         .isEqualTo("StreamJsonWriter{outputStream=stderr}");
   }
 
@@ -49,7 +50,7 @@ class StreamJsonWriterTest {
     Marshaler marshaler = mock(Marshaler.class);
     Mockito.doThrow(new IOException("test")).when(marshaler).writeJsonTo(any(OutputStream.class));
 
-    StreamJsonWriter writer = new StreamJsonWriter(System.out, "type");
+    StreamJsonWriter writer = new StreamJsonWriter(System.out, "type", null);
     writer.write(marshaler);
 
     logs.assertContains("Unable to write OTLP JSON type");
@@ -65,7 +66,7 @@ class StreamJsonWriterTest {
           }
         };
 
-    StreamJsonWriter writer = new StreamJsonWriter(outputStream, "type");
+    StreamJsonWriter writer = new StreamJsonWriter(outputStream, "type", null);
     writer.flush();
 
     logs.assertContains("Failed to flush items");

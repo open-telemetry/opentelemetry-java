@@ -13,6 +13,7 @@ otelJava.requireSuppressWarningsExplanation.set(false)
 otelJava.osgiServiceLoaderProcessor.set(true)
 
 dependencies {
+  testImplementation(project(":sdk:testing"))
 }
 
 tasks.test {

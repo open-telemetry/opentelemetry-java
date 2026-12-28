@@ -7,6 +7,7 @@ package io.opentelemetry.sdk.metrics;
 
 import static java.util.stream.Collectors.toMap;
 
+import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.internal.GuardedBy;
 import io.opentelemetry.api.metrics.BatchCallback;
@@ -17,6 +18,7 @@ import io.opentelemetry.api.metrics.LongUpDownCounterBuilder;
 import io.opentelemetry.api.metrics.Meter;
 import io.opentelemetry.api.metrics.MeterProvider;
 import io.opentelemetry.api.metrics.ObservableMeasurement;
+import io.opentelemetry.common.impl.ApiUsageLogger;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.InstrumentationScopeInfo;
 import io.opentelemetry.sdk.metrics.data.MetricData;
@@ -42,10 +44,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
+import javax.annotation.Nullable;
 
 /** {@link SdkMeter} is SDK implementation of {@link Meter}. */
 final class SdkMeter implements Meter {
@@ -89,16 +94,7 @@ final class SdkMeter implements Meter {
 
   private final MeterProviderSharedState meterProviderSharedState;
   private final InstrumentationScopeInfo instrumentationScopeInfo;
-
-  /**
-   * Returns true if the meter provider's exemplar filter samples nothing. Callers can use this to
-   * skip {@link io.opentelemetry.context.Context#current()} lookups on record paths that only need
-   * the current context to derive an exemplar span context.
-   */
-  boolean isExemplarsAlwaysOff() {
-    return meterProviderSharedState.getExemplarFilter() instanceof AlwaysOffExemplarFilter;
-  }
-
+  @Nullable private final Predicate<AttributeKey<?>> contextScopedAttributesFilter;
   private final Map<RegisteredReader, MetricStorageRegistry> readerStorageRegistries;
 
   private volatile boolean meterEnabled;
@@ -110,10 +106,28 @@ final class SdkMeter implements Meter {
       MeterConfig meterConfig) {
     this.instrumentationScopeInfo = instrumentationScopeInfo;
     this.meterProviderSharedState = meterProviderSharedState;
+    BiPredicate<InstrumentationScopeInfo, AttributeKey<?>> filter =
+        meterProviderSharedState.getContextScopedAttributesFilter();
+    this.contextScopedAttributesFilter =
+        filter == null ? null : key -> filter.test(instrumentationScopeInfo, key);
     this.readerStorageRegistries =
         registeredReaders.stream()
             .collect(toMap(Function.identity(), unused -> new MetricStorageRegistry()));
     this.meterEnabled = meterConfig.isEnabled();
+  }
+
+  /**
+   * Returns true if the meter provider's exemplar filter samples nothing. Callers can use this to
+   * skip {@link io.opentelemetry.context.Context#current()} lookups on record paths that only need
+   * the current context to derive an exemplar span context.
+   */
+  boolean isExemplarsAlwaysOff() {
+    return meterProviderSharedState.getExemplarFilter() instanceof AlwaysOffExemplarFilter;
+  }
+
+  @Nullable
+  Predicate<AttributeKey<?>> getContextScopedAttributesFilter() {
+    return contextScopedAttributesFilter;
   }
 
   void updateMeterConfig(MeterConfig meterConfig) {
@@ -179,7 +193,7 @@ final class SdkMeter implements Meter {
 
   @Override
   public LongCounterBuilder counterBuilder(String name) {
-    if (!checkValidInstrumentName(name)) {
+    if (!checkValidInstrumentName(name, "counterBuilder")) {
       return NOOP_METER.counterBuilder(NOOP_INSTRUMENT_NAME);
     }
     return INCUBATOR_AVAILABLE
@@ -189,7 +203,7 @@ final class SdkMeter implements Meter {
 
   @Override
   public LongUpDownCounterBuilder upDownCounterBuilder(String name) {
-    if (!checkValidInstrumentName(name)) {
+    if (!checkValidInstrumentName(name, "upDownCounterBuilder")) {
       return NOOP_METER.upDownCounterBuilder(NOOP_INSTRUMENT_NAME);
     }
     return INCUBATOR_AVAILABLE
@@ -199,7 +213,7 @@ final class SdkMeter implements Meter {
 
   @Override
   public DoubleHistogramBuilder histogramBuilder(String name) {
-    if (!checkValidInstrumentName(name)) {
+    if (!checkValidInstrumentName(name, "histogramBuilder")) {
       return NOOP_METER.histogramBuilder(NOOP_INSTRUMENT_NAME);
     }
     return INCUBATOR_AVAILABLE
@@ -209,7 +223,7 @@ final class SdkMeter implements Meter {
 
   @Override
   public DoubleGaugeBuilder gaugeBuilder(String name) {
-    if (!checkValidInstrumentName(name)) {
+    if (!checkValidInstrumentName(name, "gaugeBuilder")) {
       return NOOP_METER.gaugeBuilder(NOOP_INSTRUMENT_NAME);
     }
     return INCUBATOR_AVAILABLE
@@ -300,7 +314,8 @@ final class SdkMeter implements Meter {
                     meterProviderSharedState.getClock(),
                     instrument,
                     meterProviderSharedState.getExemplarFilter(),
-                    meterEnabled)));
+                    meterEnabled,
+                    getContextScopedAttributesFilter())));
       }
     }
 
@@ -346,22 +361,27 @@ final class SdkMeter implements Meter {
     return "SdkMeter{instrumentationScopeInfo=" + instrumentationScopeInfo + "}";
   }
 
-  /** Check if the instrument name is valid. If invalid, log a warning. */
-  // Visible for testing
-  static boolean checkValidInstrumentName(String name) {
-    if (name != null && VALID_INSTRUMENT_NAME_PATTERN.matcher(name).matches()) {
+  private static boolean checkValidInstrumentName(String name, String methodName) {
+    if (checkValidInstrumentName(name)) {
       return true;
     }
-    if (logger.isLoggable(Level.WARNING)) {
-      logger.log(
-          Level.WARNING,
+    // Q: only called internally so we don't need to check this stuff
+    if (name == null) {
+      ApiUsageLogger.logNullParam(Meter.class, methodName, "name");
+    } else {
+      ApiUsageLogger.logUsageIssue(
+          Meter.class,
+          methodName,
           "Instrument name \""
-              + name
-              + "\" is invalid, returning noop instrument. Instrument names must consist of 255 or fewer characters including alphanumeric, _, ., -, /, and start with a letter.",
-          new AssertionError());
+              + (name.length() <= 255 ? name : name.substring(0, 255) + "...")
+              + "\" is invalid, returning noop instrument. Instrument names must consist of 255 or fewer characters including alphanumeric, _, ., -, /, and start with a letter.");
     }
-
     return false;
+  }
+
+  // Visible for testing
+  static boolean checkValidInstrumentName(String name) {
+    return name != null && VALID_INSTRUMENT_NAME_PATTERN.matcher(name).matches();
   }
 
   private static class MultiWritableMetricStorage implements WriteableMetricStorage {

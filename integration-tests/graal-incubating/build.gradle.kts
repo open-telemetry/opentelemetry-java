@@ -10,18 +10,8 @@ otelJava.requireSuppressWarningsExplanation.set(false)
 otelJava.osgiEnabled.set(false)
 otelJava.minJavaVersionSupported.set(JavaVersion.VERSION_17)
 
-sourceSets {
-  main {
-    // We need to ensure that we have the shadowed classes on the classpath, without this
-    // we will get the <:sdk:trace-shaded-deps> classes only, without the shadowed ones
-    val traceShadedDeps = project(":sdk:trace-shaded-deps")
-    output.dir(traceShadedDeps.file("build/extracted/shadow"), "builtBy" to ":sdk:trace-shaded-deps:extractShadowJar")
-  }
-}
-
 dependencies {
   implementation(project(":sdk:all"))
-  implementation(project(":sdk:trace-shaded-deps"))
   implementation(project(":sdk:testing"))
   implementation(project(":exporters:otlp:all"))
   implementation(project(":api:incubator"))

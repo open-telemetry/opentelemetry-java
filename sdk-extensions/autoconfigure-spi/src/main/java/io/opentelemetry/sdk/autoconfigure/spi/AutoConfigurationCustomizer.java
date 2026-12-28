@@ -122,9 +122,12 @@ public interface AutoConfigurationCustomizer {
    * use {@link #addPropertiesSupplier(Supplier)} to set `otel.traces.sampler` to your named
    * sampler.
    *
-   * <p>Similarly, calling {@link SdkTracerProviderBuilder#setResource(Resource)} inside of your
-   * configuration function will cause any resource customizers to be ignored that were configured
-   * via {@link #addResourceCustomizer(BiFunction)}.
+   * <p>Prefer {@link #addResourceCustomizer(BiFunction)} instead of calling {@link
+   * SdkTracerProviderBuilder#setResource(Resource)} or {@link
+   * SdkTracerProviderBuilder#addResource(Resource)} on the builder. Modifying the resource at the
+   * signal provider level can opt that signal out of the shared SDK resource provider, and {@link
+   * SdkTracerProviderBuilder#setResource(Resource)} replaces detected resources and any results
+   * from {@link #addResourceCustomizer(BiFunction)}.
    */
   default AutoConfigurationCustomizer addTracerProviderCustomizer(
       BiFunction<SdkTracerProviderBuilder, ConfigProperties, SdkTracerProviderBuilder>
@@ -137,6 +140,13 @@ public interface AutoConfigurationCustomizer {
    * customization. The return value of the {@link BiFunction} will replace the passed-in argument.
    *
    * <p>Multiple calls will execute the customizers in order.
+   *
+   * <p>Prefer {@link #addResourceCustomizer(BiFunction)} instead of calling {@link
+   * SdkMeterProviderBuilder#setResource(Resource)} or {@link
+   * SdkMeterProviderBuilder#addResource(Resource)} on the builder. Modifying the resource at the
+   * signal provider level can opt that signal out of the shared SDK resource provider, and {@link
+   * SdkMeterProviderBuilder#setResource(Resource)} replaces detected resources and any results from
+   * {@link #addResourceCustomizer(BiFunction)}.
    */
   default AutoConfigurationCustomizer addMeterProviderCustomizer(
       BiFunction<SdkMeterProviderBuilder, ConfigProperties, SdkMeterProviderBuilder>
@@ -177,6 +187,13 @@ public interface AutoConfigurationCustomizer {
    * customization. The return value of the {@link BiFunction} will replace the passed-in argument.
    *
    * <p>Multiple calls will execute the customizers in order.
+   *
+   * <p>Prefer {@link #addResourceCustomizer(BiFunction)} instead of calling {@link
+   * SdkLoggerProviderBuilder#setResource(Resource)} or {@link
+   * SdkLoggerProviderBuilder#addResource(Resource)} on the builder. Modifying the resource at the
+   * signal provider level can opt that signal out of the shared SDK resource provider, and {@link
+   * SdkLoggerProviderBuilder#setResource(Resource)} replaces detected resources and any results
+   * from {@link #addResourceCustomizer(BiFunction)}.
    *
    * @since 1.19.0
    */
