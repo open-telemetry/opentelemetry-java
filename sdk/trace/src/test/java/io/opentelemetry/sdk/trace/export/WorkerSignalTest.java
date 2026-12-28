@@ -16,6 +16,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -24,13 +25,17 @@ import org.junit.jupiter.api.Timeout;
 @SuppressWarnings("PreferJavaTimeOverload")
 @Timeout(10)
 class WorkerSignalTest {
-  private final WorkerSignal signal = new WorkerSignal();
+  private final Semaphore notifications = new Semaphore(0);
+  private final WorkerSignal signal = new WorkerSignal(notifications);
 
   @Test
   void coalescesNotificationsBeforeWait() throws InterruptedException {
     signal.signal();
+    assertThat(notifications.availablePermits()).isEqualTo(1);
     signal.signal();
+    assertThat(notifications.availablePermits()).isEqualTo(1);
     signal.signal();
+    assertThat(notifications.availablePermits()).isEqualTo(1);
 
     assertThat(signal.await(0)).isTrue();
     assertThat(signal.await(0)).isFalse();

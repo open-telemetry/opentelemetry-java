@@ -25,7 +25,16 @@ import java.util.concurrent.TimeUnit;
  * <p>Signaling may wake a waiting consumer and is not guaranteed to be wait-free.
  */
 final class WorkerSignal {
-  private final Semaphore notifications = new Semaphore(0);
+  private final Semaphore notifications;
+
+  WorkerSignal() {
+    this(new Semaphore(0));
+  }
+
+  // Allows tests to inspect pending notifications without consuming them.
+  WorkerSignal(Semaphore notifications) {
+    this.notifications = notifications;
+  }
 
   void signal() {
     // Best-effort coalescing also avoids accumulating permits while the worker is busy.
