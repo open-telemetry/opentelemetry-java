@@ -53,9 +53,9 @@ public abstract class RegisteredView {
   public abstract View getView();
 
   /**
-   * The attributes filter applied to recorded measurements. Built from the view's {@link
-   * View#getAttributeFilter()} or, for the instrument-default view with attribute advice, from the
-   * advice's attribute keys.
+   * The filter applied to recorded measurements. An explicit {@link View#getAttributeFilter() view
+   * filter} takes precedence over the instrument's attributes advice. If neither is configured, all
+   * attributes are retained.
    */
   public abstract UnaryOperator<Attributes> getAttributesFilter();
 
