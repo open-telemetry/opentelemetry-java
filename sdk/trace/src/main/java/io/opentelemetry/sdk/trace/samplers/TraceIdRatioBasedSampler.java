@@ -35,7 +35,7 @@ final class TraceIdRatioBasedSampler implements Sampler {
   private final String description;
 
   static TraceIdRatioBasedSampler create(double ratio) {
-    if (ratio < 0.0 || ratio > 1.0) {
+    if (Double.isNaN(ratio) || ratio < 0.0 || ratio > 1.0) {
       throw new IllegalArgumentException("ratio must be in range [0.0, 1.0]");
     }
     long idUpperBound;

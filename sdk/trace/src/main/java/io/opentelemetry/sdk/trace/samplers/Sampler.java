@@ -86,7 +86,7 @@ public interface Sampler extends Closeable {
    *
    * @param ratio The desired ratio of sampling. Must be within [0.0, 1.0].
    * @return a new TraceIdRatioBased {@link Sampler}.
-   * @throws IllegalArgumentException if {@code ratio} is out of range
+   * @throws IllegalArgumentException if {@code ratio} is NaN or out of range
    */
   static Sampler traceIdRatioBased(double ratio) {
     return TraceIdRatioBasedSampler.create(ratio);

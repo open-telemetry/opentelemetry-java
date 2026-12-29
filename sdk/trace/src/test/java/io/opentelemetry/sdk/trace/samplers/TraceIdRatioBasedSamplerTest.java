@@ -69,6 +69,12 @@ class TraceIdRatioBasedSamplerTest {
   }
 
   @Test
+  void outOfRangeNaN() {
+    assertThatThrownBy(() -> Sampler.traceIdRatioBased(Double.NaN))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
   void descriptionShouldBeLocaleIndependent() {
     Sampler sampler = Sampler.traceIdRatioBased(0.5);
 
