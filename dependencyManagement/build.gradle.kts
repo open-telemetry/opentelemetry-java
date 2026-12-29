@@ -20,6 +20,7 @@ val armeriaVersion = "1.43.1"
 val junitVersion = "5.14.5"
 val junitPlatformVersion = "1.14.5"
 val okhttpVersion = "5.5.1"
+val r8Version = "9.5.33"
 
 val DEPENDENCY_BOMS = listOf(
   // for some reason boms show up as runtime dependencies in license and vulnerability scans
@@ -101,6 +102,7 @@ val DEPENDENCIES = listOf(
   "org.mock-server:mockserver-netty:5.15.0:shaded",
   "org.osgi:osgi.core:8.0.0",
   "org.skyscreamer:jsonassert:1.5.3",
+  "com.android.tools:r8:${r8Version}",
   "com.android.tools:desugar_jdk_libs:2.1.5",
 )
 
