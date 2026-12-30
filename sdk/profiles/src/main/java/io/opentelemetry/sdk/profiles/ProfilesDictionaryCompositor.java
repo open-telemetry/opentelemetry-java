@@ -58,7 +58,7 @@ public class ProfilesDictionaryCompositor {
     functionTable.putIfAbsent(FunctionData.create(0, 0, 0, 0));
     linkTable.putIfAbsent(LinkData.create(TraceId.getInvalid(), SpanId.getInvalid()));
     stringTable.putIfAbsent("");
-    attributeTable.putIfAbsent(KeyValueAndUnitData.create(0, Value.of(""), 0));
+    attributeTable.putIfAbsent(KeyValueAndUnitData.create(0, Value.empty(), 0));
     stackTable.putIfAbsent(StackData.create(Collections.emptyList()));
   }
 
