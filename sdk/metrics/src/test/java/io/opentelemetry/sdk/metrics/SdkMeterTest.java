@@ -9,6 +9,8 @@ import static io.opentelemetry.sdk.metrics.SdkMeter.checkValidInstrumentName;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.netmikey.logunit.api.LogCapturer;
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.metrics.DoubleCounter;
 import io.opentelemetry.api.metrics.DoubleHistogram;
 import io.opentelemetry.api.metrics.DoubleUpDownCounter;
@@ -18,12 +20,23 @@ import io.opentelemetry.api.metrics.LongUpDownCounter;
 import io.opentelemetry.api.metrics.Meter;
 import io.opentelemetry.api.metrics.MeterProvider;
 import io.opentelemetry.internal.testing.slf4j.SuppressLogger;
+import io.opentelemetry.sdk.metrics.data.LongPointData;
+import io.opentelemetry.sdk.metrics.data.MetricData;
 import io.opentelemetry.sdk.metrics.internal.MeterConfig;
+import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
 import io.opentelemetry.sdk.metrics.internal.state.MetricStorageRegistry;
+import io.opentelemetry.sdk.metrics.internal.view.ViewMatchingMode;
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.slf4j.event.Level;
 
 @SuppressLogger(MetricStorageRegistry.class)
@@ -505,5 +518,123 @@ class SdkMeterTest {
     assertThat(meter.isMeterEnabled()).isFalse();
     meter.updateMeterConfig(MeterConfig.enabled());
     assertThat(meter.isMeterEnabled()).isTrue();
+  }
+
+  @Test
+  void composableViews_InstrumentRegisteredTwiceProducesSingleStorageAndStream() {
+    InMemoryMetricReader reader = InMemoryMetricReader.create();
+    SdkMeterProviderBuilder builder = SdkMeterProvider.builder().registerMetricReader(reader);
+    SdkMeterProviderUtil.setViewMatchingMode(builder, ViewMatchingMode.COMPOSABLE);
+
+    builder.registerView(
+        InstrumentSelector.builder().setName("duplicate_counter").build(),
+        View.builder().setAttributeFilter(new HashSet<>(Arrays.asList("k1", "k2"))).build());
+    builder.registerView(
+        InstrumentSelector.builder().setName("duplicate_counter").build(),
+        View.builder().setAttributeFilter(new HashSet<>(Arrays.asList("k2", "k3"))).build());
+
+    SdkMeterProvider provider = builder.build();
+    Meter meter = provider.get("test");
+
+    LongCounter counter1 = meter.counterBuilder("duplicate_counter").build();
+    LongCounter counter2 = meter.counterBuilder("duplicate_counter").build();
+
+    counter1.add(1, Attributes.builder().put("k1", "v1").put("k2", "v2").put("k3", "v3").build());
+    counter2.add(2, Attributes.builder().put("k1", "v1").put("k2", "v2").put("k3", "v3").build());
+
+    Collection<MetricData> metrics = reader.collectAllMetrics();
+    assertThat(metrics).hasSize(1);
+    MetricData metric = metrics.iterator().next();
+    assertThat(metric.getName()).isEqualTo("duplicate_counter");
+    assertThat(metric.getLongSumData().getPoints()).hasSize(1);
+    LongPointData point = metric.getLongSumData().getPoints().iterator().next();
+    assertThat(point.getValue()).isEqualTo(3);
+    assertThat(point.getAttributes().asMap()).containsOnlyKeys(AttributeKey.stringKey("k2"));
+  }
+
+  @Test
+  void composableViews_AsyncGaugeRegisteredTwiceProducesSingleStream() {
+    InMemoryMetricReader reader = InMemoryMetricReader.create();
+    SdkMeterProviderBuilder builder = SdkMeterProvider.builder().registerMetricReader(reader);
+    SdkMeterProviderUtil.setViewMatchingMode(builder, ViewMatchingMode.COMPOSABLE);
+
+    builder.registerView(
+        InstrumentSelector.builder().setName("duplicate_gauge").build(),
+        View.builder().setAttributeFilter(new HashSet<>(Arrays.asList("k1", "k2"))).build());
+    builder.registerView(
+        InstrumentSelector.builder().setName("duplicate_gauge").build(),
+        View.builder().setAttributeFilter(new HashSet<>(Arrays.asList("k2", "k3"))).build());
+
+    SdkMeterProvider provider = builder.build();
+    Meter meter = provider.get("test");
+
+    meter
+        .gaugeBuilder("duplicate_gauge")
+        .buildWithCallback(
+            m -> m.record(42.0, Attributes.builder().put("k1", "v1").put("k2", "v2").build()));
+    meter
+        .gaugeBuilder("duplicate_gauge")
+        .buildWithCallback(
+            m -> m.record(84.0, Attributes.builder().put("k1", "v1").put("k2", "v2").build()));
+
+    Collection<MetricData> metrics = reader.collectAllMetrics();
+    assertThat(metrics).hasSize(1);
+    MetricData metric = metrics.iterator().next();
+    assertThat(metric.getName()).isEqualTo("duplicate_gauge");
+  }
+
+  @Test
+  void legacyViewDefaultsOverrideEarlierAggregation() {
+    InMemoryMetricReader reader = InMemoryMetricReader.create();
+    InstrumentSelector selector = InstrumentSelector.builder().setName("requests").build();
+    SdkMeterProviderBuilder builder = SdkMeterProvider.builder().registerMetricReader(reader);
+    SdkMeterProviderUtil.setViewMatchingMode(builder, ViewMatchingMode.COMPOSABLE);
+    builder.registerView(selector, View.builder().setAggregation(Aggregation.drop()).build());
+    builder.registerView(selector, View.builder().setDescription("count").build());
+
+    try (SdkMeterProvider provider = builder.build()) {
+      provider.get("test").counterBuilder("requests").build().add(1);
+      assertThat(reader.collectAllMetrics())
+          .singleElement()
+          .satisfies(metric -> {
+            assertThat(metric.getDescription()).isEqualTo("count");
+            assertThat(metric.getLongSumData().getPoints().iterator().next().getValue())
+                .isEqualTo(1);
+          });
+    }
+  }
+
+  private static Stream<Arguments> independentOverrides() {
+    View plain = View.builder().build();
+    View named = View.builder().setName("requests").build();
+    return Stream.of(
+        Arguments.argumentSet("explicit instrument name", plain, named),
+        Arguments.argumentSet(
+            "explicit instrument description",
+            plain,
+            View.builder().setDescription("count").build()),
+        Arguments.argumentSet(
+            "case-only names", named, View.builder().setName("REQUESTS").build()));
+  }
+
+  @ParameterizedTest
+  @MethodSource("independentOverrides")
+  void independentOverridesKeepSeparateStorage(View first, View second) {
+    InMemoryMetricReader reader = InMemoryMetricReader.create();
+    InstrumentSelector selector = InstrumentSelector.builder().setName("requests").build();
+    try (SdkMeterProvider provider =
+        SdkMeterProvider.builder()
+            .registerView(selector, first)
+            .registerView(selector, second)
+            .registerMetricReader(reader)
+            .build()) {
+      provider.get("test").counterBuilder("requests").setDescription("count").build().add(1);
+      assertThat(reader.collectAllMetrics())
+          .hasSize(2)
+          .allSatisfy(metric ->
+              assertThat(metric.getLongSumData().getPoints())
+                  .extracting(LongPointData::getValue)
+                  .containsExactly(1L));
+    }
   }
 }

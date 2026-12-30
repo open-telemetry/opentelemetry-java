@@ -15,7 +15,6 @@ import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.common.Clock;
 import io.opentelemetry.sdk.common.InstrumentationScopeInfo;
 import io.opentelemetry.sdk.common.export.MemoryMode;
-import io.opentelemetry.sdk.metrics.View;
 import io.opentelemetry.sdk.metrics.data.AggregationTemporality;
 import io.opentelemetry.sdk.metrics.data.MetricData;
 import io.opentelemetry.sdk.metrics.data.PointData;
@@ -27,7 +26,7 @@ import io.opentelemetry.sdk.metrics.internal.descriptor.InstrumentDescriptor;
 import io.opentelemetry.sdk.metrics.internal.descriptor.MetricDescriptor;
 import io.opentelemetry.sdk.metrics.internal.exemplar.ExemplarFilterInternal;
 import io.opentelemetry.sdk.metrics.internal.export.RegisteredReader;
-import io.opentelemetry.sdk.metrics.internal.view.RegisteredView;
+import io.opentelemetry.sdk.metrics.internal.view.ResolvedStream;
 import io.opentelemetry.sdk.resources.Resource;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -97,29 +96,28 @@ public abstract class AsynchronousMetricStorage<T extends PointData> implements 
   }
 
   /**
-   * Create an asynchronous storage instance for the {@link View} and {@link InstrumentDescriptor}.
+   * Create an asynchronous storage instance for the {@link ResolvedStream} and {@link
+   * InstrumentDescriptor}.
    */
   // TODO(anuraaga): The cast to generic type here looks suspicious.
   public static <T extends PointData> AsynchronousMetricStorage<T> create(
       RegisteredReader registeredReader,
-      RegisteredView registeredView,
+      ResolvedStream stream,
       Clock clock,
       InstrumentDescriptor instrumentDescriptor,
       ExemplarFilterInternal exemplarFilter,
       boolean enabled) {
-    View view = registeredView.getView();
-    MetricDescriptor metricDescriptor =
-        MetricDescriptor.create(view, registeredView.getViewSourceInfo(), instrumentDescriptor);
+    MetricDescriptor metricDescriptor = MetricDescriptor.create(stream, instrumentDescriptor);
     AggregationTemporality aggregationTemporality =
         registeredReader
             .getReader()
             .getAggregationTemporality(metricDescriptor.getSourceInstrument().getType());
     Aggregator<T> aggregator =
-        ((AggregatorFactory) view.getAggregation())
+        ((AggregatorFactory) stream.getAggregation())
             .createAggregator(
                 instrumentDescriptor, exemplarFilter, registeredReader.getReader().getMemoryMode());
-    UnaryOperator<Attributes> attributesFilter = registeredView.getAttributesFilter();
-    int cardinalityLimit = registeredView.getCardinalityLimit();
+    UnaryOperator<Attributes> attributesFilter = stream.getAttributesFilter();
+    int cardinalityLimit = stream.getCardinalityLimit();
     return aggregationTemporality == AggregationTemporality.DELTA
         ? new DeltaAsynchronousMetricStorage<>(
             registeredReader,

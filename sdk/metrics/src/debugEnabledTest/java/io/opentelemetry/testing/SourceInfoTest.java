@@ -9,12 +9,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.opentelemetry.sdk.metrics.InstrumentType;
 import io.opentelemetry.sdk.metrics.InstrumentValueType;
-import io.opentelemetry.sdk.metrics.View;
 import io.opentelemetry.sdk.metrics.internal.debug.SourceInfo;
 import io.opentelemetry.sdk.metrics.internal.descriptor.Advice;
 import io.opentelemetry.sdk.metrics.internal.descriptor.InstrumentDescriptor;
 import io.opentelemetry.sdk.metrics.internal.descriptor.MetricDescriptor;
 import io.opentelemetry.sdk.metrics.internal.state.DebugUtils;
+import io.opentelemetry.sdk.metrics.internal.view.ResolvedStream;
 import org.junit.jupiter.api.Test;
 
 // Note: This class MUST be outside the io.opentelemetry.metrics package to work correctly.
@@ -34,8 +34,7 @@ class SourceInfoTest {
   void testDuplicateExceptionMessage_pureInstruments() {
     MetricDescriptor simple =
         MetricDescriptor.create(
-            View.builder().build(),
-            SourceInfo.fromCurrentStack(),
+            ResolvedStream.builder().setViewSourceInfo(SourceInfo.fromCurrentStack()).build(),
             InstrumentDescriptor.create(
                 "name",
                 "description",
@@ -45,8 +44,7 @@ class SourceInfoTest {
                 Advice.empty()));
     MetricDescriptor simpleWithNewDescription =
         MetricDescriptor.create(
-            View.builder().build(),
-            SourceInfo.fromCurrentStack(),
+            ResolvedStream.builder().setViewSourceInfo(SourceInfo.fromCurrentStack()).build(),
             InstrumentDescriptor.create(
                 "name2",
                 "description2",
@@ -72,8 +70,7 @@ class SourceInfoTest {
     SourceInfo simpleSourceInfo = SourceInfo.fromCurrentStack();
     MetricDescriptor simple =
         MetricDescriptor.create(
-            View.builder().setName("name2").build(),
-            simpleSourceInfo,
+            ResolvedStream.builder().setName("name2").setViewSourceInfo(simpleSourceInfo).build(),
             InstrumentDescriptor.create(
                 "name",
                 "description",
@@ -83,8 +80,7 @@ class SourceInfoTest {
                 Advice.empty()));
     MetricDescriptor simpleWithNewDescription =
         MetricDescriptor.create(
-            View.builder().build(),
-            SourceInfo.fromCurrentStack(),
+            ResolvedStream.builder().setViewSourceInfo(SourceInfo.fromCurrentStack()).build(),
             InstrumentDescriptor.create(
                 "name2",
                 "description2",
@@ -106,11 +102,11 @@ class SourceInfoTest {
   @Test
   void testDuplicateExceptionMessage_viewBasedConflict2() {
     SourceInfo problemViewSourceInfo = SourceInfo.fromCurrentStack();
-    View problemView = View.builder().setName("name").build();
+    ResolvedStream problemView =
+        ResolvedStream.builder().setName("name").setViewSourceInfo(problemViewSourceInfo).build();
     MetricDescriptor simple =
         MetricDescriptor.create(
-            View.builder().build(),
-            SourceInfo.fromCurrentStack(),
+            ResolvedStream.builder().setViewSourceInfo(SourceInfo.fromCurrentStack()).build(),
             InstrumentDescriptor.create(
                 "name",
                 "description",
@@ -121,7 +117,6 @@ class SourceInfoTest {
     MetricDescriptor simpleWithNewDescription =
         MetricDescriptor.create(
             problemView,
-            problemViewSourceInfo,
             InstrumentDescriptor.create(
                 "name2",
                 "description",

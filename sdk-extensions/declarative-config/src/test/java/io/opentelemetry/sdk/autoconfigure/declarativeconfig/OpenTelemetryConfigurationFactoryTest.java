@@ -63,9 +63,9 @@ import io.opentelemetry.sdk.logs.internal.SdkLoggerProviderUtil;
 import io.opentelemetry.sdk.metrics.InstrumentSelector;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.metrics.SdkMeterProviderBuilder;
-import io.opentelemetry.sdk.metrics.View;
 import io.opentelemetry.sdk.metrics.export.PeriodicMetricReader;
 import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
+import io.opentelemetry.sdk.metrics.internal.view.StreamConfig;
 import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
@@ -379,10 +379,11 @@ class OpenTelemetryConfigurationFactoryTest {
             .registerMetricReader(
                 PeriodicMetricReader.builder(
                         OtlpHttpMetricExporter.builder().setComponentLoader(context).build())
-                    .build())
-            .registerView(
-                InstrumentSelector.builder().setName("instrument-name").build(),
-                View.builder().setName("stream-name").build());
+                    .build());
+    SdkMeterProviderUtil.registerView(
+        expectedMeterBuilder,
+        InstrumentSelector.builder().setName("instrument-name").build(),
+        StreamConfig.builder().setName("stream-name").build());
     SdkMeterProviderUtil.setSdkResourceProvider(expectedMeterBuilder, expectedResourceProvider);
 
     OpenTelemetrySdk expectedSdk =
