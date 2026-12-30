@@ -10,17 +10,24 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.linecorp.armeria.testing.junit5.server.SelfSignedCertificateExtension;
 import io.github.netmikey.logunit.api.LogCapturer;
+import io.opentelemetry.exporter.internal.TlsUtil;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.export.GrpcResponse;
 import io.opentelemetry.sdk.common.export.GrpcStatusCode;
 import io.opentelemetry.sdk.common.export.MessageWriter;
 import io.opentelemetry.sdk.common.export.RetryPolicy;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.ConnectException;
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import java.security.cert.Certificate;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -32,10 +39,20 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.net.SocketFactory;
+import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
+import okhttp3.Connection;
 import okhttp3.Headers;
 import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
 import okhttp3.Protocol;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -85,6 +102,9 @@ class OkHttpGrpcSenderTest {
     assertTrue(isRetryable);
   }
 
+  @RegisterExtension
+  static final SelfSignedCertificateExtension certificate = new SelfSignedCertificateExtension();
+
   @Test
   void socketFactory_enablesTcpNoDelay() throws Exception {
     OkHttpGrpcSender sender = createSender(Long.MAX_VALUE);
@@ -92,6 +112,139 @@ class OkHttpGrpcSenderTest {
       assertThat(socket.getTcpNoDelay()).isTrue();
     } finally {
       sender.shutdown();
+    }
+  }
+
+  @Test
+  void socketFactory_tlsRoundTripPreservesTcpNoDelay() throws Exception {
+    KeyStore ks = KeyStore.getInstance("PKCS12");
+    ks.load(null);
+    ks.setKeyEntry(
+        "key",
+        certificate.privateKey(),
+        new char[0],
+        new Certificate[] {certificate.certificate()});
+    KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+    kmf.init(ks, new char[0]);
+    SSLContext serverCtx = SSLContext.getInstance("TLS");
+    serverCtx.init(kmf.getKeyManagers(), null, null);
+
+    X509TrustManager trustManager = TlsUtil.trustManager(certificate.certificate().getEncoded());
+    SSLContext clientCtx = SSLContext.getInstance("TLS");
+    clientCtx.init(null, new TrustManager[] {trustManager}, null);
+
+    try (SSLServerSocket serverSocket =
+        (SSLServerSocket)
+            serverCtx
+                .getServerSocketFactory()
+                .createServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+      int port = serverSocket.getLocalPort();
+      Thread serverThread =
+          new Thread(() -> {
+            try (SSLSocket conn = (SSLSocket) serverSocket.accept()) {
+              InputStream is = conn.getInputStream();
+              StringBuilder sb = new StringBuilder();
+              while (!sb.toString().endsWith("\r\n\r\n")) {
+                int b = is.read();
+                if (b < 0) {
+                  break;
+                }
+                sb.append((char) b);
+              }
+              OutputStream os = conn.getOutputStream();
+              os.write(
+                  "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+                      .getBytes(StandardCharsets.US_ASCII));
+              os.flush();
+            } catch (IOException e) {
+              throw new RuntimeException(e);
+            }
+          });
+      serverThread.setDaemon(true);
+      serverThread.start();
+
+      OkHttpGrpcSender sender =
+          new OkHttpGrpcSender(
+              "https://localhost:" + port,
+              null,
+              Duration.ofSeconds(10),
+              Duration.ofSeconds(10),
+              Collections::emptyMap,
+              null,
+              clientCtx,
+              trustManager,
+              null,
+              Long.MAX_VALUE,
+              null,
+              RETRYABLE_GRPC_STATUS_CODES);
+      try {
+        AtomicInteger socketsCreated = new AtomicInteger();
+        AtomicBoolean liveTcpNoDelay = new AtomicBoolean();
+        AtomicBoolean sawSslSocket = new AtomicBoolean();
+        SocketFactory delegate = sender.getClient().socketFactory();
+        SocketFactory spy =
+            new SocketFactory() {
+              @Override
+              public Socket createSocket() throws IOException {
+                socketsCreated.incrementAndGet();
+                return delegate.createSocket();
+              }
+
+              @Override
+              public Socket createSocket(String host, int port) throws IOException {
+                socketsCreated.incrementAndGet();
+                return delegate.createSocket(host, port);
+              }
+
+              @Override
+              public Socket createSocket(
+                  String host, int port, InetAddress localHost, int localPort) throws IOException {
+                socketsCreated.incrementAndGet();
+                return delegate.createSocket(host, port, localHost, localPort);
+              }
+
+              @Override
+              public Socket createSocket(InetAddress host, int port) throws IOException {
+                socketsCreated.incrementAndGet();
+                return delegate.createSocket(host, port);
+              }
+
+              @Override
+              public Socket createSocket(
+                  InetAddress address, int port, InetAddress localAddress, int localPort)
+                  throws IOException {
+                socketsCreated.incrementAndGet();
+                return delegate.createSocket(address, port, localAddress, localPort);
+              }
+            };
+
+        OkHttpClient client =
+            sender
+                .getClient()
+                .newBuilder()
+                .socketFactory(spy)
+                .addNetworkInterceptor(chain -> {
+                  Connection connection = chain.connection();
+                  if (connection != null) {
+                    Socket socket = connection.socket();
+                    sawSslSocket.set(socket instanceof SSLSocket);
+                    liveTcpNoDelay.set(socket.getTcpNoDelay());
+                  }
+                  return chain.proceed(chain.request());
+                })
+                .build();
+        try (Response response =
+            client
+                .newCall(new Request.Builder().url("https://localhost:" + port + "/").build())
+                .execute()) {
+          assertThat(response.code()).isEqualTo(200);
+        }
+        assertThat(socketsCreated.get()).isGreaterThan(0);
+        assertThat(sawSslSocket.get()).isTrue();
+        assertThat(liveTcpNoDelay.get()).isTrue();
+      } finally {
+        sender.shutdown().join(10, TimeUnit.SECONDS);
+      }
     }
   }
 

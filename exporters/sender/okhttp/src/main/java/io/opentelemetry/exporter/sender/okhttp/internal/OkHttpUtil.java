@@ -67,6 +67,9 @@ public final class OkHttpUtil {
    * Returns a {@link SocketFactory} that enables {@code TCP_NODELAY} on every created socket to
    * avoid Nagle's algorithm stalling streamed bodies across Okio's 8 KiB segments, matching {@code
    * java.net.http.HttpClient} (which sets {@code TCP_NODELAY} to {@code true} by default).
+   *
+   * <p>OkHttp bypasses {@link SocketFactory} for {@code Proxy.Type.SOCKS} routes ({@code new
+   * Socket(proxy)}), so SOCKS connections still inherit the JVM default.
    */
   static SocketFactory newSocketFactory() {
     return new TcpNoDelaySocketFactory(SocketFactory.getDefault());
