@@ -34,6 +34,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -66,7 +67,7 @@ class BatchSpanProcessorTest {
   @Mock private SpanExporter mockSpanExporter;
 
   @RegisterExtension
-  LogCapturer logs = LogCapturer.create().captureForType(BatchSpanProcessor.class);
+  LogCapturer logs = LogCapturer.create().captureForType(BatchSpanProcessor.class, Level.DEBUG);
 
   @BeforeEach
   void setUp() {
@@ -504,6 +505,49 @@ class BatchSpanProcessorTest {
     ReadableSpan span2 = createEndedSpan(SPAN_NAME_2);
     exported = waitingSpanExporter.waitForExport();
     assertThat(exported).containsExactly(span2.toSpanData());
+  }
+
+  @Test
+  @Timeout(5)
+  void blockedExportDoesNotQueueBatchesAfterShutdown() throws Exception {
+    CompletableFuture<Thread> started = new CompletableFuture<>();
+    CompletableFuture<CompletableResultCode> release = new CompletableFuture<>();
+    when(mockSpanExporter.export(anyList()))
+        .thenAnswer(invocation -> {
+          started.complete(Thread.currentThread());
+          return release.join();
+        });
+    BatchSpanProcessor processor =
+        BatchSpanProcessor.builder(mockSpanExporter)
+            .setExporterTimeout(100, TimeUnit.MILLISECONDS)
+            .setMaxExportBatchSize(1)
+            .build();
+    sdkTracerProvider = SdkTracerProvider.builder().addSpanProcessor(processor).build();
+
+    Thread exportThread;
+    try {
+      createEndedSpan(SPAN_NAME_1);
+      exportThread = started.get(2, TimeUnit.SECONDS);
+      createEndedSpan(SPAN_NAME_2);
+      createEndedSpan(SPAN_NAME_2);
+      assertThat(sdkTracerProvider.shutdown().join(2, TimeUnit.SECONDS).isSuccess()).isTrue();
+      verify(mockSpanExporter).shutdown();
+    } finally {
+      release.complete(CompletableResultCode.ofSuccess());
+    }
+    exportThread.join(2000);
+    verify(mockSpanExporter, times(1)).export(anyList());
+    assertThat(exportThread.isAlive()).isFalse();
+  }
+
+  @Test
+  void failedExportIsLogged() {
+    when(mockSpanExporter.export(anyList())).thenReturn(CompletableResultCode.ofFailure());
+    BatchSpanProcessor processor = BatchSpanProcessor.builder(mockSpanExporter).build();
+    sdkTracerProvider = SdkTracerProvider.builder().addSpanProcessor(processor).build();
+    createEndedSpan(SPAN_NAME_1);
+    assertThat(sdkTracerProvider.forceFlush().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
+    logs.assertContains("Exporter failed or timed out");
   }
 
   @Test
