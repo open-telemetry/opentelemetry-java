@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### SDK
+
+#### Exporters
+
+* OTLP: Add `setEncoding` to OTLP HTTP exporter builders and support `http/json` in autoconfigure
+  and declarative configuration
+  ([#9150](https://github.com/open-telemetry/opentelemetry-java/pull/9150))
+
 ## Version 1.69.1 (2026-12-17)
 
 * Fix livelock when recording to delta instruments during collection

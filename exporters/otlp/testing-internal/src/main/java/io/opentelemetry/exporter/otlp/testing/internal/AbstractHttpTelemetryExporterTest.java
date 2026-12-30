@@ -14,8 +14,10 @@ import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.google.protobuf.AbstractMessageLite;
+import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.google.protobuf.Message;
+import com.google.protobuf.util.JsonFormat;
 import com.linecorp.armeria.common.HttpData;
 import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.HttpResponse;
@@ -30,6 +32,7 @@ import com.linecorp.armeria.server.ServiceRequestContext;
 import com.linecorp.armeria.testing.junit5.server.SelfSignedCertificateExtension;
 import com.linecorp.armeria.testing.junit5.server.ServerExtension;
 import io.github.netmikey.logunit.api.LogCapturer;
+import io.opentelemetry.api.impl.Base16EncodingUtils;
 import io.opentelemetry.common.ComponentLoader;
 import io.opentelemetry.exporter.internal.FailedExportException;
 import io.opentelemetry.exporter.internal.TlsUtil;
@@ -40,6 +43,9 @@ import io.opentelemetry.internal.testing.slf4j.SuppressLogger;
 import io.opentelemetry.proto.collector.logs.v1.ExportLogsServiceRequest;
 import io.opentelemetry.proto.collector.metrics.v1.ExportMetricsServiceRequest;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
+import io.opentelemetry.proto.trace.v1.ResourceSpans;
+import io.opentelemetry.proto.trace.v1.ScopeSpans;
+import io.opentelemetry.proto.trace.v1.Span;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.InternalTelemetryVersion;
 import io.opentelemetry.sdk.common.export.ProxyOptions;
@@ -65,12 +71,14 @@ import java.util.Base64;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.zip.GZIPOutputStream;
@@ -140,16 +148,19 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
               "/v1/traces",
               new CollectorService<>(
                   ExportTraceServiceRequest::parseFrom,
+                  ExportTraceServiceRequest::newBuilder,
                   ExportTraceServiceRequest::getResourceSpansList));
           sb.service(
               "/v1/metrics",
               new CollectorService<>(
                   ExportMetricsServiceRequest::parseFrom,
+                  ExportMetricsServiceRequest::newBuilder,
                   ExportMetricsServiceRequest::getResourceMetricsList));
           sb.service(
               "/v1/logs",
               new CollectorService<>(
                   ExportLogsServiceRequest::parseFrom,
+                  ExportLogsServiceRequest::newBuilder,
                   ExportLogsServiceRequest::getResourceLogsList));
 
           sb.http(0);
@@ -163,12 +174,15 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
 
   private static class CollectorService<T> implements HttpService {
     private final ThrowingExtractor<byte[], T, InvalidProtocolBufferException> parse;
+    private final Supplier<Message.Builder> jsonBuilder;
     private final Function<T, List<? extends Object>> getResourceTelemetry;
 
     private CollectorService(
         ThrowingExtractor<byte[], T, InvalidProtocolBufferException> parse,
+        Supplier<Message.Builder> jsonBuilder,
         Function<T, List<? extends Object>> getResourceTelemetry) {
       this.parse = parse;
+      this.jsonBuilder = jsonBuilder;
       this.getResourceTelemetry = getResourceTelemetry;
     }
 
@@ -182,7 +196,10 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
                 T request;
                 try {
                   byte[] requestBody = maybeInflate(aggReq.headers(), aggReq.content().array());
-                  request = parse.extractThrows(requestBody);
+                  request =
+                      aggReq.headers().contains("content-type", "application/json")
+                          ? parseJson(requestBody)
+                          : parse.extractThrows(requestBody);
                 } catch (IOException e) {
                   throw new UncheckedIOException(e);
                 }
@@ -196,6 +213,39 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
                         successResponseBytes);
               });
       return HttpResponse.of(responseFuture);
+    }
+
+    @SuppressWarnings("unchecked")
+    private T parseJson(byte[] requestBody) throws InvalidProtocolBufferException {
+      Message.Builder builder = jsonBuilder.get();
+      JsonFormat.parser().merge(new String(requestBody, StandardCharsets.UTF_8), builder);
+      // JsonFormat reads the hex IDs of OTLP JSON as base64, so convert them back to compare the
+      // request with the protobuf encoding of the same telemetry.
+      if (builder instanceof ExportTraceServiceRequest.Builder) {
+        for (ResourceSpans.Builder resourceSpans :
+            ((ExportTraceServiceRequest.Builder) builder).getResourceSpansBuilderList()) {
+          for (ScopeSpans.Builder scopeSpans : resourceSpans.getScopeSpansBuilderList()) {
+            for (Span.Builder span : scopeSpans.getSpansBuilderList()) {
+              fixSpanJsonIds(span);
+            }
+          }
+        }
+      }
+      return (T) builder.build();
+    }
+
+    private static void fixSpanJsonIds(Span.Builder span) {
+      span.setTraceId(toHex(span.getTraceId()));
+      span.setSpanId(toHex(span.getSpanId()));
+      span.setParentSpanId(toHex(span.getParentSpanId()));
+    }
+
+    private static ByteString toHex(ByteString hexReadAsBase64) {
+      String hex =
+          Base64.getEncoder()
+              .encodeToString(hexReadAsBase64.toByteArray())
+              .toLowerCase(Locale.ROOT);
+      return ByteString.copyFrom(Base16EncodingUtils.bytesFromBase16(hex, hex.length()));
     }
 
     private static byte[] maybeInflate(RequestHeaders requestHeaders, byte[] content)
@@ -343,6 +393,40 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
       assertThat(httpRequests)
           .singleElement()
           .satisfies(req -> assertThat(req.headers().get("content-encoding")).isEqualTo("base64"));
+    }
+  }
+
+  @Test
+  void encodingWithJson() {
+    try (TelemetryExporter<T> exporter =
+        exporterBuilder().setEndpoint(server.httpUri() + path).setEncoding("json").build()) {
+      List<T> telemetry = Collections.singletonList(generateFakeTelemetry());
+      assertThat(exporter.export(telemetry).join(10, TimeUnit.SECONDS).isSuccess()).isTrue();
+      assertThat(exportedResourceTelemetry).containsExactlyElementsOf(toProto(telemetry));
+      assertThat(httpRequests)
+          .singleElement()
+          .satisfies(
+              req -> assertThat(req.headers().get("content-type")).isEqualTo("application/json"));
+    }
+  }
+
+  @Test
+  void encodingWithJsonAndGzip() {
+    try (TelemetryExporter<T> exporter =
+        exporterBuilder()
+            .setEndpoint(server.httpUri() + path)
+            .setEncoding("json")
+            .setCompression("gzip")
+            .build()) {
+      List<T> telemetry = Collections.singletonList(generateFakeTelemetry());
+      assertThat(exporter.export(telemetry).join(10, TimeUnit.SECONDS).isSuccess()).isTrue();
+      assertThat(exportedResourceTelemetry).containsExactlyElementsOf(toProto(telemetry));
+      assertThat(httpRequests)
+          .singleElement()
+          .satisfies(req -> {
+            assertThat(req.headers().get("content-type")).isEqualTo("application/json");
+            assertThat(req.headers().get("content-encoding")).isEqualTo("gzip");
+          });
     }
   }
 
@@ -887,6 +971,9 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
     assertThatCode(() -> exporterBuilder().setCompression("base64")).doesNotThrowAnyException();
     assertThatCode(() -> exporterBuilder().setCompression("none")).doesNotThrowAnyException();
 
+    assertThatCode(() -> exporterBuilder().setEncoding("protobuf")).doesNotThrowAnyException();
+    assertThatCode(() -> exporterBuilder().setEncoding("json")).doesNotThrowAnyException();
+
     assertThatCode(() -> exporterBuilder().addHeader("foo", "bar").addHeader("baz", "qux"))
         .doesNotThrowAnyException();
 
@@ -953,6 +1040,12 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage(
             "Unsupported compressionMethod. Compression method must be \"none\" or one of: [base64,gzip]");
+    assertThatThrownBy(() -> exporterBuilder().setEncoding(null))
+        .isInstanceOf(NullPointerException.class)
+        .hasMessage("encoding");
+    assertThatThrownBy(() -> exporterBuilder().setEncoding("foo"))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("Unsupported encoding. Encoding must be \"protobuf\" or \"json\"");
     assertThatThrownBy(() -> exporterBuilder().setMaxRequestSize(-1))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessage("maxRequestBodySizeBytes must be non-negative");
@@ -1003,6 +1096,7 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
             .setConnectTimeout(Duration.ofSeconds(4))
             .setEndpoint("http://localhost:4318")
             .setCompression("gzip")
+            .setEncoding("json")
             .addHeader("foo", "bar")
             .setTrustedCertificates(certificate.certificate().getEncoded())
             .setClientTls(
@@ -1110,6 +1204,7 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
             .setConnectTimeout(Duration.ofSeconds(4))
             .setEndpoint("http://example:4318/v1/logs")
             .setCompression("gzip")
+            .setEncoding("json")
             .addHeader("foo", "bar")
             .setTrustedCertificates(certificate.certificate().getEncoded())
             .setClientTls(
@@ -1136,7 +1231,7 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
                   + "connectTimeoutNanos="
                   + TimeUnit.SECONDS.toNanos(4)
                   + ", "
-                  + "exportAsJson=false, "
+                  + "exportAsJson=true, "
                   + "headers=Headers\\{.*foo=OBFUSCATED.*\\}, "
                   + "retryPolicy=RetryPolicy\\{maxAttempts=2, initialBackoff=PT0\\.05S, "
                   + "maxBackoff=PT3S, backoffMultiplier=1\\.3, "

@@ -74,6 +74,11 @@ final class GrpcSpanExporterBuilderWrapper implements TelemetryExporterBuilder<S
   }
 
   @Override
+  public TelemetryExporterBuilder<SpanData> setEncoding(String encoding) {
+    throw new UnsupportedOperationException("Encoding is not supported for gRPC");
+  }
+
+  @Override
   public TelemetryExporterBuilder<SpanData> addHeader(String key, String value) {
     builder.addHeader(key, value);
     return this;

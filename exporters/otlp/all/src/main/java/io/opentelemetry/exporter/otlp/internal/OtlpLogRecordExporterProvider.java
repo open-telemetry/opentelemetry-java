@@ -7,7 +7,6 @@ package io.opentelemetry.exporter.otlp.internal;
 
 import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.DATA_TYPE_LOGS;
 import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.PROTOCOL_GRPC;
-import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.PROTOCOL_HTTP_PROTOBUF;
 
 import io.opentelemetry.api.metrics.MeterProvider;
 import io.opentelemetry.exporter.otlp.http.logs.OtlpHttpLogRecordExporter;
@@ -39,7 +38,7 @@ public class OtlpLogRecordExporterProvider
   public LogRecordExporter createExporter(ConfigProperties config) {
     String protocol = OtlpConfigUtil.getOtlpProtocol(DATA_TYPE_LOGS, config);
 
-    if (protocol.equals(PROTOCOL_HTTP_PROTOBUF)) {
+    if (OtlpConfigUtil.isHttpProtocol(protocol)) {
       OtlpHttpLogRecordExporterBuilder builder = httpBuilder();
 
       OtlpConfigUtil.configureOtlpExporterBuilder(
@@ -55,6 +54,7 @@ public class OtlpLogRecordExporterProvider
           builder::setRetryPolicy,
           builder::setMemoryMode,
           builder::setInternalTelemetryVersion);
+      OtlpConfigUtil.configureOtlpHttpEncoding(protocol, builder::setEncoding);
       builder.setMeterProvider(meterProviderRef::get);
 
       return builder.build();

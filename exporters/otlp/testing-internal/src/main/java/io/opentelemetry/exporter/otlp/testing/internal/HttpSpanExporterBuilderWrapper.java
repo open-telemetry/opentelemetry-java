@@ -73,6 +73,12 @@ public class HttpSpanExporterBuilderWrapper implements TelemetryExporterBuilder<
   }
 
   @Override
+  public TelemetryExporterBuilder<SpanData> setEncoding(String encoding) {
+    builder.setEncoding(encoding);
+    return this;
+  }
+
+  @Override
   public TelemetryExporterBuilder<SpanData> addHeader(String key, String value) {
     builder.addHeader(key, value);
     return this;

@@ -36,6 +36,7 @@ public class OtlpHttpMetricExporterComponentProvider implements ComponentProvide
   @Override
   public MetricExporter create(DeclarativeConfigProperties config) {
     OtlpHttpMetricExporterBuilder builder = httpBuilder();
+    String protocol = OtlpDeclarativeConfigUtil.getOtlpHttpProtocol(config);
 
     OtlpDeclarativeConfigUtil.configureOtlpExporterBuilder(
         DATA_TYPE_METRICS,
@@ -50,9 +51,10 @@ public class OtlpHttpMetricExporterComponentProvider implements ComponentProvide
         builder::setRetryPolicy,
         builder::setMemoryMode,
         builder::setMaxRequestBodySize,
-        /* isHttpProtobuf= */ true,
+        protocol,
         builder::setInternalTelemetryVersion,
         () -> builder.setMeterProvider(MeterProvider::noop));
+    OtlpConfigUtil.configureOtlpHttpEncoding(protocol, builder::setEncoding);
     IncubatingExporterBuilderUtil.configureOtlpAggregationTemporality(
         config, builder::setAggregationTemporalitySelector);
     IncubatingExporterBuilderUtil.configureOtlpHistogramDefaultAggregation(

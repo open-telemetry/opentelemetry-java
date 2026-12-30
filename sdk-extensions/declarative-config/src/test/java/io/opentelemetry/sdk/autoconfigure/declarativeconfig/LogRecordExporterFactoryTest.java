@@ -24,6 +24,7 @@ import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.HttpTlsModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.LogRecordExporterModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.NameStringValuePairModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.OtlpGrpcExporterModel;
+import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.OtlpHttpEncodingModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.OtlpHttpExporterModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.ExperimentalOtlpFileExporterModel;
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.LogRecordExporterModelAccessor;
@@ -110,6 +111,7 @@ class LogRecordExporterFactoryTest {
                         .setCompression("gzip")
                         .setTimeout(15_000)
                         .setMaxRequestSize(1234)
+                        .setEncoding(OtlpHttpEncodingModel.JSON)
                         .setTls(
                             new HttpTlsModel()
                                 .setCaFile(certificatePath)
@@ -122,6 +124,7 @@ class LogRecordExporterFactoryTest {
                 .setTimeout(Duration.ofSeconds(15))
                 .setCompression("gzip")
                 .setMaxRequestBodySize(1234)
+                .setEncoding("json")
                 .setComponentLoader(context)
                 .build()),
         Arguments.argumentSet(

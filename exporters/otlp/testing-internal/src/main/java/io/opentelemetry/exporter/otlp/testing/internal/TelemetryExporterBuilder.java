@@ -61,6 +61,8 @@ public interface TelemetryExporterBuilder<T> {
 
   TelemetryExporterBuilder<T> setCompression(String compression);
 
+  TelemetryExporterBuilder<T> setEncoding(String encoding);
+
   TelemetryExporterBuilder<T> addHeader(String key, String value);
 
   TelemetryExporterBuilder<T> setHeaders(Supplier<Map<String, String>> headerSupplier);

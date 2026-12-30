@@ -50,7 +50,7 @@ public final class HttpExporterBuilder {
 
   private static final Logger LOGGER = Logger.getLogger(HttpExporterBuilder.class.getName());
 
-  private StandardComponentId.ExporterType exporterType;
+  private final StandardComponentId.ExporterType exporterType;
 
   private URI endpoint;
 
@@ -180,24 +180,19 @@ public final class HttpExporterBuilder {
     return this;
   }
 
-  public HttpExporterBuilder exportAsJson() {
-    this.exportAsJson = true;
-    exporterType = mapToJsonTypeIfPossible(exporterType);
-    return this;
-  }
-
-  private static StandardComponentId.ExporterType mapToJsonTypeIfPossible(
-      StandardComponentId.ExporterType componentType) {
-    switch (componentType) {
-      case OTLP_HTTP_SPAN_EXPORTER:
-        return StandardComponentId.ExporterType.OTLP_HTTP_JSON_SPAN_EXPORTER;
-      case OTLP_HTTP_LOG_EXPORTER:
-        return StandardComponentId.ExporterType.OTLP_HTTP_JSON_LOG_EXPORTER;
-      case OTLP_HTTP_METRIC_EXPORTER:
-        return StandardComponentId.ExporterType.OTLP_HTTP_JSON_METRIC_EXPORTER;
+  public HttpExporterBuilder setEncoding(String encoding) {
+    switch (encoding) {
+      case "protobuf":
+        exportAsJson = false;
+        break;
+      case "json":
+        exportAsJson = true;
+        break;
       default:
-        return componentType;
+        throw new IllegalArgumentException(
+            "Unsupported encoding. Encoding must be \"protobuf\" or \"json\"");
     }
+    return this;
   }
 
   @SuppressWarnings("BuilderReturnThis")
@@ -267,7 +262,7 @@ public final class HttpExporterBuilder {
     LOGGER.log(Level.FINE, "Using HttpSender: " + httpSender.getClass().getName());
 
     return new HttpExporter(
-        ComponentId.generateLazy(exporterType),
+        ComponentId.generateLazy(resolveExporterType()),
         httpSender,
         meterProviderSupplier,
         internalTelemetryVersion,
@@ -307,7 +302,7 @@ public final class HttpExporterBuilder {
       joiner.add("executorService=" + executorService);
     }
     joiner.add("maxRequestBodySize=" + maxRequestBodySize);
-    joiner.add("exporterType=" + exporterType);
+    joiner.add("exporterType=" + resolveExporterType());
     joiner.add("internalTelemetrySchemaVersion=" + internalTelemetryVersion);
     // Note: omit tlsConfigHelper because we can't log the configuration in any readable way
     // Note: omit meterProviderSupplier because we can't log the configuration in any readable way
@@ -317,5 +312,21 @@ public final class HttpExporterBuilder {
   @Override
   public String toString() {
     return toString(true);
+  }
+
+  private StandardComponentId.ExporterType resolveExporterType() {
+    if (!exportAsJson) {
+      return exporterType;
+    }
+    switch (exporterType) {
+      case OTLP_HTTP_SPAN_EXPORTER:
+        return StandardComponentId.ExporterType.OTLP_HTTP_JSON_SPAN_EXPORTER;
+      case OTLP_HTTP_LOG_EXPORTER:
+        return StandardComponentId.ExporterType.OTLP_HTTP_JSON_LOG_EXPORTER;
+      case OTLP_HTTP_METRIC_EXPORTER:
+        return StandardComponentId.ExporterType.OTLP_HTTP_JSON_METRIC_EXPORTER;
+      default:
+        return exporterType;
+    }
   }
 }

@@ -40,6 +40,7 @@ public final class OtlpConfigUtil {
 
   public static final String PROTOCOL_GRPC = "grpc";
   public static final String PROTOCOL_HTTP_PROTOBUF = "http/protobuf";
+  public static final String PROTOCOL_HTTP_JSON = "http/json";
 
   /** Determine the configured OTLP protocol for the {@code dataType}. */
   public static String getOtlpProtocol(String dataType, ConfigProperties config) {
@@ -48,6 +49,16 @@ public final class OtlpConfigUtil {
       return protocol;
     }
     return config.getString("otel.exporter.otlp.protocol", PROTOCOL_GRPC);
+  }
+
+  static boolean isHttpProtocol(String protocol) {
+    return protocol.equals(PROTOCOL_HTTP_PROTOBUF) || protocol.equals(PROTOCOL_HTTP_JSON);
+  }
+
+  static void configureOtlpHttpEncoding(String protocol, Consumer<String> setEncoding) {
+    if (protocol.equals(PROTOCOL_HTTP_JSON)) {
+      setEncoding.accept("json");
+    }
   }
 
   /** Invoke the setters with the OTLP configuration for the {@code dataType}. */
@@ -68,17 +79,16 @@ public final class OtlpConfigUtil {
     setComponentLoader.accept(config.getComponentLoader());
 
     String protocol = getOtlpProtocol(dataType, config);
-    boolean isHttpProtobuf = protocol.equals(PROTOCOL_HTTP_PROTOBUF);
     URL endpoint =
         validateEndpoint(
-            config.getString("otel.exporter.otlp." + dataType + ".endpoint"), isHttpProtobuf);
+            config.getString("otel.exporter.otlp." + dataType + ".endpoint"), protocol);
     if (endpoint != null) {
       if (endpoint.getPath().isEmpty()) {
         endpoint = createUrl(endpoint, "/");
       }
     } else {
-      endpoint = validateEndpoint(config.getString("otel.exporter.otlp.endpoint"), isHttpProtobuf);
-      if (endpoint != null && isHttpProtobuf) {
+      endpoint = validateEndpoint(config.getString("otel.exporter.otlp.endpoint"), protocol);
+      if (endpoint != null && isHttpProtocol(protocol)) {
         String path = endpoint.getPath();
         if (!path.endsWith("/")) {
           path += "/";
@@ -179,7 +189,7 @@ public final class OtlpConfigUtil {
   }
 
   @Nullable
-  static URL validateEndpoint(@Nullable String endpoint, boolean isHttpProtobuf) {
+  static URL validateEndpoint(@Nullable String endpoint, String protocol) {
     if (endpoint == null) {
       return null;
     }
@@ -201,15 +211,13 @@ public final class OtlpConfigUtil {
       throw new ConfigurationException(
           "OTLP endpoint must not have a fragment: " + endpointUrl.getRef());
     }
-    if (!isHttpProtobuf
-        && (!endpointUrl.getPath().isEmpty() && !endpointUrl.getPath().equals("/"))) {
+    boolean isHttp = isHttpProtocol(protocol);
+    if (!isHttp && (!endpointUrl.getPath().isEmpty() && !endpointUrl.getPath().equals("/"))) {
       throw new ConfigurationException(
           "OTLP endpoint must not have a path: " + endpointUrl.getPath());
     }
-    if ((endpointUrl.getPort() == 4317 && isHttpProtobuf)
-        || (endpointUrl.getPort() == 4318 && !isHttpProtobuf)) {
-      int expectedPort = isHttpProtobuf ? 4318 : 4317;
-      String protocol = isHttpProtobuf ? PROTOCOL_HTTP_PROTOBUF : PROTOCOL_GRPC;
+    if ((endpointUrl.getPort() == 4317 && isHttp) || (endpointUrl.getPort() == 4318 && !isHttp)) {
+      int expectedPort = isHttp ? 4318 : 4317;
       logger.warning(
           "OTLP exporter endpoint port is likely incorrect for protocol version \""
               + protocol

@@ -214,11 +214,42 @@ class OtlpLogRecordExporterProviderTest {
       verify(httpBuilder, never()).setEndpoint(any());
       verify(httpBuilder, never()).addHeader(any(), any());
       verify(httpBuilder, never()).setCompression(any());
+      verify(httpBuilder, never()).setEncoding(any());
       verify(httpBuilder, never()).setTimeout(any());
       verify(httpBuilder, never()).setTrustedCertificates(any());
       verify(httpBuilder, never()).setClientTls(any(), any());
       assertThat(httpBuilder).extracting("delegate").extracting("retryPolicy").isNotNull();
       getMemoryMode(exporter).isEqualTo(MemoryMode.REUSABLE_DATA);
+    }
+    Mockito.verifyNoInteractions(grpcBuilder);
+  }
+
+  @Test
+  void createExporter_HttpJson() {
+    Map<String, String> config = new HashMap<>();
+    config.put("otel.exporter.otlp.protocol", "http/json");
+    config.put("otel.exporter.otlp.endpoint", "https://localhost:443/");
+
+    try (LogRecordExporter exporter =
+        provider.createExporter(DefaultConfigProperties.createFromMap(config))) {
+      assertThat(exporter).isInstanceOf(OtlpHttpLogRecordExporter.class);
+      verify(httpBuilder, times(1)).build();
+      verify(httpBuilder).setEndpoint("https://localhost:443/v1/logs");
+      verify(httpBuilder).setEncoding("json");
+    }
+    Mockito.verifyNoInteractions(grpcBuilder);
+  }
+
+  @Test
+  void createExporter_HttpJsonSignalOverride() {
+    Map<String, String> config = new HashMap<>();
+    config.put("otel.exporter.otlp.protocol", "http/protobuf");
+    config.put("otel.exporter.otlp.logs.protocol", "http/json");
+
+    try (LogRecordExporter exporter =
+        provider.createExporter(DefaultConfigProperties.createFromMap(config))) {
+      assertThat(exporter).isInstanceOf(OtlpHttpLogRecordExporter.class);
+      verify(httpBuilder).setEncoding("json");
     }
     Mockito.verifyNoInteractions(grpcBuilder);
   }

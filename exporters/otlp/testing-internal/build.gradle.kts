@@ -29,6 +29,7 @@ dependencies {
 
   api("io.opentelemetry.proto:opentelemetry-proto")
   api("org.junit.jupiter:junit-jupiter-api")
+  implementation("com.google.protobuf:protobuf-java-util")
   implementation("com.squareup.okhttp3:okhttp")
   implementation("org.junit.jupiter:junit-jupiter-params")
 

@@ -35,6 +35,7 @@ public class OtlpHttpSpanExporterComponentProvider implements ComponentProvider 
   @Override
   public SpanExporter create(DeclarativeConfigProperties config) {
     OtlpHttpSpanExporterBuilder builder = httpBuilder();
+    String protocol = OtlpDeclarativeConfigUtil.getOtlpHttpProtocol(config);
 
     OtlpDeclarativeConfigUtil.configureOtlpExporterBuilder(
         DATA_TYPE_TRACES,
@@ -49,9 +50,10 @@ public class OtlpHttpSpanExporterComponentProvider implements ComponentProvider 
         builder::setRetryPolicy,
         builder::setMemoryMode,
         builder::setMaxRequestBodySize,
-        /* isHttpProtobuf= */ true,
+        protocol,
         builder::setInternalTelemetryVersion,
         () -> builder.setMeterProvider(MeterProvider::noop));
+    OtlpConfigUtil.configureOtlpHttpEncoding(protocol, builder::setEncoding);
 
     return builder.build();
   }

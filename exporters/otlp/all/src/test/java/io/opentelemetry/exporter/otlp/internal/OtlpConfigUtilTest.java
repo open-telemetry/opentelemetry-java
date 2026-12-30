@@ -9,6 +9,7 @@ import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.DATA_TYPE_L
 import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.DATA_TYPE_METRICS;
 import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.DATA_TYPE_TRACES;
 import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.PROTOCOL_GRPC;
+import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.PROTOCOL_HTTP_JSON;
 import static io.opentelemetry.exporter.otlp.internal.OtlpConfigUtil.PROTOCOL_HTTP_PROTOBUF;
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.assertThat;
 import static java.util.stream.Collectors.toList;
@@ -103,6 +104,14 @@ class OtlpConfigUtilTest {
                     "otel.exporter.otlp.protocol",
                     "http/protobuf")))
         .doesNotThrowAnyException();
+    assertThatCode(
+            configureEndpointCallable(
+                ImmutableMap.of(
+                    GENERIC_ENDPOINT_KEY,
+                    "http://localhost:4318/path",
+                    "otel.exporter.otlp.protocol",
+                    "http/json")))
+        .doesNotThrowAnyException();
   }
 
   @Test
@@ -167,6 +176,13 @@ class OtlpConfigUtilTest {
             "http/protobuf",
             "http://localhost:4317/path",
             "OTLP exporter endpoint port is likely incorrect for protocol version \"http/protobuf\". The endpoint http://localhost:4317/path has port 4317. Typically, the \"http/protobuf\" version of OTLP uses port 4318."),
+        Arguments.argumentSet(
+            "http/json port 4318 no warn", "http/json", "http://localhost:4318/path", null),
+        Arguments.argumentSet(
+            "http/json port 4317 warn",
+            "http/json",
+            "http://localhost:4317/path",
+            "OTLP exporter endpoint port is likely incorrect for protocol version \"http/json\". The endpoint http://localhost:4317/path has port 4317. Typically, the \"http/json\" version of OTLP uses port 4318."),
         Arguments.argumentSet("grpc port 4317 no warn", "grpc", "http://localhost:4317/", null),
         Arguments.argumentSet("grpc port 8080 no warn", "grpc", "http://localhost:8080/", null),
         Arguments.argumentSet("grpc no port no warn", "grpc", "http://localhost/", null),
@@ -207,6 +223,15 @@ class OtlpConfigUtilTest {
             configureEndpointForHttp(
                 DATA_TYPE_TRACES, GENERIC_ENDPOINT_KEY, "http://localhost:4318/v1/metrics"))
         .isEqualTo("http://localhost:4318/v1/metrics/v1/traces");
+    assertThat(
+            configureEndpoint(
+                DATA_TYPE_TRACES,
+                ImmutableMap.of(
+                    "otel.exporter.otlp.traces.protocol",
+                    PROTOCOL_HTTP_JSON,
+                    GENERIC_ENDPOINT_KEY,
+                    "http://localhost:4318")))
+        .isEqualTo("http://localhost:4318/v1/traces");
 
     assertThat(
             configureEndpointForHttp(
@@ -291,6 +316,15 @@ class OtlpConfigUtilTest {
                     TRACES_ENDPOINT_KEY,
                     "http://localhost:4318/baz/qux")))
         .isEqualTo("http://localhost:4318/baz/qux");
+    assertThat(
+            configureEndpoint(
+                DATA_TYPE_TRACES,
+                ImmutableMap.of(
+                    "otel.exporter.otlp.protocol",
+                    PROTOCOL_HTTP_JSON,
+                    TRACES_ENDPOINT_KEY,
+                    "http://localhost:4318/foo/bar")))
+        .isEqualTo("http://localhost:4318/foo/bar");
   }
 
   @Test

@@ -140,6 +140,12 @@ public final class ManagedChannelTelemetryExporterBuilder<T>
   }
 
   @Override
+  public TelemetryExporterBuilder<T> setEncoding(String encoding) {
+    delegate.setEncoding(encoding);
+    return this;
+  }
+
+  @Override
   public TelemetryExporterBuilder<T> addHeader(String key, String value) {
     delegate.addHeader(key, value);
     return this;

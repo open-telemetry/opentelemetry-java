@@ -73,6 +73,11 @@ final class GrpcMetricExporterBuilderWrapper implements TelemetryExporterBuilder
   }
 
   @Override
+  public TelemetryExporterBuilder<MetricData> setEncoding(String encoding) {
+    throw new UnsupportedOperationException("Encoding is not supported for gRPC");
+  }
+
+  @Override
   public TelemetryExporterBuilder<MetricData> addHeader(String key, String value) {
     builder.addHeader(key, value);
     return this;
