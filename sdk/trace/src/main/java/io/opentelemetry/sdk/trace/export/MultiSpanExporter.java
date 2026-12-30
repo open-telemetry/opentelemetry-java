@@ -38,6 +38,16 @@ final class MultiSpanExporter implements SpanExporter {
   }
 
   @Override
+  public boolean managesExportAdmission() {
+    for (SpanExporter exporter : spanExporters) {
+      if (!exporter.managesExportAdmission()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  @Override
   public CompletableResultCode export(Collection<SpanData> spans) {
     List<CompletableResultCode> results = new ArrayList<>(spanExporters.length);
     for (SpanExporter spanExporter : spanExporters) {
