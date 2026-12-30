@@ -45,6 +45,21 @@ In general, order class members as follows:
    - If methods call each other, the calling method should appear above the method it calls.
 5. Nested classes
 
+## Class-loader retention
+
+After components shut down and in-flight work completes, OpenTelemetry must not leave references on
+surviving threads or in shared state that prevent application class-loader collection.
+
+For example, `CodedOutputStream` previously cached an encoder in a thread-local. The encoder's class
+and its last output stream could retain application class loaders. Caching only its byte buffer
+avoids those references. A JDK collection is not automatically safe: its contents may still retain
+application-loaded objects.
+
+Changes affecting retained state should extend
+[`ClassLoaderCollectionTest`](../../integration-tests/classloader/src/test/java/io/opentelemetry/integrationtest/ClassLoaderCollectionTest.java)
+in [`integration-tests/classloader`](../../integration-tests/classloader), keeping host-owned
+threads alive after application shutdown.
+
 ## Dedicated lock objects
 
 Do not synchronize using a class's intrinsic lock (`synchronized(this)` or `synchronized` method).
