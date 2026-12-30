@@ -103,12 +103,21 @@ public final class ResourceConfiguration {
     }
 
     SdkResourceProvider detectorsProvider = providerBuilder.build();
-    Resource rawResource = detectorsProvider.getResource();
-    Resource customizedResource =
-        resourceCustomizer.apply(filterAttributes(rawResource, config), config);
-    return customizedResource.equals(rawResource)
-        ? detectorsProvider
-        : SdkResourceProvider.create(customizedResource);
+    boolean transferOwnership = false;
+    try {
+      Resource rawResource = detectorsProvider.getResource();
+      Resource customizedResource =
+          resourceCustomizer.apply(filterAttributes(rawResource, config), config);
+      if (customizedResource.equals(rawResource)) {
+        transferOwnership = true;
+        return detectorsProvider;
+      }
+      return SdkResourceProvider.create(customizedResource);
+    } finally {
+      if (!transferOwnership) {
+        detectorsProvider.close();
+      }
+    }
   }
 
   // visible for testing

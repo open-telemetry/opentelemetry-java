@@ -1,0 +1,40 @@
+[
+  {
+    "name": "io.opentelemetry.sdk.logs.SdkLoggerProvider",
+    "methods": [
+      {
+        "name": "getSdkResourceProvider",
+        "parameterTypes": []
+      }
+    ]
+  },
+  {
+    "name": "io.opentelemetry.sdk.metrics.SdkMeterProvider",
+    "methods": [
+      {
+        "name": "getSdkResourceProvider",
+        "parameterTypes": []
+      }
+    ]
+  },
+  {
+    "name": "io.opentelemetry.sdk.trace.SdkTracerProvider",
+    "methods": [
+      {
+        "name": "getSdkResourceProvider",
+        "parameterTypes": []
+      }
+    ]
+  },
+  {
+    "name": "io.opentelemetry.sdk.OpenTelemetrySdkBuilder",
+    "methods": [
+      {
+        "name": "addResourceProvider",
+        "parameterTypes": [
+          "io.opentelemetry.sdk.resources.internal.SdkResourceProvider"
+        ]
+      }
+    ]
+  }
+]

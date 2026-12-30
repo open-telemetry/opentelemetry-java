@@ -13,7 +13,6 @@ import io.opentelemetry.sdk.logs.SdkLoggerProvider;
 import io.opentelemetry.sdk.logs.internal.SdkLoggerProviderUtil;
 import io.opentelemetry.sdk.metrics.SdkMeterProvider;
 import io.opentelemetry.sdk.metrics.internal.SdkMeterProviderUtil;
-import io.opentelemetry.sdk.resources.Resource;
 import io.opentelemetry.sdk.resources.internal.SdkResourceProvider;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.internal.SdkTracerProviderUtil;
@@ -66,7 +65,8 @@ public final class ExtendedOpenTelemetrySdk extends OpenTelemetrySdk
 
   /**
    * Returns the {@link SdkResourceProvider} shared by the SDK's tracer, meter, and logger
-   * providers.
+   * providers. Refreshable providers must be shared by identity. Static providers may supply
+   * equivalent resources.
    *
    * @throws IllegalStateException if the three signal providers were not configured with equivalent
    *     resources.
@@ -89,12 +89,15 @@ public final class ExtendedOpenTelemetrySdk extends OpenTelemetrySdk
     SdkResourceProvider tracerRp = SdkTracerProviderUtil.getSdkResourceProvider(tracerProvider);
     SdkResourceProvider meterRp = SdkMeterProviderUtil.getSdkResourceProvider(meterProvider);
     SdkResourceProvider loggerRp = SdkLoggerProviderUtil.getSdkResourceProvider(loggerProvider);
-    Resource tracerResource = tracerRp.getResource();
-    if (tracerResource.equals(meterRp.getResource())
-        && tracerResource.equals(loggerRp.getResource())) {
+    if (tracerRp.isEquivalentTo(meterRp) && tracerRp.isEquivalentTo(loggerRp)) {
       return tracerRp;
     }
     return null;
+  }
+
+  /** Returns the SDK that owns the signal providers and their shutdown lifecycle. */
+  public OpenTelemetrySdk getDelegate() {
+    return openTelemetrySdk;
   }
 
   @Override

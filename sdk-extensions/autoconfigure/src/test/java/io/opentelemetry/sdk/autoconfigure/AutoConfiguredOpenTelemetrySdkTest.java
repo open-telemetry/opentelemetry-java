@@ -840,6 +840,42 @@ class AutoConfiguredOpenTelemetrySdkTest {
   }
 
   @Test
+  @SuppressLogger(AutoConfiguredOpenTelemetrySdkBuilder.class)
+  void sdkResourceProvider_closedOnFailureAndRegisteredOnSdk() throws Exception {
+    assertThatThrownBy(() ->
+            AutoConfiguredOpenTelemetrySdk.builder()
+                .addPropertiesSupplier(() -> singletonMap("otel.metrics.exporter", "none"))
+                .addPropertiesSupplier(() -> singletonMap("otel.traces.exporter", "none"))
+                .addPropertiesSupplier(() -> singletonMap("otel.logs.exporter", "foo"))
+                .addPropertiesSupplier(() -> singletonMap("otel.sdk.disabled", "false"))
+                .build())
+        .isInstanceOf(ConfigurationException.class)
+        .hasMessageContaining("Unrecognized value for otel.logs.exporter: foo");
+
+    logs.assertContains("Closing io.opentelemetry.sdk.resources.internal.SdkResourceProvider");
+
+    AutoConfiguredOpenTelemetrySdk autoConfigured =
+        AutoConfiguredOpenTelemetrySdk.builder()
+            .addPropertiesSupplier(() -> singletonMap("otel.metrics.exporter", "none"))
+            .addPropertiesSupplier(() -> singletonMap("otel.traces.exporter", "none"))
+            .addPropertiesSupplier(() -> singletonMap("otel.logs.exporter", "none"))
+            .addTracerProviderCustomizer((tracerBuilder, config) -> SdkTracerProvider.builder())
+            .addMeterProviderCustomizer((meterBuilder, config) -> SdkMeterProvider.builder())
+            .addLoggerProviderCustomizer((loggerBuilder, config) -> SdkLoggerProvider.builder())
+            .build();
+    OpenTelemetrySdk sdk = autoConfigured.getOpenTelemetrySdk();
+    try {
+      Field field = OpenTelemetrySdk.class.getDeclaredField("registeredResourceProviders");
+      field.setAccessible(true);
+      @SuppressWarnings("unchecked")
+      List<SdkResourceProvider> registered = (List<SdkResourceProvider>) field.get(sdk);
+      assertThat(registered).hasSize(1);
+    } finally {
+      sdk.close();
+    }
+  }
+
+  @Test
   void testNonStringProperties() {
     Properties properties = System.getProperties();
 

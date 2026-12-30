@@ -7,6 +7,9 @@ package io.opentelemetry.sdk.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
@@ -23,6 +26,11 @@ import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import io.opentelemetry.sdk.trace.SdkTracerProviderBuilder;
 import io.opentelemetry.sdk.trace.internal.SdkTracerProviderUtil;
+import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.annotation.Nullable;
 import org.junit.jupiter.api.Test;
 
@@ -50,6 +58,34 @@ class ExtendedOpenTelemetrySdkTest {
   }
 
   @Test
+  void getSdkResourceProvider_sharedRefreshableProviderDoesNotReadSnapshots() {
+    try (SdkResourceProvider shared =
+            spy(
+                SdkResourceProvider.builder()
+                    .addDetector(() -> RESOURCE_A, Duration.ofMinutes(1))
+                    .build());
+        ExtendedOpenTelemetrySdk sdk = buildExtended(null, shared, null, shared, null, shared)) {
+      assertThat(sdk.getSdkResourceProvider()).isSameAs(shared);
+      verify(shared, never()).getResource();
+    }
+  }
+
+  @Test
+  void getSdkResourceProvider_distinctRefreshableProvidersWithEqualValuesCanDiverge() {
+    try (SdkResourceProvider first =
+            SdkResourceProvider.builder()
+                .addDetector(() -> RESOURCE_A, Duration.ofMinutes(1))
+                .build();
+        SdkResourceProvider second =
+            SdkResourceProvider.builder()
+                .addDetector(() -> RESOURCE_A, Duration.ofMinutes(1))
+                .build();
+        ExtendedOpenTelemetrySdk sdk = buildExtended(null, first, null, second, null, first)) {
+      assertThatThrownBy(sdk::getSdkResourceProvider).isInstanceOf(IllegalStateException.class);
+    }
+  }
+
+  @Test
   void getSdkResourceProvider_equivalentAutoWrappedResources_returnsFirst() {
     // Distinct RP instances resolving to the same Resource: composite check is equal-by-Resource
     // so this must succeed.
@@ -67,6 +103,52 @@ class ExtendedOpenTelemetrySdkTest {
     assertThatThrownBy(sdk::getSdkResourceProvider)
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("configured with different");
+  }
+
+  @Test
+  void shutdown_sharesResultWithWrappedSdk() {
+    ExtendedOpenTelemetrySdk sdk = buildExtended(null, null, null, null, null, null);
+    assertThat(sdk.shutdown()).isSameAs(sdk.getDelegate().shutdown());
+  }
+
+  @Test
+  void shutdown_stopsRegisteredResourceProviderOnExtendedSdk() throws Exception {
+    AtomicInteger calls = new AtomicInteger();
+    CountDownLatch started = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
+    AtomicBoolean interrupted = new AtomicBoolean();
+    SdkResourceProvider registeredRp =
+        SdkResourceProvider.builder()
+            .addDetector(
+                () -> {
+                  if (calls.incrementAndGet() > 1) {
+                    started.countDown();
+                    try {
+                      release.await(10, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                      interrupted.set(true);
+                      Thread.currentThread().interrupt();
+                    }
+                  }
+                  return RESOURCE_A;
+                },
+                Duration.ofMillis(1),
+                "registered")
+            .build();
+
+    ExtendedOpenTelemetrySdk sdk =
+        (ExtendedOpenTelemetrySdk)
+            OpenTelemetrySdkBuilderUtil.addResourceProvider(
+                    OpenTelemetrySdk.builder(), registeredRp)
+                .build();
+
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (started.getCount() > 0 && System.nanoTime() < deadline) {
+      registeredRp.getResource();
+    }
+    assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+    assertThat(sdk.shutdown().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
+    assertThat(interrupted.get()).isTrue();
   }
 
   private static ExtendedOpenTelemetrySdk buildExtended(
