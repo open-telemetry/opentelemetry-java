@@ -125,6 +125,7 @@ public final class OkHttpGrpcSender implements GrpcSender {
     OkHttpClient.Builder clientBuilder =
         new OkHttpClient.Builder()
             .dispatcher(dispatcher)
+            .socketFactory(OkHttpUtil.newSocketFactory())
             .callTimeout(Duration.ofMillis(callTimeoutMillis))
             .connectTimeout(Duration.ofMillis(connectTimeoutMillis));
     boolean isPlainHttp = endpoint.startsWith("http://");
@@ -485,6 +486,11 @@ public final class OkHttpGrpcSender implements GrpcSender {
     }
 
     return CompletableResultCode.ofSuccess();
+  }
+
+  // Visible for testing
+  OkHttpClient getClient() {
+    return client;
   }
 
   /** Whether a resolved response is retriable or not. */

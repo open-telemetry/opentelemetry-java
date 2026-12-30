@@ -104,6 +104,7 @@ public final class OkHttpHttpSender implements HttpSender {
     OkHttpClient.Builder builder =
         new OkHttpClient.Builder()
             .dispatcher(dispatcher)
+            .socketFactory(OkHttpUtil.newSocketFactory())
             .connectTimeout(Duration.ofMillis(connectTimeoutMillis))
             .callTimeout(Duration.ofMillis(callTimeoutMillis));
 
@@ -144,6 +145,11 @@ public final class OkHttpHttpSender implements HttpSender {
     this.compressor = compressor;
     this.headerSupplier = headerSupplier;
     this.maxResponseBodySize = maxResponseBodySize;
+  }
+
+  // Visible for testing
+  OkHttpClient getClient() {
+    return client;
   }
 
   // Visible for testing

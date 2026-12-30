@@ -15,9 +15,12 @@ import io.opentelemetry.exporter.internal.TlsUtil;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.export.HttpResponse;
 import io.opentelemetry.sdk.common.export.MessageWriter;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
@@ -30,8 +33,11 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.annotation.Nullable;
+import javax.net.SocketFactory;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLServerSocket;
@@ -39,10 +45,112 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
+import okhttp3.Connection;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
 class OkHttpHttpSenderTest {
+
+  @Test
+  void socketFactory_enablesTcpNoDelay() throws Exception {
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    OkHttpHttpSender sender = newSender("http://localhost", executor);
+    AtomicInteger socketsCreated = new AtomicInteger();
+    AtomicBoolean liveTcpNoDelay = new AtomicBoolean();
+    SocketFactory delegate = sender.getClient().socketFactory();
+    SocketFactory spy =
+        new SocketFactory() {
+          @Override
+          public Socket createSocket() throws IOException {
+            socketsCreated.incrementAndGet();
+            return delegate.createSocket();
+          }
+
+          @Override
+          public Socket createSocket(String host, int port) throws IOException {
+            socketsCreated.incrementAndGet();
+            return delegate.createSocket(host, port);
+          }
+
+          @Override
+          public Socket createSocket(String host, int port, InetAddress localHost, int localPort)
+              throws IOException {
+            socketsCreated.incrementAndGet();
+            return delegate.createSocket(host, port, localHost, localPort);
+          }
+
+          @Override
+          public Socket createSocket(InetAddress host, int port) throws IOException {
+            socketsCreated.incrementAndGet();
+            return delegate.createSocket(host, port);
+          }
+
+          @Override
+          public Socket createSocket(
+              InetAddress address, int port, InetAddress localAddress, int localPort)
+              throws IOException {
+            socketsCreated.incrementAndGet();
+            return delegate.createSocket(address, port, localAddress, localPort);
+          }
+        };
+
+    try (ServerSocket serverSocket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+      Thread serverThread =
+          new Thread(() -> {
+            try (Socket conn = serverSocket.accept()) {
+              InputStream is = conn.getInputStream();
+              StringBuilder sb = new StringBuilder();
+              while (!sb.toString().endsWith("\r\n\r\n")) {
+                int b = is.read();
+                if (b < 0) {
+                  break;
+                }
+                sb.append((char) b);
+              }
+              OutputStream os = conn.getOutputStream();
+              os.write(
+                  "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+                      .getBytes(StandardCharsets.US_ASCII));
+              os.flush();
+            } catch (IOException e) {
+              throw new RuntimeException(e);
+            }
+          });
+      serverThread.setDaemon(true);
+      serverThread.start();
+
+      OkHttpClient client =
+          sender
+              .getClient()
+              .newBuilder()
+              .socketFactory(spy)
+              .addNetworkInterceptor(chain -> {
+                Connection connection = chain.connection();
+                if (connection != null) {
+                  liveTcpNoDelay.set(connection.socket().getTcpNoDelay());
+                }
+                return chain.proceed(chain.request());
+              })
+              .build();
+      try (Response response =
+          client
+              .newCall(
+                  new Request.Builder()
+                      .url("http://127.0.0.1:" + serverSocket.getLocalPort() + "/")
+                      .build())
+              .execute()) {
+        assertThat(response.code()).isEqualTo(200);
+      }
+      assertThat(socketsCreated.get()).isGreaterThan(0);
+      assertThat(liveTcpNoDelay.get()).isTrue();
+    } finally {
+      sender.shutdown();
+      executor.shutdownNow();
+    }
+  }
 
   @Test
   void send_rejectedExecution_callsOnError() {
