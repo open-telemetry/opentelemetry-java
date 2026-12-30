@@ -533,6 +533,96 @@ class BatchLogRecordProcessorTest {
   }
 
   @Test
+  void forceFlushAfterShutdownCompletes() {
+    // forceFlush() invoked after shutdown used to install a flushRequested that no live worker
+    // could complete, so callers blocking on the returned future would hang until their own
+    // timeout. The processor should now return an already-successful result instead.
+    BatchLogRecordProcessor processor =
+        BatchLogRecordProcessor.builder(mockLogRecordExporter).build();
+
+    CompletableResultCode shutdown = processor.shutdown();
+    shutdown.join(5, TimeUnit.SECONDS);
+    assertThat(shutdown.isDone()).isTrue();
+
+    CompletableResultCode flush = processor.forceFlush();
+    assertThat(flush.isDone())
+        .withFailMessage(
+            "forceFlush() after shutdown must return an already-completed result; otherwise"
+                + " callers block on a future the dead worker cannot complete")
+        .isTrue();
+    assertThat(flush.isSuccess()).isTrue();
+  }
+
+  @Test
+  void concurrentForceFlushAndShutdownCompletes() throws InterruptedException {
+    // A forceFlush() that races with shutdown() could install a flushRequested after the worker
+    // loop has exited. Run many iterations to exercise the race window where the external
+    // forceFlush() CAS succeeds after the worker thread has stopped.
+    for (int i = 0; i < 50; i++) {
+      CountDownLatch exportBlocked = new CountDownLatch(1);
+      CountDownLatch exportRelease = new CountDownLatch(1);
+
+      LogRecordExporter blockingExporter =
+          new LogRecordExporter() {
+            @Override
+            public CompletableResultCode export(Collection<LogRecordData> logs) {
+              exportBlocked.countDown();
+              try {
+                exportRelease.await(5, TimeUnit.SECONDS);
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+              return CompletableResultCode.ofSuccess();
+            }
+
+            @Override
+            public CompletableResultCode flush() {
+              return CompletableResultCode.ofSuccess();
+            }
+
+            @Override
+            public CompletableResultCode shutdown() {
+              return CompletableResultCode.ofSuccess();
+            }
+          };
+
+      BatchLogRecordProcessor processor = BatchLogRecordProcessor.builder(blockingExporter).build();
+
+      SdkLoggerProvider loggerProvider =
+          SdkLoggerProvider.builder().addLogRecordProcessor(processor).build();
+      loggerProvider.get("test").logRecordBuilder().setBody("log").emit();
+
+      AtomicBoolean flushCompleted = new AtomicBoolean(false);
+
+      // Start shutdown — it triggers a flush, which blocks on the exporter
+      Thread shutdownThread = new Thread(() -> processor.shutdown().join(5, TimeUnit.SECONDS));
+      shutdownThread.start();
+
+      exportBlocked.await(5, TimeUnit.SECONDS);
+
+      // Fire forceFlush while shutdown's export is blocked
+      Thread flushThread =
+          new Thread(() -> {
+            CompletableResultCode flush = processor.forceFlush();
+            flush.join(5, TimeUnit.SECONDS);
+            flushCompleted.set(flush.isDone());
+          });
+      flushThread.start();
+
+      Thread.sleep(10);
+
+      // Release the blocked export — the worker loop exits
+      exportRelease.countDown();
+
+      shutdownThread.join(10_000);
+      flushThread.join(10_000);
+      assertThat(flushCompleted.get())
+          .withFailMessage("forceFlush() racing with shutdown() must complete; iteration " + i)
+          .isTrue();
+    }
+  }
+
+  @Test
   void getLogRecordExporter() {
     assertThat(
             BatchLogRecordProcessor.builder(mockLogRecordExporter).build().getLogRecordExporter())
