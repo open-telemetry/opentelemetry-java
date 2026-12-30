@@ -33,6 +33,44 @@ sensitive to performance regressions. Expect a high level of scrutiny on API sur
 performance, and maintainability, including on small changes. This reflects the project's position,
 not distrust of contributors. Back-and-forth during review is normal.
 
+### Review priorities
+
+Review capacity is limited. AI-assisted development makes producing changes easier, but
+understanding, validating, and taking responsibility for them still require substantial human
+attention. We cannot promise to review every PR promptly, or at all. Reviews are not first-come,
+first-served.
+
+We have [project priorities](https://github.com/open-telemetry/opentelemetry-java/issues/TODO) we
+want to advance, and give more review attention to contributions and reviews that help move them
+forward.
+
+For proposals beyond those priorities, experience using the library is a valuable signal. It gives
+us more confidence that the problem is real and the proposed change will help. Speculative
+improvements without convincing evidence of a problem receive less priority. Producing a PR is not,
+by itself, evidence that the project benefits from maintaining it.
+
+We also give more review attention to contributors who help sustain the project through thoughtful
+reviews, well-scoped changes, build and test maintenance, and documentation improvements. Prior
+collaboration is a factor, not a prerequisite.
+
+### Human understanding and responsibility
+
+We expect PRs and reviews that a person understands and takes responsibility for. AI tools can help,
+but we expect authors and reviewers to independently evaluate their output and be prepared to
+explain it. We especially value reviews that consider a change's fit and tradeoffs beyond checking
+it against documented rules.
+
+### Keeping active reviews moving
+
+Reviewing every open PR in rotation would spread attention too thin and repeatedly require reviewers
+to rebuild context. We instead focus on a smaller set of PRs and aim to move each toward a
+conclusion quickly. Authors may wait for an initial review, but once it starts, our aim is a
+responsive conversation rather than another long wait between replies. Timely responses from both
+authors and reviewers help make this work, though we do not expect continuous availability.
+
+Growing the pool of active reviewers, approvers, and maintainers will help us give more PRs this
+focused attention.
+
 ### Open PR limit
 
 To keep the review backlog more manageable,
