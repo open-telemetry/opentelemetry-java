@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.ConnectException;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -82,6 +83,16 @@ class OkHttpGrpcSenderTest {
         ImmutableGrpcResponse.create(retryableGrpcStatus, "Retryable", new byte[0]);
     boolean isRetryable = createSender(Long.MAX_VALUE).isRetryable(response);
     assertTrue(isRetryable);
+  }
+
+  @Test
+  void socketFactory_enablesTcpNoDelay() throws Exception {
+    OkHttpGrpcSender sender = createSender(Long.MAX_VALUE);
+    try (Socket socket = sender.getClient().socketFactory().createSocket()) {
+      assertThat(socket.getTcpNoDelay()).isTrue();
+    } finally {
+      sender.shutdown();
+    }
   }
 
   @Test

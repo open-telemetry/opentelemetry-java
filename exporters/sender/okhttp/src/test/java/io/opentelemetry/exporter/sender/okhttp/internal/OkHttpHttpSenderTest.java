@@ -18,6 +18,7 @@ import io.opentelemetry.sdk.common.export.MessageWriter;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
@@ -43,6 +44,18 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
 class OkHttpHttpSenderTest {
+
+  @Test
+  void socketFactory_enablesTcpNoDelay() throws Exception {
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    OkHttpHttpSender sender = newSender("http://localhost", executor);
+    try (Socket socket = sender.getClient().socketFactory().createSocket()) {
+      assertThat(socket.getTcpNoDelay()).isTrue();
+    } finally {
+      sender.shutdown();
+      executor.shutdownNow();
+    }
+  }
 
   @Test
   void send_rejectedExecution_callsOnError() {
