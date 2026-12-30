@@ -53,6 +53,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.ArgumentsProvider;
 import org.junit.jupiter.params.provider.ArgumentsSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.support.ParameterDeclarations;
 
 class AttributesAdviceTest {
@@ -166,6 +167,104 @@ class AttributesAdviceTest {
                         equalTo(stringKey("key1"), "1"),
                         equalTo(stringKey("key2"), "2"),
                         equalTo(stringKey("key3"), "3"))));
+  }
+
+  @ParameterizedTest
+  @MethodSource("exemplarReaders")
+  void counterExemplarRetainsAdviceFilteredAttributes(InMemoryMetricReader reader) {
+    meterProvider =
+        SdkMeterProvider.builder()
+            .setExemplarFilter(ExemplarFilter.alwaysOn())
+            .registerMetricReader(reader)
+            .build();
+
+    LongCounter counter =
+        ((ExtendedLongCounterBuilder) meterProvider.get("meter").counterBuilder("test"))
+            .setAttributesAdvice(asList(stringKey("key1"), stringKey("key2")))
+            .build();
+    counter.add(1, ATTRIBUTES);
+
+    assertThat(reader.collectAllMetrics())
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasLongSumPointsSatisfying(point ->
+                    point
+                        .hasValue(1)
+                        .hasAttributesSatisfyingExactly(
+                            equalTo(stringKey("key1"), "1"), equalTo(stringKey("key2"), "2"))
+                        .hasExemplarsSatisfying(exemplar ->
+                            exemplar
+                                .hasValue(1)
+                                .hasFilteredAttributes(Attributes.of(stringKey("key3"), "3")))));
+  }
+
+  @ParameterizedTest
+  @MethodSource("exemplarReaders")
+  void histogramExemplarRetainsAdviceFilteredAttributes(InMemoryMetricReader reader) {
+    meterProvider =
+        SdkMeterProvider.builder()
+            .setExemplarFilter(ExemplarFilter.alwaysOn())
+            .registerMetricReader(reader)
+            .build();
+
+    DoubleHistogram histogram =
+        ((ExtendedDoubleHistogramBuilder) meterProvider.get("meter").histogramBuilder("test"))
+            .setAttributesAdvice(asList(stringKey("key1"), stringKey("key2")))
+            .build();
+    histogram.record(1.0, ATTRIBUTES);
+
+    assertThat(reader.collectAllMetrics())
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasHistogramPointsSatisfying(point ->
+                    point
+                        .hasSum(1.0)
+                        .hasAttributesSatisfyingExactly(
+                            equalTo(stringKey("key1"), "1"), equalTo(stringKey("key2"), "2"))
+                        .hasExemplarsSatisfying(exemplar ->
+                            exemplar
+                                .hasValue(1.0)
+                                .hasFilteredAttributes(Attributes.of(stringKey("key3"), "3")))));
+  }
+
+  @ParameterizedTest
+  @MethodSource("exemplarReaders")
+  void exemplarRetainsViewFilteredAttributesWhenAdviceIsOverridden(InMemoryMetricReader reader) {
+    meterProvider =
+        SdkMeterProvider.builder()
+            .setExemplarFilter(ExemplarFilter.alwaysOn())
+            .registerMetricReader(reader)
+            .registerView(
+                InstrumentSelector.builder().setName("test").build(),
+                View.builder()
+                    .setAttributeFilter(key -> "key2".equals(key) || "key3".equals(key))
+                    .build())
+            .build();
+
+    LongCounter counter =
+        ((ExtendedLongCounterBuilder) meterProvider.get("meter").counterBuilder("test"))
+            .setAttributesAdvice(asList(stringKey("key1"), stringKey("key2")))
+            .build();
+    counter.add(1, ATTRIBUTES);
+
+    assertThat(reader.collectAllMetrics())
+        .satisfiesExactly(metric ->
+            assertThat(metric)
+                .hasLongSumPointsSatisfying(point ->
+                    point
+                        .hasValue(1)
+                        .hasAttributesSatisfyingExactly(
+                            equalTo(stringKey("key2"), "2"), equalTo(stringKey("key3"), "3"))
+                        .hasExemplarsSatisfying(exemplar ->
+                            exemplar
+                                .hasValue(1)
+                                .hasFilteredAttributes(Attributes.of(stringKey("key1"), "1")))));
+  }
+
+  private static Stream<Arguments> exemplarReaders() {
+    return Stream.of(
+        Arguments.argumentSet("cumulative", InMemoryMetricReader.create()),
+        Arguments.argumentSet("delta", InMemoryMetricReader.createDelta()));
   }
 
   static final class InstrumentsProvider implements ArgumentsProvider {
