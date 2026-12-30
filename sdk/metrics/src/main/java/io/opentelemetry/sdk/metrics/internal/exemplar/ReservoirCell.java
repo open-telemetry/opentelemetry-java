@@ -55,11 +55,11 @@ class ReservoirCell {
   }
 
   /**
-   * Record the long measurement to the cell.
+   * Record the double measurement to the cell.
    *
    * <p>Must be used in tandem with {@link #getAndResetDouble(Attributes)}. {@link
    * #recordLongMeasurement(long, Attributes, Context)} and {@link #getAndResetLong(Attributes)}
-   * must not be used when a cell is recording longs.
+   * must not be used when a cell is recording doubles.
    */
   synchronized void recordDoubleMeasurement(double value, Attributes attributes, Context context) {
     this.doubleValue = value;
