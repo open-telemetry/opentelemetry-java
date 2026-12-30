@@ -316,7 +316,10 @@ public final class GlobalOpenTelemetry {
    * reconfigure {@link OpenTelemetry}.
    */
   public static void resetForTest() {
-    globalOpenTelemetry = null;
+    synchronized (mutex) {
+      globalOpenTelemetry = null;
+      setGlobalCaller = null;
+    }
   }
 
   /**
