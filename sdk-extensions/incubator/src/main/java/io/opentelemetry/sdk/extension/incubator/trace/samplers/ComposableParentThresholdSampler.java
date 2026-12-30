@@ -43,15 +43,16 @@ final class ComposableParentThresholdSampler implements ComposableSampler {
     boolean parentSampled = parentSpanContext.getTraceFlags().isSampled();
     OtelTraceState otTraceState = OtelTraceState.parse(parentSpanContext.getTraceState());
     long parentThreshold = otTraceState.getThreshold();
-    if (isValidThreshold(parentThreshold)
-        && (!parentSampled
-            || parentThreshold
-                <= otTraceState.getRandomValueOrFromTraceId(parentSpanContext.getTraceId()))) {
-      return ImmutableSamplingIntent.create(
-          parentThreshold,
-          /* adjustedCountReliable= */ true,
-          Attributes.empty(),
-          NO_TRACE_STATE_UPDATE);
+    if (isValidThreshold(parentThreshold)) {
+      long randomness = otTraceState.getRandomValueOrFromTraceId(parentSpanContext.getTraceId());
+      // Only propagate a threshold consistent with the parent's sampling decision.
+      if (parentSampled == (parentThreshold <= randomness)) {
+        return ImmutableSamplingIntent.create(
+            parentThreshold,
+            /* adjustedCountReliable= */ true,
+            Attributes.empty(),
+            NO_TRACE_STATE_UPDATE);
+      }
     }
 
     long threshold = parentSampled ? MIN_THRESHOLD : INVALID_THRESHOLD;

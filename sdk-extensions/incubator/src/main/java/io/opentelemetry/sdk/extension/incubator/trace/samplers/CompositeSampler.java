@@ -87,7 +87,8 @@ public final class CompositeSampler implements Sampler {
 
       @Override
       public Attributes getAttributes() {
-        return intent.getAttributes();
+        // AlwaysRecordSampler can turn a DROP into RECORD_ONLY and forward these attributes.
+        return decision == SamplingDecision.DROP ? Attributes.empty() : intent.getAttributes();
       }
 
       @Override
